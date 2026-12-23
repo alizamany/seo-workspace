@@ -1,4 +1,4 @@
-import { api, busy, el, field, num, toast } from './core.js';
+import { api, busy, copy, el, field, num, toast } from './core.js';
 
 /** مدل‌هایی که بسته را می‌شود با آن‌ها اجرا کرد. open صفحهٔ گفت‌وگوی تازه با اشتراک خود کاربر است. */
 export const MODELS = {
@@ -10,6 +10,71 @@ export const MODELS = {
 /** نام همان برنامه در فهرست وصل‌شده‌ها (state.apps). */
 export const APPS = { claude: 'Claude', openai: 'ChatGPT', gemini: 'Gemini', antigravity: 'Antigravity' };
 export const model = () => { const kept = localStorage.getItem('model'); return MODELS[kept] ? kept : 'claude'; };
+
+/**
+ * برنامهٔ دسکتاپ هر مدل. prompt نام پارامتری است که متن را در کادر گفت‌وگو می‌نویسد؛ فرستادن همیشه با خود کاربر است.
+ * Claude: support.claude.com/en/articles/14729294، ChatGPT: learn.chatgpt.com/docs/reference/commands#deep-links
+ */
+const DESKTOP = {
+  claude: { url: 'claude://claude.ai/new', prompt: 'q' },
+  openai: { url: 'codex://threads/new?mode=chat', prompt: 'prompt' },
+  gemini: { url: 'googlegemini://', mac: true },
+  antigravity: { url: 'antigravity://', full: 'antigravity://open', prompt: 'prompt' },
+};
+const MAC = /Mac/.test(navigator.platform), PHONE = /Android|iPhone|iPad|iPod/.test(navigator.userAgent) || (MAC && navigator.maxTouchPoints > 1);
+// کروم در ویندوز لینک بلندتر از ۲۰۴۸ نویسه را بی‌صدا باز نمی‌کند
+const LINK = 2000;
+const PASTE = MAC ? 'Cmd+V' : 'Ctrl+V';
+/** لینک برنامهٔ دسکتاپ، یا null اگر این دستگاه چنین برنامه‌ای ندارد. گوشی لینک وب را خودش در برنامه باز می‌کند. */
+const desktop = (key) => (PHONE || (DESKTOP[key].mac && !MAC) ? null : DESKTOP[key]);
+const inApp = (key) => Boolean(desktop(key)) && (!MODELS[key].open || localStorage.getItem(`open-${key}`) !== 'web');
+export const opens = (key) => Boolean(MODELS[key].open || desktop(key));
+
+// مرورگر به سایت نمی‌گوید چه برنامه‌ای نصب است؛ پس اول برنامه باز می‌شود و راه مرورگر کنار همان دکمه می‌ماند
+const places = new Set();
+let last = null;
+const redraw = () => { for (const p of places) if (p.node.isConnected) p.draw(); else places.delete(p); };
+const prefer = (key, where) => { localStorage.setItem(`open-${key}`, where); last = null; redraw(); };
+
+/** متن را کپی و گفت‌وگوی تازه را باز می‌کند: اول در برنامهٔ نصب‌شده، و اگر کاربر خواسته باشد در مرورگر. */
+export async function launch(key, text) {
+  await copy(text);
+  const { chat, open } = MODELS[key];
+  if (!inApp(key)) {
+    if (open) window.open(open, '_blank', 'noopener');
+    return toast(!open ? `متن کپی شد. آن را در ${chat} بفرستید.` : PHONE ? `متن کپی شد. در ${chat} بچسبانید و بفرستید.` : `متن کپی شد. در تب تازه ${PASTE} بزنید و بفرستید.`);
+  }
+  const { url, full, prompt } = desktop(key);
+  const ready = prompt && `${full || url}${(full || url).includes('?') ? '&' : '?'}${prompt}=${encodeURIComponent(text)}`;
+  const filled = Boolean(ready) && ready.length <= LINK;
+  const link = el('a', { href: filled ? ready : url, hidden: true });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  last = { key, text, filled };
+  redraw();
+  return toast(filled ? `متن در کادر ${chat} نوشته می‌شود؛ بخوانید و بفرستید.` : `متن کپی شد. در کادر گفت‌وگو ${PASTE} بزنید و بفرستید.`);
+}
+
+/** خطی زیر دکمه که می‌گوید گفت‌وگو کجا باز می‌شود و همان‌جا عوضش می‌کند. */
+export function place(key) {
+  const node = el('p', { cls: 'muted small place', 'aria-live': 'polite' }), { chat, open } = MODELS[key];
+  const act = (title, onclick) => el('button', { type: 'button', cls: 'link', onclick }, title);
+  const draw = () => {
+    node.hidden = !desktop(key);
+    if (node.hidden) return;
+    if (last?.key === key) {
+      const { text, filled } = last;
+      node.replaceChildren(filled ? `اگر کادر ${chat} خالی بود، ${PASTE} بزنید. ` : `متن کپی شده است؛ در کادر گفت‌وگو ${PASTE} بزنید. `, el('strong', {}, 'برنامه باز نشد؟ '),
+        open ? act('باز کردن در مرورگر', busy(async () => { prefer(key, 'web'); await launch(key, text); })) : `${chat} را خودتان باز کنید؛ متن کپی شده است.`);
+    } else if (inApp(key)) node.replaceChildren(`در برنامهٔ نصب‌شدهٔ ${chat} باز می‌شود؛ بار اول مرورگر اجازه می‌خواهد. `, open ? act('به‌جایش در مرورگر باز شود', () => prefer(key, 'web')) : '');
+    else node.replaceChildren('در مرورگر باز می‌شود. ', act(`به‌جایش در برنامهٔ ${chat} باز شود`, () => prefer(key, 'app')));
+  };
+  last = null;
+  places.add({ node, draw });
+  draw();
+  return node;
+}
 
 /** انتخاب مدل؛ در همین مرورگر می‌ماند و همهٔ صفحه‌ها همان را نشان می‌دهند. */
 export function picker(changed) {

@@ -1,6 +1,6 @@
 import { ago, api, busy, copy, el, field, go, num, range, toast } from './core.js';
 import { openBrief } from './flow.js';
-import { APPS, MODELS, model, picker } from './models.js';
+import { APPS, MODELS, launch, model, opens, picker, place } from './models.js';
 import { SCOPES, detail, figures, findings, scopeTag } from './review.js';
 
 /** جواب این پلی‌بوک‌ها با جدولی تمام می‌شود که خود ابزار می‌خواند؛ نتیجه در این بخش و مرحله دیده می‌شود. */
@@ -110,16 +110,17 @@ export async function pack({ root, project, state, params }) {
   // این پلی‌بوک با کانکتور تریبون در Claude کار می‌کند؛ مدل دیگری آن را ندارد
   const media = book?.id === 'reportage-media';
   const using = () => (media ? 'claude' : model());
-  const send = (title, url, main) => {
+  const send = (title, key, main) => {
     const button = el('button', { cls: `btn${main ? ' main' : ''}`, disabled: !current, onclick: busy(async () => {
       need();
+      if (key) return launch(key, current.markdown);
       await copy(current.markdown);
-      if (url) window.open(url, '_blank', 'noopener');
-      toast(url ? 'متن کپی شد. در تب تازه Ctrl+V یا Cmd+V بزنید و بفرستید.' : 'متن کپی شد.');
+      return toast('متن کپی شد.');
     }) }, title);
     actions.add(button);
     return button;
   };
+  const sendTo = (key, main) => (opens(key) ? send(`کپی و باز کردن ${MODELS[key].chat}`, key, main) : send('کپی متن', '', main));
   const quick = el('span', { cls: 'row' });
   const store = el('button', { cls: guided ? 'btn' : 'btn pack', disabled: true, title: 'ذخیرهٔ متن به‌صورت فایل برای آپلود', onclick: busy(async () => {
       need();
@@ -182,7 +183,7 @@ export async function pack({ root, project, state, params }) {
   /** سه قدم با اشتراک خود کاربر: کپی، چسباندن در گفت‌وگو، برگرداندن جواب. */
   const byHand = () => el('ol', { cls: 'panel flow' },
     step('متن آماده را کپی کنید', 'داده‌های سایت و دستور تحلیل داخل آن است. لازم نیست خودتان بخوانیدش.',
-      el('div', { cls: 'row' }, send(`کپی و باز کردن ${MODELS[using()].chat}`, MODELS[using()].open, true), send('فقط کپی'), guided && store), guided && saved),
+      el('div', { cls: 'row' }, sendTo(using(), true), send('فقط کپی'), guided && store), place(using()), guided && saved),
     step('در گفت‌وگوی تازه بچسبانید و بفرستید', book ? `چیزی که می‌گیرید: ${book.description}.` : 'مدل تسک شما را با داده‌های پروژه انجام می‌دهد.'),
     step('جواب را برگردانید', `کل جواب را بچسبانید؛ ${gives || 'در همین پروژه می‌ماند تا هنگام اجرا به آن برگردید.'}`, reply,
       el('div', { cls: 'row', style: 'margin-top:.5rem' }, importable && el('button', { cls: 'btn main', onclick: busy(async () => { await importTable(reply.value); await keep(); onward(); }) }, 'وارد کردن جدول و ذخیره'),
@@ -197,11 +198,11 @@ export async function pack({ root, project, state, params }) {
   const showOrder = () => { const [before, spec, after] = order(); message.replaceChildren(before, el('bdi', { dir: 'ltr' }, spec), after); };
   const message = el('p', { cls: 'order' });
   const byAgent = (linked) => {
-    const { title, open } = MODELS[using()], name = MODELS[using()].chat;
-    if (!book) return el('section', { cls: 'panel' }, el('p', { cls: 'muted' }, `${name} تسک‌های آمادهٔ پروژه را می‌گیرد. برای تسک دلخواه، متن را کپی کنید و به آن بدهید.`), el('div', { cls: 'row', style: 'margin-top:.7rem' }, send('کپی متن', '', true)));
+    const key = using(), { title, chat: name } = MODELS[key];
+    if (!book) return el('section', { cls: 'panel' }, el('p', { cls: 'muted' }, `${name} تسک‌های آمادهٔ پروژه را می‌گیرد. برای تسک دلخواه، متن را کپی کنید و به آن بدهید.`), el('div', { cls: 'row', style: 'margin-top:.7rem' }, sendTo(key, true)), place(key));
     return el('ol', { cls: 'panel flow' },
       !linked && step(`${title} را وصل کنید`, 'یک بار انجام می‌شود: کلید بسازید و تنظیم آماده را در آن بگذارید.', el('a', { cls: 'btn main', href: '#/connections' }, 'رفتن به اتصال‌ها')),
-      step(`پیام را به ${name} بدهید`, `داده و دستور را خودش از ابزار می‌گیرد. اگر گفت به ابزار دسترسی ندارد، ${using() === 'antigravity' ? 'فهرست سرورهای MCP را تازه کنید' : 'کانکتور را در همان گفت‌وگو روشن کنید'}.`, message, el('button', { cls: `btn${linked ? ' main' : ''}`, onclick: busy(async () => { need(); await copy(order().join('')); if (open) window.open(open, '_blank', 'noopener'); toast(open ? 'پیام کپی شد. در تب تازه Ctrl+V یا Cmd+V بزنید و بفرستید.' : `پیام کپی شد. آن را در ${name} بفرستید.`); }) }, open ? `کپی پیام و باز کردن ${name}` : 'کپی پیام')),
+      step(`پیام را به ${name} بدهید`, `داده و دستور را خودش از ابزار می‌گیرد. اگر گفت به ابزار دسترسی ندارد، ${using() === 'antigravity' ? 'فهرست سرورهای MCP را تازه کنید' : 'کانکتور را در همان گفت‌وگو روشن کنید'}${using() === 'openai' ? '؛ اگر در برنامه پیدایش نکردید، در مرورگر باز کنید' : ''}.`, message, el('button', { cls: `btn${linked ? ' main' : ''}`, onclick: busy(async () => { need(); await launch(key, order().join('')); }) }, opens(key) ? `کپی پیام و باز کردن ${name}` : 'کپی پیام'), place(key)),
       step('به همین صفحه برگردید', `${name} شاید پیش از ذخیره از شما اجازه بخواهد. وقتی برگردید خبر رسیدن جواب را بالای صفحه می‌بینید${gives ? `؛ ${gives.replace(/\.$/, '')}` : ''}.${using() === 'openai' ? ' اگر ChatGPT نتوانست ذخیره کند، جواب را پایین در «کپی و چسباندن» بگذارید.' : ''}`,
         el('button', { cls: 'btn', onclick: busy(async () => { const before = answers.children.length; await drawAnswers(); toast(answers.children.length > before ? 'جواب تازه پایین همین صفحه است.' : 'هنوز جواب تازه‌ای نرسیده است.'); }) }, 'بررسی رسیدن جواب')));
   };
@@ -257,7 +258,7 @@ export async function pack({ root, project, state, params }) {
     actions.add(store);
     const key = using(), on = !media && state.models[key], linked = !media && state.apps.includes(APPS[key]), agent = key === 'antigravity' || (linked && Boolean(book));
     if (book) showOrder();
-    quick.replaceChildren(key === 'antigravity' ? send('کپی متن', '', true) : send(`کپی و باز کردن ${MODELS[key].chat}`, MODELS[key].open, !on));
+    quick.replaceChildren(sendTo(key, key === 'antigravity' || !on));
     ways.replaceChildren(...[on && book && byApi(on), agent && byAgent(linked), key !== 'antigravity' && ((on || linked) && book ? el('details', { cls: 'hand' }, el('summary', {}, linked ? 'بدون کانکتور (کپی و چسباندن)' : 'اجرا با اشتراک خودم (کپی و چسباندن)'), byHand()) : byHand()),
       !agent && !media && book && el('p', { cls: 'muted small remark' }, `اگر ${MODELS[key].chat} را با کانکتور وصل کنید، این کپی و چسباندن لازم نیست. `, el('a', { href: '#/connections' }, `وصل کردن ${MODELS[key].chat}`))].filter(Boolean));
   };

@@ -1,7 +1,7 @@
 import { ago, api, busy, copy, digits, el, field, go, num, toast } from './core.js';
 import { stateTag } from './calendar.js';
 import { openBrief } from './flow.js';
-import { MODELS, chooser, model } from './models.js';
+import { chooser, launch, model, place } from './models.js';
 
 const ORDER = ['review', 'ready', 'text', 'draft', 'scheduled', 'live', 'brief'];
 const HOW = { draft: 'پیش‌نویس شود', publish: 'منتشر شود', schedule: 'طبق تقویم منتشر شود' };
@@ -163,7 +163,9 @@ async function editor({ root, project, state, params }) {
   root.addEventListener('input', () => { dirty = true; });
 
   // ---------- تصویرها ----------
-  const shots = el('section', { cls: 'panel' }, el('header', {}, el('div', {}, el('h2', {}, 'تصویرها'), el('p', { cls: 'muted small' }, 'دستور ساخت را به ChatGPT یا Gemini بدهید یا عکس واقعی بگذارید. تصویر بزرگ خودکار کوچک می‌شود.'))),
+  // دستور تصویر به ChatGPT یا Gemini می‌رود، هر مدلی که برای متن انتخاب شده باشد
+  const painter = model() === 'gemini' ? 'gemini' : 'openai';
+  const shots = el('section', { cls: 'panel' }, el('header', {}, el('div', {}, el('h2', {}, 'تصویرها'), el('p', { cls: 'muted small' }, 'دستور ساخت را به ChatGPT یا Gemini بدهید یا عکس واقعی بگذارید. تصویر بزرگ خودکار کوچک می‌شود.'), item.images.some((i) => i.prompt) && place(painter))),
     el('div', { cls: 'shots' }, item.images.map((i) => {
       alts[i.name] = el('input', { value: i.alt || '' });
       const file = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, onchange: async () => {
@@ -173,7 +175,7 @@ async function editor({ root, project, state, params }) {
         el('div', { cls: 'form' }, el('div', { cls: 'row' }, el('bdi', { cls: 'url small' }, i.name), item.cover === i.name ? el('span', { cls: 'tag' }, 'شاخص') : i.file && el('button', { cls: 'link small', onclick: busy(async () => { cover = i.name; await save(); await again(); }) }, 'شاخص شود')),
           field('متن جایگزین (alt)', alts[i.name]), i.prompt && el('p', { cls: 'small' }, i.prompt),
           el('div', { cls: 'row' }, el('button', { cls: 'btn', onclick: () => file.click() }, i.file ? 'تصویر دیگر' : 'بارگذاری تصویر'), file,
-            i.prompt && el('button', { cls: 'link small', onclick: busy(async () => { const m = MODELS[model()].open && model() !== 'claude' ? MODELS[model()] : MODELS.openai; await copy(`این تصویر را بساز: ${i.prompt}`); window.open(m.open, '_blank', 'noopener'); toast(`دستور کپی شد. در ${m.chat} بچسبانید.`); }) }, 'ساختن تصویر'),
+            i.prompt && el('button', { cls: 'link small', onclick: busy(() => launch(painter, `این تصویر را بساز: ${i.prompt}`)) }, `ساختن با ${painter === 'gemini' ? 'Gemini' : 'ChatGPT'}`),
             el('button', { cls: 'link small', onclick: busy(async () => { if (!confirm('این تصویر از محتوای صفحه برداشته شود؟')) return; await act('drop', { name: i.name }); await again(); }) }, 'برداشتن'))));
     })),
     (() => { const file = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, onchange: async () => { try { if (!file.files[0]) return; const r = await upload(file.files[0], ''); toast(`تصویر با نام ${r.name} ذخیره شد. برای جایش در متن بنویسید: ![توضیح](${r.name})`); await again(); } catch (error) { toast(error.message); } } }); return el('div', { style: 'margin-top:.8rem' }, el('button', { cls: 'link small', onclick: () => file.click() }, 'افزودن تصویر دیگر'), file); })());
