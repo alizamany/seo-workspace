@@ -10,7 +10,7 @@ import render_html
 import workspace as ws
 
 MAX_TEXT = 200_000
-MAX_KEPT = 200
+MAX_KEPT = 600
 _lock = threading.RLock()
 
 

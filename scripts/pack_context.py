@@ -13,11 +13,15 @@ import re
 import sys
 from datetime import datetime
 
+import answers
+import content
 import keywords as kw
 import normalize as nz
 import render_html
 import reportage
 import review
+import rollout
+import schedule
 import structure
 import workspace as ws
 
@@ -38,10 +42,15 @@ SECTIONS = {
     "page_content": "محتوای فعلی صفحه",
     "reportage": "مشخصات رپورتاژ",
     "cluster_brief": "خوشهٔ هدف",
+    "page_brief": "بریف همین صفحه",
+    "link_targets": "صفحه‌های قابل لینک",
     "keyword_map": "کیورد مپ",
     "map_issues": "تصمیم‌های باز کیورد مپ",
     "site_structure": "ساختار فعلی سایت",
     "site_pages": "صفحه‌های موجود سایت",
+    "attributes": "ویژگی‌های محصول",
+    "calendar": "تقویم محتوا",
+    "approved_content": "محتوای تأییدشدهٔ صفحه‌ها",
     "keyword": "دادهٔ عبارت هدف",
     "page_queries": "عبارت‌های صفحهٔ هدف",
     "context": "زمینهٔ پروژه (context.md)",
@@ -56,6 +65,7 @@ GSC_ONLY = {"summary", "losing_pages", "zero_click", "losing_page_queries", "win
 PAGE_SECTIONS = ["page_report", "page_content", "losing_queries", "winning_queries", "new_queries", "page_queries", "striking", "low_ctr", "cannibalization", "context", "rules", "agents"]
 SCOPED_SECTIONS = {"exact": PAGE_SECTIONS, "under": ["page_report", "losing_pages", "winning_pages", "losing_page_queries", "zero_click", *PAGE_SECTIONS[1:]]}
 INPUTS = {"query", "url", "cluster", "reportage"}
+TYPES = {"دسته": "category", "بلاگ": "blog", "محصول": "product"}  # قاعدهٔ نوشتن متن هر نوع صفحه در page-content.md
 QUERIES_PER_PAGE = 5
 PAGE_QUERY_ROWS = 60
 MAX_SITE_PAGES = 400
@@ -139,9 +149,11 @@ class Pack:
             for field in self.book["required"]:
                 if not getattr(self, "item" if field == "reportage" else field):
                     raise ws.WorkspaceError(f"این پلی‌بوک به {names[field]} نیاز دارد.")
+        self.setup = rollout.load(slug)
+        self.brief = next((a["text"] for a in answers.load(slug) if a["playbook"] in BRIEFS and (a.get("cluster") == self.cluster["id"] or a["subject"] == self.cluster["name"])), "") if self.cluster else ""
         wanted = options.get("sections") or (self.book["sections"] if self.book else DEFAULT_SECTIONS)
         # بخش وابسته به ورودی، بدون آن ورودی معنایی ندارد
-        needs = {"keyword": self.query, "page_queries": self.url, "page_report": self.url, "page_content": self.url, "cluster_brief": self.cluster, "reportage": self.item, "site_structure": structure.started(structure.load(slug))}
+        needs = {"keyword": self.query, "page_queries": self.url, "page_report": self.url, "page_content": self.url, "cluster_brief": self.cluster, "page_brief": self.brief, "link_targets": self.cluster, "reportage": self.item, "attributes": bool(self.setup["attributes"]), "site_structure": structure.started(structure.load(slug))}
         self.sections = [s for s in SECTIONS if s in wanted and needs.get(s, True) and (self.project["gsc"] or s not in GSC_ONLY)]
         self.report = None
         self.scoped = bool(self.book and self.book["id"] == "page-review")
@@ -360,6 +372,28 @@ class Pack:
         return self.capped(rows, lambda items: table(["خوشه", "نام صفحه", "نوع", "صفحه", "والد", "موج"],
                            [["، ".join(c["name"] for c in r["clusters"]) or "-", r["title"], r["section"], self.page(r["url"]), self.page(names[r["parent"]]) if r["parent"] else "-", num(r["wave"])] for r in items]), 400)
 
+    def page_brief(self):
+        """تیترهای بریف پایین‌تر از تیتر بخش می‌آیند تا جای بخش‌های بسته را نگیرند."""
+        return re.sub(r"^(#{1,4})(?=\s)", lambda m: "#" * min(len(m[1]) + 2, 6), self.brief, flags=re.M)
+
+    def link_targets(self):
+        slug, key = self.project["slug"], structure.path_key(self.cluster["target_url"])
+        pages, rows = content.Pages(slug), structure.view(slug)["rows"]
+        states = {"live": "در سایت", "wait": "ساخته می‌شود"}
+        out = [[r["title"], r["section"], self.page(r["url"]), states[pages.state(r["url"])[0]]] for r in rows if r["key"] not in ("/", key) and pages.state(r["url"])[0] in states]
+        listed = {r["key"] for r in rows}
+        out += [["-", "-", self.page(u), "در سایت"] for k, u in sorted(pages.known.items()) if k not in listed and k != key]
+        return self.capped(out, lambda items: table(["صفحه", "نوع", "آدرس", "وضعیت"], items), 200) if out else None
+
+    def attributes(self):
+        return table(["ویژگی", "اسلاگ", "مقدارها", "دسته‌ها"], [[a["name"], a["slug"] or "-", "؛ ".join(a["values"]) or "-", a["for"] or "-"] for a in self.setup["attributes"]])
+
+    def calendar(self):
+        return schedule.markdown(self.project["slug"])
+
+    def approved_content(self):
+        return content.approved_text(self.project["slug"])
+
     def map_issues(self):
         rows = self.map["issues"]
         return self.capped(rows, lambda items: table(["نوع", "عبارت", "شاهد", "پیشنهاد", "صفحه‌ها"],
@@ -461,6 +495,8 @@ class Pack:
             "previous_period": " تا ".join(view["previous"]) if view else "نامشخص",
             "query": self.query, "url": self.url, "medium": self.medium, "cluster": self.cluster["name"] if self.cluster else "",
             "section": self.cluster["section"] if self.cluster else "", "clusters_count": num(len(self.mapped())), "structure": "1" if structure.started(structure.load(self.project["slug"])) else "",
+            "brief": "1" if self.brief else "", "latin": "1" if self.setup["answers"].get("slugs") == "latin" else "", "rtl": "1" if self.project["language"] == "fa" else "",
+            "platform": rollout.PLATFORMS.get(rollout.platform(self.project["slug"], self.setup), "نامشخص"), **{f"is_{k}": "1" if self.cluster and k == TYPES.get(self.cluster["section"], "page") else "" for k in ("category", "blog", "product", "page")},
             "losing_pages_count": num(len(self.data["pages"]["losers"])), "striking_count": num(len(self.data["striking"])),
             "cannibalization_count": num(len(self.data["cannibalization"])), "low_ctr_count": num(len(self.data["low_ctr"])),
         }

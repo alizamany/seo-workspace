@@ -71,7 +71,9 @@ def _work(run: dict, prompt: str) -> None:
                 break
         text = "".join(parts).strip()
         if status == "ok" and text:
-            answer, status = tasks.keep(run["slug"], run["playbook"], run["subject"], text, run["cluster"], by=models.PROVIDERS[run["provider"]]["title"])["id"], "done"
+            kept = tasks.keep(run["slug"], run["playbook"], run["subject"], text, run["cluster"], by=models.PROVIDERS[run["provider"]]["title"])
+            answer, status = kept["id"], "done"
+            message = f"متن صفحه از جواب خوانده نشد: {kept['problem']}" if kept.get("content") == "unread" else ""
         elif status == "refused":
             status, message = "failed", "مدل به این درخواست جواب نداد. مدل دیگری را امتحان کنید."
         elif status == "cut":

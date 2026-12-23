@@ -1,17 +1,19 @@
 """سرور MCP خود ابزار: کانکتور Claude، ChatGPT و Gemini (ورود در scripts/connect.py) و Antigravity با کلید.
 
 مدل با اشتراک خود کاربر کار می‌کند: تسک را با دادهٔ پروژه می‌گیرد و جواب را برمی‌گرداند. مرجع همیشه داشبورد است:
-ابزاری برای حذف، تأیید، خرج سهمیه یا تغییر سایت نیست و جدول تازه جای مرحله‌ای را که کاربر تأیید کرده نمی‌گیرد.
+ابزاری برای حذف، تأیید، خرج سهمیه، انتشار یا تغییر سایت نیست و جدول تازه جای مرحله‌ای را که کاربر تأیید کرده نمی‌گیرد.
 هر اتصال همان نقش و همان پروژه‌های صاحبش را دارد (scripts/users.py).
 """
 from __future__ import annotations
 
 import json
 
+import content
 import intake
 import keywords as kw
 import pack_context
 import reportage
+import schedule
 import tasks
 import users
 import workspace as ws
@@ -30,14 +32,14 @@ def _tool(name: str, title: str, description: str, properties: dict, required: l
 
 
 PROJECT = {**TEXT, "description": "Project id from list_projects"}
-TARGET = {"cluster": {**TEXT, "description": "Page id from project_status, for the brief tasks"}, "url": {**TEXT, "description": "Page address, for page-review"},
+TARGET = {"cluster": {**TEXT, "description": "Page id from project_status, for the brief tasks and page-content"}, "url": {**TEXT, "description": "Page address, for page-review"},
           "query": {**TEXT, "description": "Search query, for query-drop or brief"}, "reportage": {**TEXT, "description": "Reportage id from project_status"}}
 TOOLS = [
     _tool("list_projects", "فهرست پروژه‌ها", "List the SEO projects this user can work on.", {}, [], True),
-    _tool("project_status", "وضعیت پروژه", "Steps of a project, the next open step, the tasks that fit it, and the pages that still need a content brief.", {"project": PROJECT}, ["project"], True),
+    _tool("project_status", "وضعیت پروژه", "Steps of a project, the next open step, the tasks that fit it, and the state of every page: needs a brief, needs text, waiting for approval, or live.", {"project": PROJECT}, ["project"], True),
     _tool("get_task", "گرفتن تسک", "Get one task as Markdown: instructions plus the project's real data, rules and context.",
           {"project": PROJECT, "task": {**TEXT, "description": "Task id from project_status, e.g. site-structure"}, **TARGET, "notes": {**TEXT, "description": "Extra wishes of the user"}}, ["project", "task"], True),
-    _tool("save_answer", "ذخیرهٔ جواب در پروژه", "Save the finished answer in the project. For seed-ideas, map-review and site-structure the table in the answer also updates the project's draft, unless the user has already approved that step; the user approves it in the dashboard.",
+    _tool("save_answer", "ذخیرهٔ جواب در پروژه", "Save the finished answer in the project. For tasks that end with a table (seed-ideas, map-review, site-structure, site-slugs, site-attributes, blog-ideas) the table also updates the project's draft, and page-content fills the text of that page, unless the user has already approved it; the user approves and publishes in the dashboard.",
           {"project": PROJECT, "task": {**TEXT, "description": "The same task id"}, "text": {**TEXT, "description": "The complete answer in Markdown, tables included"}, **TARGET,
            "import_table": {"type": "boolean", "description": "Set false to only save the text. Default true."}}, ["project", "task", "text"], False),
 ]
@@ -69,7 +71,8 @@ def _list(user: dict, _) -> str:
 def _task_of(step: dict) -> dict:
     """تسکی که همان مرحله را جلو می‌برد؛ بقیهٔ مرحله‌ها فقط در داشبورد انجام می‌شوند."""
     task = {"map": "map-review", "structure": "site-structure"}.get(step["id"], step["playbook"])
-    return {"task": task} if task else {"where": "a brief task for one of the pages below" if step["id"] == "brief" else "only in the dashboard"}
+    pages = {"brief": "a brief task (category-brief, article-brief or brief) for one of the pages below whose state is brief", "content": "page-content for one of the pages below whose state is text"}
+    return {"task": task} if task else {"where": pages.get(step["id"], "only in the dashboard")}
 
 
 def _open(step: dict) -> bool:
@@ -81,7 +84,7 @@ def _earlier(project: dict, task: str) -> str:
     if project["mode"] != "new":
         return ""
     steps = intake.workflow(project["slug"])["steps"]
-    at = next((i for i, s in enumerate(steps) if _task_of(s).get("task") == task or (s["id"] == "brief" and task in pack_context.BRIEFS)), 0)
+    at = next((i for i, s in enumerate(steps) if _task_of(s).get("task") == task or (s["id"] == "brief" and task in pack_context.BRIEFS) or (s["id"] == "content" and task == content.PLAYBOOK)), 0)
     waiting = "، ".join(f"«{s['title']}»" for s in steps[:at] if _open(s))
     return f"NOTE: earlier steps of this project are still open: {waiting}. Tell the user this first and ask whether to go on now.\n\n---\n\n" if waiting else ""
 
@@ -90,11 +93,12 @@ def _status(user: dict, args: dict) -> str:
     project = _project(user, args)
     slug = project["slug"]
     steps = intake.workflow(slug)["steps"]
+    dates = {r["id"]: r["date"] for rows in schedule.view(slug)["tracks"].values() for r in rows}
     return json.dumps({
         "next": next(({"title": s["title"], "how": s["how"], **_task_of(s)} for s in steps if _open(s)), None),
         "steps": [{"title": s["title"], "done": s["done"], "skipped": s["passed"], "state": s["state"], **_task_of(s)} for s in steps],
         "tasks": [{"task": b["id"], "title": b["title"], "description": b["description"], "needs": b["required"]} for b in _fitting(project)],
-        "pages": [{"cluster": b["id"], "name": b["name"], "section": b["section"], "wave": b["wave"], "brief_ready": b["ready"]} for b in intake.briefs(slug)[:200]],
+        "pages": [{"cluster": b["id"], "name": b["name"], "section": b["section"], "wave": b["wave"], "state": b["state"], "date": dates.get(b["id"], "")} for b in content.queue(slug)[:200]],
         "reportages": [{"reportage": r["id"], "keyword": r["keyword"]} for r in reportage.view(slug)["items"]],
     }, ensure_ascii=False, indent=1)
 
@@ -115,7 +119,9 @@ def _save(user: dict, args: dict) -> str:
         held = tasks.settled(project["slug"], options["playbook"])
         done = " The user has already approved this step, so the table was NOT imported and nothing changed. The user can import it from the saved answer in the dashboard." if held \
             else f" Imported table: {json.dumps(tasks.import_table(project['slug'], options['playbook'], text), ensure_ascii=False)}."
-    tasks.keep(project["slug"], options["playbook"], tasks.subject(project["slug"], options), text, options.get("cluster", ""), by=user["app"], app=True, held=held)
+    kept = tasks.keep(project["slug"], options["playbook"], tasks.subject(project["slug"], options), text, options.get("cluster", ""), by=user["app"], app=True, held=held or (options["playbook"] == content.PLAYBOOK and content.approved(project["slug"], options.get("cluster", ""))))
+    done += {"held": " The user has already approved the text of this page, so it was NOT replaced.", "unread": f" The page text could not be read ({kept.get('problem')}). Follow the output format of the task exactly and call save_answer again.",
+             "taken": " The text is on the page and waits for the user's approval."}.get(kept.get("content"), "")
     return f"Saved in project {project['slug']}.{done} The user reviews and approves it in the dashboard."
 
 

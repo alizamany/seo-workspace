@@ -1,26 +1,4 @@
-import { api, busy, el, field, go, listing, num, toast } from './core.js';
-import { openBrief } from './flow.js';
-
-/** بریف‌ها پشت سر هم: خوشهٔ بعدی بالای صفحه است و بقیه در فهرست. */
-export async function briefs({ root, project }) {
-  const { slug } = project;
-  const { items } = await api('GET', `/api/projects/${slug}/briefs`);
-  if (!items.length) {
-    return root.replaceChildren(el('section', { cls: 'panel' }, el('p', {}, 'بریف‌ها از روی خوشه‌های کیورد مپ ساخته می‌شوند و هنوز خوشه‌ای نیست.'),
-      el('button', { cls: 'btn main', style: 'margin-top:.6rem', onclick: () => go(slug, 'keywords', { step: 'keywords' }) }, 'افزودن کلمات')));
-  }
-  const next = items.find((b) => !b.ready), path = (b) => b.target_label.replace(/^https?:\/\/[^/]+/, '') || '/';
-  root.replaceChildren(
-    next ? el('section', { cls: 'panel spot' }, el('div', {}, el('p', { cls: 'muted small' }, 'بریف بعدی'), el('h2', {}, next.name),
-      el('p', { cls: 'small' }, `${next.section}، ${next.work_type}${next.wave ? `، موج ${num(next.wave)}` : ''}${next.volume === null ? '' : `، حجم ماهانه ${num(next.volume)}`}، `, el('bdi', { cls: 'url' }, path(next)))),
-    el('button', { cls: 'btn main', onclick: () => openBrief(slug, next) }, 'ساخت این بریف'))
-      : el('div', { cls: 'notice' }, 'برای همهٔ خوشه‌ها بریف ساخته شده است.'),
-    el('section', { cls: 'panel' }, el('header', {}, el('div', {}, el('h2', {}, 'همهٔ بریف‌ها'), el('p', { cls: 'muted small' }, 'خوشه‌های تأییدشده اول می‌آیند. ترتیب بقیه را موج ساخت و اولویت کیورد مپ تعیین می‌کند.'))),
-      listing([{ title: 'خوشه', raw: (b) => b.name, cell: (b) => b.name }, { title: 'نوع صفحه', raw: (b) => b.section, cell: (b) => b.section }, { title: 'صفحهٔ هدف', raw: (b) => b.target_label, cell: (b) => el('bdi', { cls: 'url small' }, path(b)) },
-        ...(items.some((b) => b.wave) ? [{ title: 'موج ساخت', raw: (b) => b.wave, cell: (b) => (b.wave ? num(b.wave) : '–') }] : []),
-        { title: 'حجم ماهانه', n: 1, raw: (b) => b.volume, cell: (b) => num(b.volume) }, { title: 'وضعیت', raw: (b) => b.status, cell: (b) => (b.ready ? el('span', { cls: 'up' }, b.status) : b.status) },
-        { title: '', cell: (b) => el('button', { cls: 'btn', 'aria-label': `${b.ready ? 'دیدن' : 'ساخت'} بریف ${b.name}`, onclick: () => openBrief(slug, b) }, b.ready ? 'دیدن' : 'ساخت') }], items, { empty: '', name: `${slug}-briefs`, step: 25 })));
-}
+import { api, busy, el, field, go, toast } from './core.js';
 
 /** پایان مسیر «از صفر»: سایت بالا آمده و سرچ کنسول به پروژه وصل می‌شود. */
 export async function launch({ root, project, state, reload }) {

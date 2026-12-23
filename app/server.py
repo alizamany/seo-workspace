@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import secrets
 import sys
 import threading
 import webbrowser
+import zipfile
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -27,6 +29,7 @@ import actions  # noqa: E402
 import agent  # noqa: E402
 import answers  # noqa: E402
 import connect as connector  # noqa: E402
+import content  # noqa: E402
 import auto  # noqa: E402
 import intake  # noqa: E402
 import keywords  # noqa: E402
@@ -37,11 +40,14 @@ import normalize  # noqa: E402
 import pack_context  # noqa: E402
 import review  # noqa: E402
 import reportage  # noqa: E402
+import rollout  # noqa: E402
 import runs  # noqa: E402
+import schedule  # noqa: E402
 import structure  # noqa: E402
 import tasks  # noqa: E402
 import tracker  # noqa: E402
 import users  # noqa: E402
+import wordpress  # noqa: E402
 import workspace as ws  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -52,6 +58,14 @@ MIN_PASSWORD = 12
 ROUTES: list[tuple[str, re.Pattern, object]] = []
 REQUEST = threading.local()  # base: نشانی عمومی برنامه، user: کاربر، token: نشست، ip
 LOGIN: dict[str, dict] = {}
+HELPER = Path(__file__).resolve().parent.parent / "helper" / "seo-workspace-helper.php"
+
+
+class File:
+    """پاسخی که فایل است، نه JSON."""
+
+    def __init__(self, data: bytes, mime: str, name: str = ""):
+        self.data, self.mime, self.name = data, mime, name
 
 
 def route(method: str, pattern: str, role: str = "editor"):
@@ -335,6 +349,105 @@ def structure_action(params, slug, action):
     return STRUCTURE_ACTIONS[action](slug, params)
 
 
+SITE_ACTIONS = {
+    "answer": lambda s, p: rollout.answer(s, p),
+    "confirm": lambda s, p: rollout.confirm(s, bool(p.get("on"))),
+    "attributes": lambda s, p: rollout.set_attributes(s, _list(p, "items")),
+}
+# این‌ها به سایت کارفرما وصل می‌شوند یا چیزی در آن می‌سازند
+SITE_ADMIN = {
+    "connect": lambda s, p: wordpress.connect(s, *(str(p.get(k) or "") for k in ("url", "user", "password"))),
+    "begin": lambda s, p: {"go": wordpress.begin(s, str(p.get("url") or ""), REQUEST.user["username"], REQUEST.base + "/site-login")},
+    "refresh": lambda s, p: wordpress.refresh(s),
+    "forget": lambda s, p: wordpress.forget(s),
+    "plan": lambda s, p: rollout.plan(s),
+    "build": lambda s, p: rollout.build(s, str(p.get("key") or "")),
+    "attribute": lambda s, p: rollout.build_attribute(s, str(p.get("name") or "")),
+}
+
+
+@route("GET", "/api/projects/([^/]+)/site")
+def site_view(_, slug):
+    return {**rollout.view(slug), "login": LOGIN.pop(f"site:{slug}", None), "helper": re.search(r"Version: ([\d.]+)", HELPER.read_text("utf-8"))[1]}
+
+
+@route("POST", f"/api/projects/([^/]+)/site/({'|'.join(SITE_ACTIONS)})")
+def site_action(params, slug, action):
+    return SITE_ACTIONS[action](slug, params)
+
+
+@route("POST", f"/api/projects/([^/]+)/site/({'|'.join(SITE_ADMIN)})", "admin")
+def site_change(params, slug, action):
+    return SITE_ADMIN[action](slug, params)
+
+
+@route("GET", "/api/helper.zip")
+def helper_zip(_):
+    """افزونهٔ کمکی وردپرس، آمادهٔ «افزودن افزونه ← بارگذاری»."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as pack:
+        pack.writestr("seo-workspace-helper/seo-workspace-helper.php", HELPER.read_bytes())
+    return File(out.getvalue(), "application/zip", "seo-workspace-helper.zip")
+
+
+@route("GET", "/api/projects/([^/]+)/calendar")
+def calendar_view(_, slug):
+    return schedule.view(slug)
+
+
+@route("POST", "/api/projects/([^/]+)/calendar")
+def calendar_change(params, slug):
+    return schedule.change(slug, params)
+
+
+@route("GET", "/api/projects/([^/]+)/calendar.xlsx")
+def calendar_file(_, slug):
+    return File(schedule.excel(slug), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", f"{slug}-content-calendar-{date.today().isoformat()}.xlsx")
+
+
+CONTENT_ACTIONS = {
+    "save": lambda s, p, i: content.save(s, i, p),
+    "approve": lambda s, p, i: content.approve(s, _list(p, "ids"), p.get("on") is not False),
+    "image": lambda s, p, i: content.add_image(s, i, *(str(p.get(k) or "") for k in ("name", "data", "alt"))),
+    "drop": lambda s, p, i: content.drop_image(s, i, str(p.get("name") or "")),
+    "mark": lambda s, p, i: content.mark(s, i, str(p.get("url") or "")),
+}
+CONTENT_ADMIN = {
+    "publish": lambda s, p, i: content.publish(s, i, str(p.get("how") or "draft"), bool(p.get("replace"))),
+    "restore": lambda s, p, i: content.restore(s, i),
+}
+
+
+@route("GET", "/api/projects/([^/]+)/content")
+def content_view(params, slug):
+    return content.detail(slug, str(params["id"])) if params.get("id") else {"items": content.queue(slug), "states": content.STATES, "site": wordpress.info(slug), "platform": rollout.platform(slug)}
+
+
+@route("POST", f"/api/projects/([^/]+)/content/({'|'.join(CONTENT_ACTIONS)})")
+def content_action(params, slug, action):
+    return CONTENT_ACTIONS[action](slug, params, str(params.get("id") or ""))
+
+
+@route("POST", f"/api/projects/([^/]+)/content/({'|'.join(CONTENT_ADMIN)})", "admin")
+def content_publish(params, slug, action):
+    return CONTENT_ADMIN[action](slug, params, str(params.get("id") or ""))
+
+
+@route("GET", "/api/projects/([^/]+)/media/([a-z0-9.-]+)")
+def content_media(_, slug, name):
+    return File(*content.media(slug, name))
+
+
+@route("GET", "/api/projects/([^/]+)/handover.zip")
+def handover(_, slug):
+    return File(content.handover(slug), "application/zip", f"{slug}-content-{date.today().isoformat()}.zip")
+
+
+@route("POST", "/api/projects/([^/]+)/tables/([a-z-]+)")
+def table_import(params, slug, playbook):
+    return tasks.import_table(slug, playbook, str(params.get("text") or ""), chosen=True)
+
+
 REPORTAGE_ACTIONS = {
     "create": lambda s, p, i: reportage.create(s, str(p.get("url") or ""), str(p.get("keyword") or "")),
     "remove": lambda s, p, i: reportage.remove(s, i),
@@ -529,6 +642,8 @@ class Handler(BaseHTTPRequestHandler):
             query = {k: v[0] for k, v in parse_qs(parts.query).items()} if method == "GET" else {}
             if method == "GET" and parts.path == "/oauth/callback":
                 return self.login_done(query)
+            if method == "GET" and parts.path == "/site-login":
+                return self.site_login(query)
             if method == "GET" and not parts.path.startswith("/api/"):
                 return self.static(unquote(parts.path))
             for verb, pattern, handler, role, scoped in ROUTES:
@@ -641,6 +756,18 @@ class Handler(BaseHTTPRequestHandler):
             LOGIN["result"] = {"ok": False, "message": str(exc)}
         self.send(303, b"", MIME[".txt"], {"Location": "/#/connections"})
 
+    def site_login(self, params: dict) -> None:
+        """برگشت از صفحهٔ «تأیید برنامه» وردپرس. رمز برنامه در آدرس است، پس فوراً به صفحه‌ای بدون آن می‌رویم."""
+        place = "/"
+        if not self.refusal(REQUEST.user, "admin", "", ""):
+            try:
+                result = wordpress.finish(params, REQUEST.user["username"])
+                LOGIN[f"site:{result['slug']}"] = result
+                place = f"/#/{result['slug']}/site"
+            except ws.WorkspaceError as exc:
+                self.log_error("site-login: %s", exc)
+        self.send(303, b"", MIME[".txt"], {"Location": place})
+
     def body(self) -> dict:
         try:
             size = int(self.headers.get("Content-Length") or 0)
@@ -670,7 +797,10 @@ class Handler(BaseHTTPRequestHandler):
         extra = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(target.name)}"} if download else {}
         self.send(200, target.read_bytes(), MIME[target.suffix], extra)
 
-    def reply(self, status: int, data: dict) -> None:
+    def reply(self, status: int, data: dict | File) -> None:
+        if isinstance(data, File):
+            name = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(data.name)}"} if data.name else {}
+            return self.send(status, data.data, data.mime, {**getattr(self, "extra", {}), **name})
         self.send(status, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8", getattr(self, "extra", None))
 
     def send(self, status: int, content: bytes, mime: str, extra: dict | None = None) -> None:

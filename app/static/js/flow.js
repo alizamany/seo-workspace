@@ -2,10 +2,14 @@ import { api, digits, el, go, link, num, toast } from './core.js';
 
 const BRIEFS = ['brief', 'category-brief', 'article-brief'];
 export const briefBook = (section) => ({ بلاگ: 'article-brief', دسته: 'category-brief' })[section] || 'brief';
+/** متن یک صفحه: خواندن، اصلاح، تأیید و انتشار. */
+export const openPage = (slug, item, step = 'content') => go(slug, 'content', { id: item.id, step });
 export const openBrief = (slug, item, step = 'brief') => go(slug, 'pack', { playbook: briefBook(item.section), cluster: item.id, step });
 
 // مرحله‌ای که صفحهٔ خودش را دارد و بازبینی با مدل در صفحهٔ بسته انجام می‌شود
 const REWORK = { map: ['map-review', 'برگشت به کیورد مپ'], structure: ['site-structure', 'برگشت به ساختار سایت'] };
+// تسک‌هایی که بخشی از یک مرحله‌اند و بعد از انجام به همان مرحله برمی‌گردند
+const PART = { site: ['site-slugs', 'site-attributes', 'site-build'], brief: ['blog-ideas', 'calendar-sheet'], content: ['page-content', 'site-build'] };
 const isOpen = (s) => !s.done && !s.passed;
 /** مرحلهٔ باز بعد از یک مرحله؛ اگر چیزی جلوتر نبود، از مرحله‌هایی که عقب مانده‌اند. */
 export const nextStep = (steps, from) => {
@@ -18,6 +22,7 @@ export const enter = (slug, s) => go(...place(slug, s));
 export const advance = async (slug, from) => enter(slug, nextStep((await api('GET', `/api/projects/${slug}/workflow`)).steps, from));
 
 const owns = (s, tab, params) => {
+  if (tab === 'pack' && PART[s.id]?.includes(params.playbook)) return true;
   if (s.id === 'brief' && tab === 'pack') return BRIEFS.includes(params.playbook) && Boolean(params.cluster);
   if (REWORK[s.id] && tab === 'pack') return params.playbook === REWORK[s.id][0];
   return s.tab === tab && (tab !== 'pack' || s.playbook === params.playbook);
@@ -40,6 +45,7 @@ export async function guide({ project, tab, params }) {
   if (tab === 'start' || (project.mode !== 'new' && !params.step)) return null;
   // هنگام نوشتن یک بریف، خود خوشه هم خوانده می‌شود تا نام و وضعیتش بالای صفحه بیاید
   const writing = tab === 'pack' && BRIEFS.includes(params.playbook) && params.cluster;
+  const text = tab === 'pack' && params.playbook === 'page-content', part = tab === 'pack' && Object.values(PART).flat().includes(params.playbook);
   const load = async () => {
     const [flow, list] = await Promise.all([api('GET', `/api/projects/${slug}/workflow`), writing && api('GET', `/api/projects/${slug}/briefs`)]);
     return { ...flow, brief: list && list.items.find((b) => b.id === params.cluster) };
@@ -57,7 +63,7 @@ export async function guide({ project, tab, params }) {
     head.replaceChildren(
       el('nav', { 'aria-label': 'مرحله‌های پروژه' }, el('ol', { cls: 'rail' }, steps.map((s) => el('li', { cls: [s.done && 'done', s === now && 'now'].filter(Boolean).join(' ') || null },
         el('a', { href: link(...place(slug, s)), title: s.title, 'aria-label': `${s.title}${s.done ? '، انجام شد' : ''}`, 'aria-current': s === now ? 'step' : null }, el('span', {}, s.short)))))),
-      el('div', { cls: 'site' }, `${project.name}، مرحلهٔ ${num(at + 1)} از ${num(steps.length)}`), el('h1', {}, flow.brief ? `بریف «${flow.brief.name}»` : now.title), el('p', { cls: 'how' }, flow.brief ? 'مدل را انتخاب کنید، بریف را بسازید و جواب را همین‌جا ذخیره کنید؛ بعد سراغ بریف بعدی بروید.' : now.how),
+      el('div', { cls: 'site' }, `${project.name}، مرحلهٔ ${num(at + 1)} از ${num(steps.length)}`), el('h1', {}, flow.brief ? `بریف «${flow.brief.name}»` : now.title), el('p', { cls: 'how' }, flow.brief ? 'مدل را انتخاب کنید، بریف را بسازید و جواب را همین‌جا ذخیره کنید؛ بعد متن همین صفحه را بنویسید یا سراغ بریف بعدی بروید.' : text ? 'مدل را انتخاب کنید و جواب را برگردانید؛ متن در صفحهٔ خودش باز می‌شود تا بخوانید و تأیید کنید.' : now.how),
       needed ? el('div', { cls: 'notice' }, 'این مرحله از بانک کلمات ساخته می‌شود و بانک هنوز خالی است. ', el('button', { cls: 'link', onclick: () => enter(slug, needed) }, `رفتن به ${needed.title}`)) : '');
 
     const move = async () => {
@@ -72,9 +78,11 @@ export async function guide({ project, tab, params }) {
     said.replaceChildren(el('strong', {}, flow.brief?.ready ? 'این بریف ذخیره شد' : !now.done ? 'وضعیت این مرحله' : ['seeds', 'keywords', 'rivals'].includes(now.id) ? 'برای مرحلهٔ بعد کافی است' : 'این مرحله کامل است'), el('span', {}, digits(now.state)));
     acts.replaceChildren(...[
       at > 0 && !inner && el('button', { cls: 'link small', onclick: () => enter(slug, steps[at - 1]) }, 'مرحلهٔ قبل'),
-      inner && el('button', { cls: 'link small', onclick: () => enter(slug, now) }, now.id === 'brief' ? 'فهرست بریف‌ها' : REWORK[now.id]?.[1] || 'برگشت'),
-      !(REWORK[now.id] && inner) && onward(now.done),
-      brief && tab === 'pack' && el('button', { cls: `btn${flow.brief?.ready ? ' main' : ''}`, onclick: () => openBrief(slug, brief) }, `بریف بعدی: ${brief.name}`)].filter(Boolean));
+      inner && el('button', { cls: 'link small', onclick: () => enter(slug, now) }, { brief: 'برگشت به تقویم', content: 'فهرست محتوا', site: 'برگشت به ساخت در سایت' }[now.id] || REWORK[now.id]?.[1] || 'برگشت'),
+      tab === 'content' && params.id && el('button', { cls: 'link small', onclick: () => go(slug, 'content', { step: 'content' }) }, 'فهرست محتوا'),
+      !((REWORK[now.id] || part || flow.brief) && inner) && onward(now.done),
+      brief && writing && el('button', { cls: 'btn', onclick: () => openBrief(slug, brief) }, `بریف بعدی: ${brief.name}`),
+      flow.brief?.ready && el('button', { cls: 'btn main', onclick: () => openPage(slug, flow.brief) }, 'نوشتن متن همین صفحه')].filter(Boolean));
     dock.classList.toggle('ready', Boolean(flow.brief?.ready || (now.done && next)));
   };
   draw();

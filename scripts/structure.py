@@ -361,6 +361,33 @@ def skip(slug: str, ids: list, on: bool) -> dict:
         return {"changed": len(items)}
 
 
+def relocate(slug: str, moves: dict[str, str]) -> int:
+    """آدرس تازهٔ چند صفحه با هم، بدون عوض شدن جایشان در درخت: آدرس واقعی بعد از ساخت در سایت، یا اسلاگ‌های تازه."""
+    with _Edit(slug) as edit:
+        moves = {k: _address(edit.project, edit.known, u) for k, u in moves.items() if k in edit.nodes and k != "/"}
+        moves = {k: u for k, u in moves.items() if u and u != edit.nodes[k]["url"]}
+        keys = {k: path_key(moves.get(k, n["url"])) for k, n in edit.nodes.items()}
+        twice = [k for k in moves if list(keys.values()).count(keys[k]) > 1]
+        for key in twice:
+            keys[key] = key
+            del moves[key]
+        changes = {}
+        for key, node in edit.nodes.items():
+            if key in moves or node["parent"] in moves:
+                fresh = {"parent": keys.get(node["parent"], node["parent"])} if node["parent"] else {}
+                if key in moves:
+                    fresh["target_url" if node["clusters"] else "url"] = moves[key]
+                    if node["clusters"]:
+                        # صفحهٔ تازه‌ساخته هنوز متن ندارد و همان «جدید» می‌ماند
+                        for item, record in zip(node["clusters"], edit.records(node)):
+                            record.setdefault("work_type", item["work_type"])
+                changes[key] = (edit.records(node), fresh)
+        for records, fresh in changes.values():
+            for record in records:
+                record.update(fresh)
+        return len(moves)
+
+
 def add_page(slug: str, data: dict) -> dict:
     with _Edit(slug) as edit:
         url = _address(edit.project, edit.known, data.get("url"))

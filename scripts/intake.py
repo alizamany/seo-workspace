@@ -138,6 +138,8 @@ def _pages(found: list[dict]) -> list[dict]:
 
 def workflow(slug: str) -> dict:
     """مرحله‌های مسیر پروژه، از روی چیزی که واقعاً ذخیره شده است."""
+    import content  # content خودش از briefs همین فایل استفاده می‌کند
+    import rollout
     store, project = kw.load(slug), ws.load_project(slug)
     items = _pages(kw.build(project, store)["clusters"])
     site = structure.status(slug, project, items)
@@ -168,9 +170,16 @@ def workflow(slug: str) -> dict:
                    not ESSENTIAL & set(pending), len(pending) < len(QUESTIONS), f"{len(pending)} پرسش بی‌جواب" if pending else "همهٔ پرسش‌ها جواب دارند")
     keyword_map = step("map", "کیورد مپ", "خوشه‌بندی و کیورد مپ", "هر خوشه یک صفحه می‌شود. عبارت‌هایی را که یک صفحه جوابشان را می‌دهد یکی کنید، بی‌ربط‌ها را حذف کنید و بعد تأیید کنید.", "map",
                        items and approved == len(items), approved, f"{approved} از {len(items)} خوشه تأیید شده" if items else "بانک کلمات هنوز خالی است", needs=words)
-    brief = step("brief", "بریف‌ها", "بریف صفحه‌ها", "از خوشهٔ اول شروع کنید؛ بعد از ذخیرهٔ هر بریف، خوشهٔ بعدی پیشنهاد می‌شود.", "briefs",
+    brief = step("brief", "تقویم و بریف", "تقویم محتوا و بریف‌ها", "صفحه‌های فروش و بلاگ دو تقویم جدا دارند. تاریخ‌ها را تنظیم کنید و بریف‌ها را به همان ترتیب بسازید.", "briefs",
                  wanted and ready == len(wanted), ready, f"{ready} از {len(wanted)} بریف ساخته شده" if items else "بانک کلمات هنوز خالی است", needs=words)
+    have = content.counts(slug)
+    pages_total, live = sum(have.values()), have["live"]
+    written = have["review"] + have["ready"] + have["draft"] + have["scheduled"]
+    said = "، ".join(f"{have[k]} {t}" for k, t in (("review", "منتظر تأیید"), ("ready", "آمادهٔ سایت"), ("draft", "پیش‌نویس"), ("scheduled", "زمان‌بندی‌شده"), ("live", "منتشرشده")) if have[k])
+    produce = step("content", "محتوا و انتشار", "تولید محتوا و انتشار", "برای هر بریف متن و تصویر بسازید، بخوانید و تأیید کنید؛ بعد با هم در سایت بگذارید.", "content",
+                   pages_total and live == pages_total, written or live, "بانک کلمات هنوز خالی است" if not items else f"{pages_total} صفحه: {said}" if said else f"{have['text']} بریف آمادهٔ نوشتن است" if have["text"] else "هنوز متنی نوشته نشده", needs=words)
     if project["mode"] == "new":
+        built = rollout.progress(slug)
         steps = [
             context,
             step("seeds", "عبارت‌های بذر", "پیدا کردن عبارت‌های بذر", "مدل زبانی از روی اطلاعات کارفرما فهرست اولیهٔ کلمات را می‌سازد؛ جدولش را همین‌جا وارد کنید.", "pack",
@@ -183,7 +192,9 @@ def workflow(slug: str) -> dict:
             step("structure", "ساختار سایت", "ساختار سایت", "هر صفحه کجای سایت می‌نشیند، چه آدرسی دارد و در کدام موج ساخته می‌شود. درخت را مرتب و بعد تأیید کنید.", "structure",
                  items and site["done"], site["started"], "بانک کلمات هنوز خالی است" if not items else f"{site['missing']} خوشهٔ تازه هنوز در ساختار نیست" if site["approved"] and site["missing"]
                  else f"{site['pages']} صفحه، {site['first']} صفحه در موج اول" if site["done"] else f"{site['pages']} صفحه، هنوز تأیید نشده" if site["started"] else "هنوز ساخته نشده", needs=words),
-            brief,
+            step("site", "ساخت در سایت", "پیاده‌سازی ساختار در سایت", "به چند پرسش جواب دهید، سایت را وصل کنید و پیش‌نمایش را ببینید؛ با تأیید شما دسته‌ها و صفحه‌ها ساخته می‌شوند.", "site", built["done"], built["made"] or built["platform"],
+                 "بانک کلمات هنوز خالی است" if not items else "ساختار در سایت اجرا شده" if built["done"] else f"{built['made']} از {built['total']} دسته و صفحه در سایت هست" if built["connected"] else "سایت هنوز وصل نیست", needs=words),
+            brief, produce,
             step("gsc", "سرچ کنسول", "راه‌اندازی و سرچ کنسول", "وقتی سایت بالا آمد، سرچ کنسول را وصل کنید تا داشبورد و پیگیری نتیجه‌ها فعال شود.", "launch", project["gsc"], False,
                  "وصل است" if project["gsc"] else "بعد از راه‌اندازی سایت"),
         ]
@@ -197,7 +208,7 @@ def workflow(slug: str) -> dict:
             step("pages", "فهرست صفحه‌ها", "فهرست صفحه‌های سایت", "آدرس صفحه‌های موجود را بگیرید تا برای صفحه‌ای که هست، صفحهٔ تکراری پیشنهاد نشود.", "map", store["pages"], False,
                  f"{len(store['pages'])} صفحه" if store["pages"] else "هنوز خوانده نشده"),
             step("keywords", "کلمات", "کلمات کلیدی", "کوئری‌های خود سایت را وارد کنید و عبارت‌های مرتبط و کلمات رقیب را اضافه کنید.", "keywords", total, total, counted),
-            keyword_map, brief,
+            keyword_map, brief, produce,
         ]
     return {"mode": project["mode"], "steps": steps, "plan": "site-structure" if project["mode"] == "new" else "content-plan",
             "next_briefs": [{k: b[k] for k in ("id", "name", "section")} for b in wanted if not b["ready"]][:2]}

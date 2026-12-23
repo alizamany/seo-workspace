@@ -1,6 +1,7 @@
 """python -m unittest discover tests"""
 import base64
 import hashlib
+import io
 import json
 import re
 import os
@@ -12,9 +13,11 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from xml.etree import ElementTree
 
 REPO = Path(__file__).resolve().parent.parent
 TMP = Path(tempfile.mkdtemp())
@@ -30,6 +33,7 @@ import answers  # noqa: E402
 import auto  # noqa: E402
 import clusters  # noqa: E402
 import connect as connector  # noqa: E402
+import content  # noqa: E402
 import fetch  # noqa: E402
 import intake  # noqa: E402
 import keywords as kw  # noqa: E402
@@ -43,11 +47,14 @@ import render_html  # noqa: E402
 import reportage  # noqa: E402
 import structure  # noqa: E402
 import review  # noqa: E402
+import rollout  # noqa: E402
 import runs  # noqa: E402
+import schedule  # noqa: E402
 import server  # noqa: E402
 import tasks  # noqa: E402
 import tracker  # noqa: E402
 import users  # noqa: E402
+import wordpress  # noqa: E402
 import workspace as ws  # noqa: E402
 
 SITE = "sc-domain:test.com"
@@ -128,7 +135,7 @@ class Packs(unittest.TestCase):
                         pc.build_pack("sample-site", {"playbook": book["id"]})
                     continue
                 text = pc.build_pack("sample-site", {"playbook": book["id"], **options})["markdown"]
-                self.assertNotRegex(text, r"\{\{|\}\}|\[خالی\]|<!--")
+                self.assertNotRegex(text, r"\{\{|\}\}|\[خالی\]|<!--(?!more-->)")
                 self.assertEqual(text.split("\n## ")[1].split("\n")[0], "Prompt Header (دستور اجرا)")
 
     def test_limits_and_export_name(self):
@@ -162,7 +169,7 @@ class Intake(unittest.TestCase):
         self.assertNotIn("چیز دیگر", ws.read_doc("test", "context.md"))
         self.assertEqual(ws.load_project("test")["seeds"], ["کفش کوه", "کوله پشتی"])
         flow = intake.workflow("test")
-        self.assertEqual([s["id"] for s in flow["steps"]], ["context", "seeds", "keywords", "rivals", "map", "structure", "brief", "gsc"])
+        self.assertEqual([s["id"] for s in flow["steps"]], ["context", "seeds", "keywords", "rivals", "map", "structure", "site", "brief", "content", "gsc"])
         for book in ("seed-ideas", "site-structure"):
             self.assertIn("هنوز در سرچ کنسول داده ندارد" if book == "site-structure" else "متن کارفرما", pc.build_pack("test", {"playbook": book})["markdown"])
         for blocked in (lambda: kw.from_gsc("test"), lambda: fetch.fetch("test", "daily", fetch.periods(28))):
@@ -1631,6 +1638,399 @@ class Connector(unittest.TestCase):
         last = news()["id"]
         tasks.keep("fresh", "site-structure", "", "متن دستی")
         self.assertEqual(news()["id"], last)
+
+
+class FakeWordpress(BaseHTTPRequestHandler):
+    """وردپرس ساختگی با ووکامرس و افزونهٔ کمکی. هر درخواست ثبت می‌شود."""
+    USER, PASSWORD = "mina", "abcd efgh ijkl mnop"
+    TERM = ("product_cat", "categories")
+
+    @classmethod
+    def reset(cls):
+        cls.items, cls.log, cls.caps, cls.helper, cls.wall, cls.last = {}, [], ["publish_pages", "publish_posts", "publish_products", "edit_product_terms", "upload_files"], True, 0, 100
+        cls.attributes, cls.values = [], {}
+        cls.add("product_cat", name="دسته‌بندی نشده", slug="uncategorized")
+
+    @classmethod
+    def add(cls, kind, **given):
+        cls.last += 1
+        row = {"id": cls.last, "kind": kind, "slug": "", "parent": 0, "name": "", "title": "", "content": "", "description": "", "status": "publish", "seo": {}, "excerpt": "", "rendered": "", **given}
+        cls.items[row["id"]] = row
+        return row
+
+    @property
+    def base(self):
+        return f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def path_of(self, row):
+        up = self.items.get(row["parent"])
+        return (self.path_of(up) if up else "/product-category/" if row["kind"] == "product_cat" else "/") + row["slug"] + "/"
+
+    def show(self, row):
+        out = {"id": row["id"], "slug": row["slug"], "parent": row["parent"], "count": 0, "seo_workspace": {"title": "", "description": "", "keyword": "", **row["seo"]} if self.helper else None}
+        live = self.base + urllib.parse.quote(self.path_of(row))
+        if row["kind"] in self.TERM:
+            return {**out, "name": row["name"], "description": row["description"], "link": live}
+        return {**out, "title": {"raw": row["title"], "rendered": row["title"]}, "content": {"raw": row["content"], "rendered": row["rendered"] or row["content"]}, "status": row["status"], "date": row.get("date", "2026-01-01T00:00:00"), "generated_slug": "from-title",
+                "link": live if row["status"] == "publish" else f"{self.base}/?page_id={row['id']}", "permalink_template": self.base + urllib.parse.quote(self.path_of({**row, "slug": ""}).replace("//", "/")) + "%pagename%/"}
+
+    def out(self, status, data, mime="application/json", **headers):
+        body = data if isinstance(data, bytes) else json.dumps(data).encode()
+        self.send_response(status)
+        for name, value in {"Content-Type": mime, "Content-Length": str(len(body)), **headers}.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def handle_any(self):
+        parts = urllib.parse.urlsplit(self.path)
+        query, raw = dict(urllib.parse.parse_qsl(parts.query)), self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        given = json.loads(raw) if raw and "json" in self.headers["Content-Type"] else {}
+        path = parts.path.removeprefix("/wp-json/")
+        self.log.append((self.command, path, given, self.headers.get("Authorization")))
+        if self.wall:
+            return self.out(self.wall, b"<h1>blocked</h1>", "text/html")
+        if parts.path == "/":
+            return self.out(200, b"<html></html>", "text/html", Link=f'<{self.base}/wp-json/>; rel="https://api.w.org/"')
+        if path == "":
+            return self.out(200, {"name": "فروشگاه", "namespaces": ["wp/v2", "wc/v3", *(["seo-workspace/v1"] if self.helper else [])], "authentication": {"application-passwords": {"endpoints": {"authorization": f"{self.base}/wp-admin/authorize-application.php"}}}})
+        key = "Basic " + base64.b64encode(f"{self.USER}:{self.PASSWORD}".encode()).decode()
+        if self.headers.get("Authorization") != key:
+            return self.out(401, {"code": "incorrect_password", "message": "no"})
+        if path == "wp/v2/users/me":
+            return self.out(200, {"name": "مینا", "roles": ["shop_manager"], "capabilities": {c: True for c in self.caps}})
+        if path == "seo-workspace/v1/status":
+            return self.out(200, {"version": "1.0.0", "seo": "rankmath", "hidden": False, "permalinks": "/%postname%/"})
+        if path == "wp/v2/media":
+            row = self.add("media", slug=self.headers["Content-Disposition"])
+            return self.out(201, {"id": row["id"], "source_url": f"{self.base}/up/{row['id']}.png", "media_details": {"width": 10, "height": 5}})
+        if path.startswith(("wp/v2/media/", "wc/v3/products/categories/")):
+            return self.out(200, {"id": int(path.rsplit("/", 1)[1])})
+        found = re.fullmatch(r"wc/v3/products/attributes(?:/(\d+)/terms)?", path)
+        if found:
+            rows = self.values.setdefault(int(found[1]), []) if found[1] else self.attributes
+            if self.command == "GET":
+                return self.out(200, rows)
+            rows.append({"id": len(rows) + 1, "slug": "", **given})
+            return self.out(201, rows[-1])
+        kinds = {v.split("/")[-1]: k for k, v in wordpress.PATHS.items()}
+        kind, _, ident = path.replace("wc/v3/products", "wp/v2/product").removeprefix("wp/v2/").partition("/")
+        kind = kinds[kind]
+        if self.command == "GET":
+            if ident:
+                row = self.items.get(int(ident))
+                return self.out(200, self.show(row)) if row else self.out(404, {"code": "rest_post_invalid_id", "message": "x"})
+            rows = [r for r in self.items.values() if r["kind"] == kind and ("slug" not in query or r["slug"] == query["slug"]) and ("parent" not in query or str(r["parent"]) == query["parent"])]
+            return self.out(200, [self.show(r) for r in rows] if query.get("page", "1") == "1" else [])
+        row = self.items[int(ident)] if ident else self.add(kind, status="draft" if kind != "product_cat" else "publish")
+        row.update({k: v for k, v in given.items() if k in ("slug", "parent", "name", "title", "content", "description", "status", "excerpt", "date")})
+        if path.startswith("wc/v3"):
+            row.update(title=given["name"], content=given["description"], description="")
+        row["seo"] = {**row["seo"], **given.get("seo_workspace", {})}
+        self.out(200 if ident else 201, self.show(row))
+    do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = handle_any
+
+    def log_message(self, *_):
+        pass
+
+
+class Site(unittest.TestCase):
+    """از ساختار تأییدشده تا محتوای منتشرشده."""
+    TREE = """| keyword | page_title | section | target_url | parent_url | wave |
+|---|---|---|---|---|---|
+| چادر کوه | چادر | دسته | /tent/ | / | 1 |
+| چادر دو نفره | چادر دو نفره | دسته | /tent/two/ | /tent/ | 1 |
+| کیسه خواب | کیسه خواب | دسته | /sleeping-bag/ | / | 1 |
+| چادر آلپ | چادر آلپ | محصول | /alp/ | /tent/ | 2 |
+| اجاره چادر | اجاره | خدمت | /rent/ | / | 2 |
+| راهنمای خرید چادر | راهنمای خرید چادر | بلاگ | /tent-guide/ | / | 3 |
+| | درباره ما | سایر | /about/ | / | 1 |"""
+
+    def setUp(self):
+        shutil.rmtree(TMP / "projects/site", ignore_errors=True)
+        ws.create_project({"slug": "site", "name": "سایت", "site_url": "https://site.example/", "language": "fa", "mode": "new", "gsc": "no"})
+        FakeWordpress.reset()
+        self.fake, self.url = serve(FakeWordpress)
+        path = ws.project_dir("site") / "project.json"
+        ws.write_text(path, json.dumps({**json.loads(path.read_text("utf-8")), "site_url": self.url + "/"}))
+        rows = [("چادر کوه", "چادر", "دسته", 900), ("چادر دو نفره", "چادر دو نفره", "دسته", 300), ("کیسه خواب", "کیسه خواب", "دسته", 500), ("چادر آلپ", "چادر آلپ", "محصول", 40), ("اجاره چادر", "اجاره چادر", "خدمت", 60), ("راهنمای خرید چادر", "راهنمای خرید چادر", "بلاگ", 80)]
+        kw.import_text("site", "| keyword | cluster | section | volume |\n|---|---|---|---|\n" + "\n".join(f"| {a} | {b} | {c} | {v} |" for a, b, c, v in rows))
+        structure.import_answer("site", self.TREE)
+        self.ids = {c["name"]: c["id"] for c in kw.view("site")["clusters"]}
+
+        def clean():
+            self.fake.shutdown()
+            self.fake.server_close()
+            (TMP / ".sites.json").unlink(missing_ok=True)
+            shutil.rmtree(TMP / "projects/site", ignore_errors=True)
+        self.addCleanup(clean)
+
+    def link(self):
+        return wordpress.connect("site", self.url, FakeWordpress.USER, FakeWordpress.PASSWORD)
+
+    def built(self):
+        self.link()
+        structure.approve("site")
+        for row in rollout.plan("site")["rows"]:
+            if row["action"] == "create":
+                rollout.build("site", row["key"])
+
+    def text(self, title="خرید چادر کوه", body=""):
+        return f"""Title: {title}
+Meta Description: راهنمای خرید چادر کوه.
+H1: چادر کوه
+Slug: tent
+
+=== متن ===
+
+چادر کوه برای باد و سرما ساخته می‌شود و وزن کمی دارد. پیش از خرید، تعداد نفر و فصل استفاده را مشخص کنید و وزن آن را بسنجید.
+{body}
+<!--more-->
+
+## کدام چادر؟
+
+مدل [دو نفره](/tent/two/) سبک است. [راهنما](/tent-guide/) و <script>alert(1)</script> و [بد](javascript:alert(1)) و [گم](/nowhere/).
+
+=== تصویرها ===
+
+| file | alt | prompt |
+|---|---|---|
+| tent-photo | چادر کوه نارنجی | عکس واقعی |
+"""
+
+    def refuse(self, words, work, *given, **more):
+        with self.assertRaisesRegex(ws.WorkspaceError, words):
+            work(*given, **more)
+
+    def test_connection(self):
+        connect = lambda url=self.url, user=FakeWordpress.USER, password=FakeWordpress.PASSWORD: wordpress.connect("site", url, user, password)
+        self.refuse("رمز برنامه درست نیست", connect, password="wrong")
+        self.refuse("دامنهٔ همین پروژه", connect, "https://other.example/")
+        self.refuse("دامنهٔ همین پروژه", connect, "http://169.254.169.254/")
+        FakeWordpress.caps = ["publish_posts"]
+        self.refuse("فقط نویسنده است", connect)
+        FakeWordpress.reset()
+        FakeWordpress.wall = 418
+        self.refuse(r"کد 418.*فایروال", connect)
+        FakeWordpress.wall = 0
+        self.assertIsNone(wordpress.info("site"))
+        info = connect()
+        self.assertEqual((info["shop"], info["seo"], info["helper"], info["base"], info["user"]), (True, "rankmath", "1.0.0", "/product-category/", "mina"))
+        self.assertNotIn(FakeWordpress.PASSWORD, json.dumps([info, rollout.view("site"), content.queue("site"), agent_text()], ensure_ascii=False))
+        self.assertEqual((TMP / ".sites.json").stat().st_mode & 0o777, 0o600)
+        for method in ("DELETE", "PUT", "PATCH"):
+            self.refuse("حذف نمی‌کند", wordpress.client("site").call, method, "wp/v2/pages/1")
+        wordpress.forget("site")
+        self.assertIsNone(wordpress.info("site"))
+        # ورود از صفحهٔ خود وردپرس: فقط یک بار و فقط برای همان کاربر
+        go = urllib.parse.urlsplit(wordpress.begin("site", self.url, "boss", "https://tool.example/site-login"))
+        back = dict(urllib.parse.parse_qsl(go.query))
+        self.assertEqual((go.path, back["app_name"]), ("/wp-admin/authorize-application.php", "SEO Workspace"))
+        state = {"state": back["success_url"].split("state=")[1], "user_login": "mina", "password": FakeWordpress.PASSWORD}
+        self.assertTrue(wordpress.finish(state, "boss")["ok"])
+        self.assertEqual(wordpress.info("site")["user"], "mina")
+        self.refuse("معتبر نیست", wordpress.finish, state, "boss")
+        other = wordpress.begin("site", self.url, "boss", "https://tool.example/site-login").split("state%3D")[1].split("&")[0]
+        self.refuse("معتبر نیست", wordpress.finish, {**state, "state": other}, "someone")
+
+    def test_structure_is_built_once_and_nothing_is_overwritten(self):
+        about = FakeWordpress.add("page", slug="about", title="دربارهٔ شرکت", content="<p>متن خودشان</p>")
+        self.link()
+        self.refuse("اول ساختار سایت را تأیید", rollout.build, "site", "/tent/")
+        structure.approve("site")
+        FakeWordpress.log.clear()
+        plan = rollout.plan("site")
+        self.assertEqual({r["title"]: (r["type"], r["action"]) for r in plan["rows"]}, {"صفحهٔ اصلی": ("", "skip"), "چادر": ("دستهٔ محصول", "create"), "چادر دو نفره": ("دستهٔ محصول", "create"), "چادر آلپ": ("محصول", "later"), "کیسه خواب": ("دستهٔ محصول", "create"),
+                                                                                       "اجاره": ("برگه", "create"), "راهنمای خرید چادر": ("نوشته", "later"), "درباره ما": ("برگه", "exists")})
+        self.assertEqual({m for m, *_ in FakeWordpress.log}, {"GET"})  # پیش‌نمایش چیزی نمی‌نویسد
+        self.assertEqual(next(r["url"] for r in plan["rows"] if r["title"] == "چادر دو نفره"), "/product-category/tent/two/")
+        two = next(r["key"] for r in plan["rows"] if r["title"] == "چادر دو نفره")
+        self.refuse("اول «چادر» باید ساخته شود", rollout.build, "site", two)
+        made = [rollout.build("site", r["key"]) for r in plan["rows"] if r["action"] == "create"]
+        self.assertTrue(all(m["created"] for m in made))
+        self.assertFalse(rollout.build("site", "/tent/")["created"])  # کلیک دوم با آدرس قبلی
+        cats = {r["name"]: r for r in FakeWordpress.items.values() if r["kind"] == "product_cat"}
+        self.assertEqual(cats["چادر دو نفره"]["parent"], cats["چادر"]["id"])
+        self.assertEqual([r["status"] for r in FakeWordpress.items.values() if r["title"] == "اجاره"], ["draft"])
+        self.assertEqual((about["title"], about["content"], about["status"]), ("دربارهٔ شرکت", "<p>متن خودشان</p>", "publish"))
+        count = len(FakeWordpress.items)
+        again = rollout.plan("site")
+        self.assertEqual((again["create"], again["exists"], len(FakeWordpress.items)), (0, 5, count))
+        self.assertTrue(rollout.progress("site")["done"])
+        self.assertEqual({m for m, *_ in FakeWordpress.log}, {"GET", "POST"})
+        # آدرس واقعی سایت در کیورد مپ نشسته و صفحهٔ ساخته‌شده دیگر با جدول مدل جابه‌جا نمی‌شود
+        self.assertTrue(next(c for c in kw.view("site")["clusters"] if c["name"] == "چادر")["target_url"].endswith("/product-category/tent/"))
+        self.assertEqual(rollout.import_slugs("site", "| target_url | new_url |\n|---|---|\n| /product-category/tent/ | /x/ |\n| /tent-guide/ | /buy-guide/ |"), {"moved": 1, "kept": 1})
+        # ویژگی‌ها
+        self.assertEqual(rollout.import_attributes("site", "| attribute | slug | values | categories |\n|---|---|---|---|\n| جنس | material | نایلون، پلی‌استر | چادر |")["count"], 1)
+        self.assertEqual(rollout.build_attribute("site", "جنس"), {"created": True, "added": 2})
+        self.assertEqual(rollout.build_attribute("site", "جنس"), {"created": False, "added": 0})
+        self.assertFalse(FakeWordpress.attributes[0]["has_archives"])
+
+    def test_answer_is_read_cleaned_and_held_until_approved(self):
+        item = content.parse("بفرمایید:\n\n```markdown\n" + self.text(body="\nگارانتی [تکمیل شود: مدت] است.") + "```\nموفق باشید")
+        self.assertEqual((item["title"], item["h1"], item["slug"], [i["name"] for i in item["images"]]), ("خرید چادر کوه", "چادر کوه", "tent", ["tent-photo"]))
+        self.assertNotIn("موفق", item["body"])
+        self.refuse("متن صفحه در جواب پیدا نشد", content.parse, "Title: x\n\nکوتاه")
+        cid = self.ids["چادر"]
+        self.assertEqual(content.counts("site")["review"], 0)
+        kept = tasks.keep("site", "page-content", "چادر", self.text(body="\nگارانتی [تکمیل شود: مدت] است."), cid)
+        self.assertEqual(kept["content"], "taken")
+        self.assertEqual(tasks.keep("site", "page-content", "چادر", "جواب بی‌قالب", cid)["content"], "unread")
+        found = content.detail("site", cid)
+        for bad in ("<script", "javascript:"):
+            self.assertNotIn(bad, found["html"] + found["plain"])
+        self.assertIn("&lt;script&gt;", found["plain"])
+        texts = " ".join(c["text"] for c in found["checks"])
+        for words in ("جای خالی", "نه در سایت دیده شده", "هنوز منتشر نشده", "آدرس لینک درست نیست", "بارگذاری نشده"):
+            self.assertIn(words, texts)
+        self.assertEqual(content.approve("site", [cid])["held"][0]["name"], "چادر")
+        content.save("site", cid, {"body": found["item"]["body"].replace("[تکمیل شود: مدت]", "دو سال")})
+        self.assertEqual(content.approve("site", [cid]), {"approved": 1, "held": []})
+        self.assertEqual(content.save("site", cid, {}), {"ok": True, "changed": False})
+        self.assertEqual(content.detail("site", cid)["state"], "ready")
+        # جواب بعدی یک برنامه، متن تأییدشده را عوض نمی‌کند
+        self.assertEqual(tasks.keep("site", "page-content", "چادر", self.text(title="دیگر"), cid, app="x", by="Claude")["content"], "held")
+        self.assertEqual(content.detail("site", cid)["item"]["title"], "خرید چادر کوه")
+        png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 50).decode()
+        self.refuse("فقط تصویر", content.add_image, "site", cid, "x", base64.b64encode(b"<svg onload=1>").decode())
+        content.add_image("site", cid, "../../Tent Photo.PNG", png)
+        file = next(i["file"] for i in content.detail("site", cid)["item"]["images"] if i.get("file"))
+        self.assertRegex(file, r"^tent-photo-[0-9a-f]{8}\.png$")
+        content.add_image("site", cid, "second", png, "دوم")
+        self.assertIn("در متن جایی ندارند", " ".join(c["text"] for c in content.detail("site", cid)["checks"]))
+        content.drop_image("site", cid, "second")
+        content.save("site", cid, {"body": content.detail("site", cid)["item"]["body"] + "\n\n![چادر](tent-photo.png)"})
+        self.assertEqual(content.detail("site", cid)["state"], "review")  # تغییر متن تأیید را برمی‌دارد
+        content.approve("site", [cid])
+        self.refuse("تصویر پیدا نشد", content.media, "site", "../project.json")
+        with zipfile.ZipFile(io.BytesIO(content.handover("site"))) as pack:
+            self.assertEqual(sorted(n.split("/")[0] for n in pack.namelist()), ["images", "pages", "pages.csv"])
+            page = pack.read(next(n for n in pack.namelist() if n.startswith("pages/"))).decode()
+        self.assertIn(f'<img src="../images/{file}" alt="چادر کوه نارنجی">', page)
+        self.assertNotIn("javascript:", page)
+
+    def test_publish_asks_before_replacing_and_can_go_back(self):
+        self.built()
+        cid = self.ids["چادر"]
+        self.refuse("هنوز تأیید نشده", content.publish, "site", cid)
+        content.take("site", cid, self.text())
+        content.approve("site", [cid])
+        content.add_image("site", cid, "tent-photo", base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 50).decode())
+        term = next(r for r in FakeWordpress.items.values() if r["name"] == "چادر")
+        term.update(description="<h2>متن قدیمی</h2><p>کارفرما نوشته است.</p>", seo={"title": "عنوان قدیمی"})
+        FakeWordpress.log.clear()
+        asked = content.publish("site", cid)
+        self.assertEqual((asked["needs"], asked["words"], asked["live"]), ("replace", 5, True))
+        self.assertEqual({m for m, *_ in FakeWordpress.log}, {"GET"})
+        done = content.publish("site", cid, replace=True)
+        self.assertEqual((done["status"], done["seo"], done["lost"], done["pending"]), ("publish", "written", False, 1))
+        self.assertIn('<a href="' + self.url + '/product-category/tent/two/">دو نفره</a>', urllib.parse.unquote(term["description"]))
+        self.assertIn("مدل", term["description"])
+        for bad in ("<script", "javascript:", "/nowhere/", "/tent-guide/"):
+            self.assertNotIn(bad, term["description"])
+        self.assertEqual((term["seo"]["title"], term["description"].count("<!--more-->"), term["description"].count("wp-image-")), ("خرید چادر کوه", 1, 0))
+        self.assertEqual(content.detail("site", cid)["state"], "live")
+        self.assertNotIn("needs", content.publish("site", cid))  # متن خودمان دوباره پرسیده نمی‌شود
+        content.restore("site", cid)
+        self.assertEqual((term["description"], term["seo"]["title"]), ("<h2>متن قدیمی</h2><p>کارفرما نوشته است.</p>", "عنوان قدیمی"))
+        self.refuse("نسخهٔ قبلی", content.restore, "site", cid)
+
+    def test_each_kind_goes_to_its_place(self):
+        self.built()
+        for name in ("راهنمای خرید چادر", "اجاره چادر", "چادر آلپ", "کیسه خواب"):
+            content.take("site", self.ids[name], self.text(title=name))
+        content.approve("site", list(self.ids.values()))
+        saved = lambda title: next(r for r in FakeWordpress.items.values() if title in (r["title"], r["name"]) and r["kind"] != "product_cat")
+        # محصول حتی با «منتشر شود» پیش‌نویس می‌ماند و زیر دستهٔ خودش می‌رود
+        self.assertEqual(content.publish("site", self.ids["چادر آلپ"], "publish")["status"], "draft")
+        product = next(g for m, p, g, _ in FakeWordpress.log if (m, p) == ("POST", "wc/v3/products"))
+        self.assertEqual((product["status"], product["categories"][0]["id"]), ("draft", next(r["id"] for r in FakeWordpress.items.values() if r["name"] == "چادر")))
+        # تاریخ آینده در تقویم یعنی زمان‌بندی در خود وردپرس
+        day = (date.today() + timedelta(days=9)).isoformat()
+        schedule.change("site", {"id": self.ids["راهنمای خرید چادر"], "date": day})
+        self.assertEqual(content.publish("site", self.ids["راهنمای خرید چادر"], "schedule")["status"], "future")
+        self.assertEqual(next(r for r in FakeWordpress.items.values() if r["kind"] == "post")["date"], day + "T09:00:00")
+        self.assertEqual(content.publish("site", self.ids["اجاره چادر"], "publish")["status"], "publish")
+        self.assertEqual({k: v for k, v in content.counts("site").items() if v}, {"brief": 2, "ready": 1, "draft": 1, "scheduled": 1, "live": 1})
+        self.assertNotIn("<!--more-->", saved("چادر کوه")["content"])
+        # صفحهٔ چیده‌شده با صفحه‌ساز و دستهٔ بدون افزونهٔ کمکی دست نمی‌خورند
+        page = next(r for r in FakeWordpress.items.values() if r["kind"] == "page" and r["slug"] == "rent")
+        page["rendered"] = '<div data-elementor-type="wp-page">x</div>'
+        self.refuse("صفحه‌ساز", content.publish, "site", self.ids["اجاره چادر"], "publish", True)
+        FakeWordpress.helper = False
+        wordpress.refresh("site")
+        self.refuse("افزونهٔ کمکی", content.publish, "site", self.ids["کیسه خواب"], "publish", True)
+        self.assertEqual({m for m, *_ in FakeWordpress.log}, {"GET", "POST"})
+
+    def test_calendar_and_excel(self):
+        self.assertEqual([schedule.jalali(d) for d in ("2024-03-19", "2024-03-20", "2025-03-20", "2025-03-21", "2026-03-21", "2026-12-26")], ["1402/12/29", "1403/01/01", "1403/12/30", "1404/01/01", "1405/01/01", "1405/10/05"])
+        schedule.change("site", {"start": "2027-01-02", "pages": "۲", "blog": 1})  # شنبه
+        plan = schedule.view("site")
+        self.assertEqual([[r["date"] for r in plan["tracks"][t]] for t in ("pages", "blog")], [["2027-01-02", "2027-01-04", "2027-01-09", "2027-01-11", "2027-01-16"], ["2027-01-02"]])
+        self.assertEqual([r["section"] for r in plan["tracks"]["blog"]], ["بلاگ"])
+        self.assertEqual(plan["tracks"]["blog"][0]["supports"]["name"], "چادر")
+        self.refuse("تاریخ معتبر نیست", schedule.change, "site", {"start": "2027-13-01"})
+        found = tasks.import_table("site", "blog-ideas", "| keyword | cluster | section | supports |\n|---|---|---|---|\n| شستن چادر | شستن چادر | بلاگ | چادر |\n| چادر کوه | چادر | بلاگ | چادر |", chosen=True)
+        self.assertEqual(found["topics"], 1)
+        self.assertEqual({c["name"]: c["section"] for c in kw.view("site")["clusters"]}["چادر"], "دسته")
+        self.assertEqual(len(schedule.view("site")["tracks"]["blog"]), 2)
+        book = schedule.workbook([{"title": "آزمون & ۱", "head": ["تاریخ", "متن"], "rows": [["2027-01-02", '=HYPERLINK("http://x")'], [None, "<b>\x07"]]}], True)
+        with zipfile.ZipFile(io.BytesIO(book)) as pack:
+            for name in pack.namelist():
+                ElementTree.fromstring(pack.read(name))
+            sheet = pack.read("xl/worksheets/sheet1.xml").decode()
+        self.assertIn("<v>46389</v>", sheet)
+        self.assertNotIn("<f>", sheet)
+        self.assertIn('rightToLeft="1"', sheet)
+
+    def test_live_site_changes_need_an_admin(self):
+        self.addCleanup(lambda: [(TMP / n).unlink(missing_ok=True) for n in (".users.json", ".sessions.json")])
+        for n in (".users.json", ".sessions.json"):
+            (TMP / n).unlink(missing_ok=True)
+        users.ensure_first("server-password-1")
+        users.change("admin", {"username": "boss", "password": "my-own-password-9"})
+        sid = {"editor": users.use_link(users.invite("editor", ["site"]), {"username": "edi", "password": "my-own-password-8"}), "admin": users.login("boss", "my-own-password-9")}
+        httpd, url = serve(server.Handler)
+        httpd.login = True
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+
+        def ask(who, path, body=None):
+            request = urllib.request.Request(url + path, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json", "Cookie": f"sid={sid[who]}"})
+            try:
+                with oauth.OPENER.open(request) as response:
+                    return response.status, response.read(), response.headers
+            except urllib.error.HTTPError as exc:
+                with exc:
+                    return exc.code, exc.read(), exc.headers
+        self.link()
+        structure.approve("site")
+        cid = self.ids["کیسه خواب"]
+        content.take("site", cid, self.text())
+        FakeWordpress.log.clear()
+        self.assertEqual(ask("editor", "/api/projects/site/content/approve", {"ids": [cid]})[0], 200)  # همکار متن را تأیید می‌کند
+        for path in ("site/connect", "site/begin", "site/refresh", "site/forget", "site/plan", "site/build", "site/attribute", "content/publish", "content/restore"):
+            self.assertEqual(ask("editor", f"/api/projects/site/{path}", {"id": cid, "key": "/tent/"})[0], 403, path)
+        self.assertEqual(ask("editor", "/site-login?state=x&password=y")[2]["Location"], "/")
+        self.assertEqual(FakeWordpress.log, [])
+        self.assertEqual(ask("admin", "/api/projects/site/site/build", {"key": "/sleeping-bag/"})[0], 200)
+        self.assertEqual(json.loads(ask("admin", "/api/projects/site/content/publish", {"id": cid})[1])["status"], "publish")
+        # برگشت از وردپرس: رمز در نشانی بعدی نیست و نتیجه یک بار دیده می‌شود
+        go = json.loads(ask("admin", "/api/projects/site/site/begin", {"url": self.url})[1])["go"]
+        back = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(go).query))["success_url"].removeprefix(url)
+        status, _, headers = ask("admin", f"{back}&user_login=mina&password={urllib.parse.quote(FakeWordpress.PASSWORD)}")
+        self.assertEqual((status, headers["Location"]), (303, "/#/site/site"))
+        self.assertEqual([bool((json.loads(ask("admin", "/api/projects/site/site")[1])["login"] or {}).get("ok")) for _ in range(2)], [True, False])
+        for path, name in (("/api/helper.zip", b"PK"), ("/api/projects/site/calendar.xlsx", b"PK"), ("/api/projects/site/handover.zip", b"PK")):
+            status, data, headers = ask("editor", path)
+            self.assertEqual((status, data[:2]), (200, name))
+            self.assertIn("attachment", headers["Content-Disposition"])
+
+
+def agent_text():
+    """همهٔ چیزی که یک برنامهٔ بیرونی از وضعیت پروژه می‌بیند."""
+    return [t for t in (ws.load_project("site"), intake.workflow("site"))]
 
 
 class OnPage(unittest.TestCase):
