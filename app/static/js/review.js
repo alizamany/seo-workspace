@@ -6,6 +6,9 @@ const LEVEL = { bad: ['مشکل', 'strong'], warn: ['بررسی شود', 'mid'],
 /** رقم‌ها فارسی می‌شوند، مگر متن آدرس یا تاریخ داشته باشد. */
 const digits = (text) => (/\d-\d|[a-z]\//i.test(text) ? text : text.replace(/\d+(\.\d+)?/g, (n) => num(+n, 2)));
 
+export const findings = (report) => el('ul', { cls: 'findings' }, report.findings.map((f) => el('li', {}, el('span', { cls: `tag ${LEVEL[f.level][1]}` }, LEVEL[f.level][0]),
+  el('div', {}, el('strong', {}, digits(f.title)), f.meaning && el('p', {}, f.meaning), f.action && el('p', {}, el('b', {}, 'کار بعدی: '), f.action), el('p', { cls: 'small muted' }, digits(f.evidence))))));
+
 export async function review({ root, project, state }) {
   const { slug } = project;
   const data = await api('GET', `/api/projects/${slug}/review`);
@@ -37,14 +40,13 @@ export async function review({ root, project, state }) {
     const figure = (title, key, suffix = '') => el('div', {}, el('span', { cls: 'muted small' }, title), el('strong', {}, `${num(r.current[key])}${r.current[key] === null ? '' : suffix}`), el('span', { cls: 'small muted' }, `قبل: ${num(r.previous[key])}`));
     return el('section', { cls: 'panel' }, el('header', {}, el('h2', {}, pageLink(page.url, page.label)), el('div', { cls: 'row' },
       live && el('button', { cls: `btn${r ? '' : ' main'}`, onclick: busy(async () => { await act('fetch', { url: page.url, baseline: baseline.value }); await again(); }) }, r ? 'بررسی دوباره' : 'بررسی این صفحه'),
-      r && el('button', { cls: 'btn pack', onclick: () => go(slug, 'pack', { playbook: 'page-review', url: page.url }) }, 'بستهٔ بازبینی برای Claude'),
+      r && el('button', { cls: 'btn pack', onclick: () => go(slug, 'pack', { playbook: 'page-review', url: page.url }) }, page.answered ? 'دیدن برنامهٔ اصلاح' : 'گرفتن برنامهٔ اصلاح'),
       el('button', { cls: 'link small', onclick: busy(async () => { await act('remove', { url: page.url }); await again(); }) }, 'حذف از فهرست'))),
     page.note && el('p', {}, `شرح مشکل: ${page.note}`),
     !r ? el('p', { cls: 'muted' }, 'هنوز بررسی نشده است.') : [
       el('p', { cls: 'muted small' }, `${range(r.span.current)}، در مقایسه با ${range(r.span.previous)} (${ago(r.at)})`),
       el('div', { cls: 'figures flat' }, figure('کلیک', 'clicks'), figure('نمایش', 'impressions'), figure('CTR', 'ctr', '٪'), figure('جایگاه', 'position')),
-      el('ul', { cls: 'findings' }, r.findings.map((f) => el('li', {}, el('span', { cls: `tag ${LEVEL[f.level][1]}` }, LEVEL[f.level][0]),
-        el('div', {}, el('strong', {}, digits(f.title)), el('p', { cls: 'small' }, digits(f.evidence)), f.action && el('p', { cls: 'small muted' }, f.action))))),
+      findings(r),
       r.weeks.length > 1 && [el('h3', {}, 'کلیک هفتگی'), el('div', { cls: 'plot' }, trend(r.weeks, [], 'clicks', data.work_started && { date: data.work_started, label: 'شروع کار سئو' }))],
       el('details', {}, el('summary', {}, 'عبارت‌های این صفحه'), el('div', { cls: 'two', style: 'margin-top:.6rem' },
         [['رو به افت', r.losers], ['جایگاه ۴ تا ۲۰', r.near]].map(([title, rows]) => el('div', {}, el('h3', {}, title), rows.length ? table(compare, rows.slice(0, 15)) : el('p', { cls: 'muted' }, 'موردی نیست.'))))),

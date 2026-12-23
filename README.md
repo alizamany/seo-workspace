@@ -90,3 +90,7 @@ Playbookها: `page-review`، `seed-ideas`، `site-structure`، `category-brief`
 ```bash
 python -m unittest discover tests
 ```
+
+## روند بستهٔ زمینه
+
+ابزار خودش مدل زبانی ندارد. متن آماده را با یک کلیک کپی کنید، در Claude یا Gemini بچسبانید و جواب را به همان صفحه برگردانید؛ جواب در `projects/<نام>/answers.json` می‌ماند. پهنای صفحه (باریک، متوسط، پهن) پایین ستون کناری است.

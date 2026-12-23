@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import hmac
 import json
 import os
@@ -25,6 +26,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import fetch  # noqa: E402
+import answers  # noqa: E402
 import intake  # noqa: E402
 import keywords  # noqa: E402
 import mcp_client  # noqa: E402
@@ -153,6 +155,18 @@ def tracked_sites(_):
     return {"sites": tracker.sites() if mcp_client.configured("seosignal") else []}
 
 
+@route("GET", "/api/projects/([^/]+)/answers")
+def kept_answers(params, slug):
+    return {"answers": answers.view(slug, str(params.get("playbook") or ""))}
+
+
+@route("POST", "/api/projects/([^/]+)/answers/(add|remove)")
+def keep_answer(params, slug, action):
+    if action == "remove":
+        return answers.remove(slug, str(params.get("id") or ""))
+    return answers.add(slug, *(str(params.get(k) or "") for k in ("playbook", "subject", "text")))
+
+
 @route("GET", "/api/projects/([^/]+)/tracker")
 def tracked(params, slug):
     return tracker.suggest(slug, bool(params.get("force")))
@@ -229,6 +243,10 @@ def pack(params, slug):
 @route("POST", "/api/projects/([^/]+)/export")
 def export(params, slug):
     return pack_context.export_pack(slug, params)
+
+
+# با هر نسخهٔ تازه عوض می‌شود تا تب‌های باز خودشان را تازه کنند
+VERSION = hashlib.sha256(b"".join(p.read_bytes() for p in sorted(STATIC.rglob("*")) if p.suffix in (".js", ".css", ".html"))).hexdigest()[:12]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -320,7 +338,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def send(self, status: int, content: bytes, mime: str, extra: dict | None = None) -> None:
         self.send_response(status)
-        headers = {"Content-Type": mime, "Content-Length": str(len(content)), "Cache-Control": "no-store",
+        headers = {"Content-Type": mime, "Content-Length": str(len(content)), "Cache-Control": "no-store", "X-App-Version": VERSION,
                    "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
                    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'", **(extra or {})}
         for name, value in headers.items():

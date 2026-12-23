@@ -20,6 +20,7 @@ shutil.copy(REPO / "AGENTS.md", TMP)
 os.environ["SEO_WORKSPACE_ROOT"] = str(TMP)
 sys.path[:0] = [str(REPO / "scripts"), str(REPO / "app")]
 
+import answers  # noqa: E402
 import clusters  # noqa: E402
 import fetch  # noqa: E402
 import intake  # noqa: E402
@@ -149,6 +150,18 @@ class Intake(unittest.TestCase):
         for blocked in (lambda: kw.from_gsc("test"), lambda: fetch.fetch("test", "daily", fetch.periods(28))):
             with self.assertRaises(ws.WorkspaceError):
                 blocked()
+
+    def test_answers_are_kept_and_escaped(self):
+        self.make()
+        kept = answers.add("test", "page-review", self.URL, "# برنامه\n<img src=x onerror=1>")
+        self.assertNotIn("<img", answers.view("test", "page-review")[0]["html"])
+        self.assertEqual(answers.view("test", "brief"), [])
+        review.add("test", self.URL)
+        self.assertTrue(review.view("test")["pages"][0]["answered"])
+        answers.remove("test", kept["id"])
+        self.assertEqual(answers.load("test"), [])
+        with self.assertRaises(ws.WorkspaceError):
+            answers.add("test", "brief", "", "  ")
 
     def test_seo_signal_projects_are_suggested(self):
         self.make()

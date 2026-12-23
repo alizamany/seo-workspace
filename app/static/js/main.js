@@ -1,4 +1,4 @@
-import { SVG, api, el, go } from './core.js';
+import { SVG, api, app, el, go } from './core.js';
 import { dashboard } from './dashboard.js';
 import { data } from './data.js';
 import { keywords } from './keywords.js';
@@ -14,6 +14,16 @@ const gsc = (p) => p.gsc;
 const TABS = { start: ['شروع پروژه', start], intake: ['پرسش‌ها', intake, () => false], dashboard: ['داشبورد', dashboard, gsc], review: ['بررسی صفحه‌ها', review, gsc], keywords: ['کلمات کلیدی', keywords], map: ['کیورد مپ', map], playbooks: ['پلی‌بوک‌ها', playbooks], pack: ['بستهٔ زمینه', pack], docs: ['زمینه و قوانین', docs], data: ['داده‌ها', data, gsc] };
 const main = document.getElementById('main'), side = document.getElementById('side');
 let state, serial = 0;
+const WIDTHS = { narrow: 'باریک', medium: 'متوسط', wide: 'پهن' };
+const setWidth = (value) => { main.dataset.width = WIDTHS[value] ? value : 'medium'; };
+setWidth(localStorage.getItem('width'));
+const widthPicker = () => el('div', { cls: 'width', role: 'group', 'aria-label': 'پهنای صفحه' }, el('span', {}, 'پهنای صفحه'), el('div', {}, Object.entries(WIDTHS).map(([key, title]) =>
+  el('button', { 'aria-pressed': String(main.dataset.width === key), onclick: (e) => {
+    setWidth(key);
+    localStorage.setItem('width', key);
+    for (const b of e.currentTarget.parentNode.children) b.setAttribute('aria-pressed', String(b === e.currentTarget));
+    dispatchEvent(new Event('resize'));
+  } }, title))));
 const reload = async () => { state = await api('GET', '/api/state'); drawSide(); };
 const home = (p) => (p.gsc && p.mode !== 'new' && p.mode ? 'dashboard' : 'start');
 const parse = () => {
@@ -37,7 +47,7 @@ function drawSide() {
     el('nav', { 'aria-label': 'پروژه‌ها' }, el('h2', {}, 'پروژه‌ها'), state.projects.map((p) => [
       el('a', { cls: 'proj', href: `#/${p.slug}/${home(p)}`, 'aria-current': p.slug === slug ? 'true' : null }, p.name, el('small', {}, p.site_url.replace(/^(sc-domain:|https?:\/\/)/, '').replace(/\/$/, ''))),
       p.slug === slug && el('div', { cls: 'sections' }, sections(p, tab, params))])),
-    link('connections', 'اتصال‌ها', el('small', {}, el('i', { cls: state.mcp ? 'ok' : null }), `سرچ کنسول ${state.mcp ? 'تنظیم شده' : 'وصل نیست'}`), el('small', {}, el('i', { cls: state.signal ? 'ok' : null }), `سئو سیگنال ${state.signal ? 'تنظیم شده' : 'وصل نیست'}`))));
+    widthPicker(), link('connections', 'اتصال‌ها', el('small', {}, el('i', { cls: state.mcp ? 'ok' : null }), `سرچ کنسول ${state.mcp ? 'تنظیم شده' : 'وصل نیست'}`), el('small', {}, el('i', { cls: state.signal ? 'ok' : null }), `سئو سیگنال ${state.signal ? 'تنظیم شده' : 'وصل نیست'}`))));
 }
 
 async function render() {
@@ -70,5 +80,5 @@ async function render() {
   }
 }
 
-addEventListener('hashchange', () => { if (!state) return; render(); scrollTo(0, 0); });
+addEventListener('hashchange', () => { if (app.stale) return location.reload(); if (!state) return; render(); scrollTo(0, 0); });
 reload().then(render).catch((error) => main.replaceChildren(el('div', { cls: 'notice bad' }, error.message)));

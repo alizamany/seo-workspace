@@ -1,4 +1,7 @@
 // ابزارهای مشترک: درخواست به سرور، ساخت DOM، قالب اعداد
+// نسخهٔ سرور عوض شده؛ صفحه در جابه‌جایی بعدی تازه می‌شود
+export const app = { version: '', stale: false };
+
 export async function api(method, path, body) {
   let response;
   try {
@@ -8,6 +11,9 @@ export async function api(method, path, body) {
   } catch {
     throw new Error('سرور پاسخ نمی‌دهد. اتصال اینترنت و روشن بودن برنامه را بررسی کنید.');
   }
+  const version = response.headers.get('X-App-Version') || '';
+  app.stale ||= Boolean(app.version && version && version !== app.version);
+  app.version ||= version;
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'خطای ناشناخته');
   return data;

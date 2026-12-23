@@ -7,6 +7,7 @@ import threading
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
+import answers
 import fetch
 import keywords as kw
 import mcp_client
@@ -20,6 +21,13 @@ MAX_PAGES = 50
 CLICK_CHANGE = 10        # درصد؛ کمتر از این نوسان عادی حساب می‌شود
 FEW_CLICKS = 30
 BASELINES = {"previous": "۲۸ روز قبل از آن", "start": "پیش از شروع کار سئو", "year": "همین روزها در سال قبل"}
+# همان تشخیص به زبان ساده
+MEANING = {
+    "افت جایگاه": "صفحه در نتیجه‌های گوگل پایین‌تر رفته است؛ کمتر به چشم می‌آید و کمتر کلیک می‌گیرد.",
+    "کاهش نمایش با جایگاه ثابت": "رتبه سر جایش است ولی کمتر دیده می‌شود؛ یا مردم کمتر جست‌وجو می‌کنند یا صفحه برای بعضی عبارت‌ها دیگر نشان داده نمی‌شود.",
+    "افت CTR با جایگاه ثابت": "صفحه به همان اندازه دیده می‌شود ولی کمتر روی آن کلیک می‌کنند؛ معمولاً عنوان یا ظاهر نتیجه‌های گوگل عوض شده است.",
+    "ترکیبی یا جزئی": "یک علت روشن دیده نمی‌شود؛ چند تغییر کوچک کنار هم کلیک را کم کرده‌اند.",
+}
 ADVICE = {
     "افت جایگاه": "صفحهٔ خودتان را با سه نتیجهٔ اول برای عبارت‌های رو به افت مقایسه کنید: نیت، پوشش موضوع، تازگی و لینک داخلی.",
     "کاهش نمایش با جایگاه ثابت": "روند تقاضا و فصل را بررسی کنید؛ اگر عبارت‌هایی کامل حذف شده‌اند، بخش مربوط در صفحه هست یا نه.",
@@ -182,19 +190,19 @@ def report(page: dict, cases: list[dict]) -> dict | None:
     rows = {k: [nz.compare_row(r, "query") for r in data["queries"][k]] for k in data["queries"]}
     findings: list[dict] = []
 
-    def found(level, title, evidence, action=""):
-        findings.append({"level": level, "title": title, "evidence": evidence, "action": action})
+    def found(level, title, evidence, action="", meaning=""):
+        findings.append({"level": level, "title": title, "evidence": evidence, "action": action, "meaning": meaning})
     if index.get("error"):
         found("info", "وضعیت ایندکس خوانده نشد", index["error"])
     else:
         if index.get("verdict") != "PASS":
             found("bad", "گوگل این صفحه را ایندکس‌شده نمی‌داند", f"{index.get('coverage_state')}؛ robots: {index.get('robots_txt_state')}؛ ایندکس: {index.get('indexing_state')}؛ دریافت صفحه: {index.get('page_fetch_state')}",
-                  "پیش از هر کار محتوایی همین را حل کنید: noindex، robots.txt، کد پاسخ و لینک داخلی.")
+                  "پیش از هر کار محتوایی همین را حل کنید: noindex، robots.txt، کد پاسخ و لینک داخلی.", "این صفحه احتمالاً در نتیجه‌های گوگل نمی‌آید، پس بهبود متن فعلاً اثری ندارد.")
         if index.get("canonical_mismatch"):
-            found("bad", "گوگل صفحهٔ دیگری را اصلی می‌داند", f"انتخاب گوگل: {nz.display_url(index.get('google_canonical') or '-')}", "تگ canonical، تکرار محتوا و لینک‌های داخلی را بررسی کنید.")
+            found("bad", "گوگل صفحهٔ دیگری را اصلی می‌داند", f"انتخاب گوگل: {nz.display_url(index.get('google_canonical') or '-')}", "تگ canonical، تکرار محتوا و لینک‌های داخلی را بررسی کنید.", "گوگل به‌جای این صفحه، صفحهٔ دیگری از سایت را نشان می‌دهد.")
         crawled = (index.get("last_crawl_time") or "")[:10]
         if crawled and (date.fromisoformat(span["current"][1]) - date.fromisoformat(crawled)).days > 60:
-            found("warn", "گوگل مدت زیادی به صفحه سر نزده", f"آخرین خزش: {crawled}", "از صفحه‌های قوی‌تر به آن لینک بدهید و lastmod نقشهٔ سایت را بررسی کنید.")
+            found("warn", "گوگل مدت زیادی به صفحه سر نزده", f"آخرین خزش: {crawled}", "از صفحه‌های قوی‌تر به آن لینک بدهید و lastmod نقشهٔ سایت را بررسی کنید.", "تغییرهای تازهٔ صفحه شاید هنوز به گوگل نرسیده باشد.")
     change, delta = nz.pct_change(cur["clicks"], prev["clicks"]), cur["clicks"] - prev["clicks"]
     numbers = f"کلیک {prev['clicks']} به {cur['clicks']}، نمایش {prev['impressions']} به {cur['impressions']}، جایگاه {prev['position'] or '-'} به {cur['position'] or '-'}، CTR {prev['ctr']}٪ به {cur['ctr']}٪"
     few = prev["clicks"] < FEW_CLICKS and cur["clicks"] < FEW_CLICKS
@@ -203,22 +211,22 @@ def report(page: dict, cases: list[dict]) -> dict | None:
     elif delta < 0 and (change or 0) <= -CLICK_CHANGE:
         kind = nz.diagnose({"status": "lost" if not cur["impressions"] else "changed", "pos_cur": cur["position"], "pos_prev": prev["position"],
                             "impr_pct": nz.pct_change(cur["impressions"], prev["impressions"]), "ctr_cur": cur["ctr"], "ctr_prev": prev["ctr"]})
-        found("info" if few else "bad", f"افت کلیک {abs(change)}٪: {kind}", numbers + ("؛ حجم داده کم است و شاید نوسان باشد" if few else ""), ADVICE.get(kind, "وضعیت ایندکس و پاسخ صفحه را بررسی کنید."))
+        found("info" if few else "bad", f"افت کلیک {abs(change)}٪: {kind}", numbers + ("؛ حجم داده کم است و شاید نوسان باشد" if few else ""), ADVICE.get(kind, "وضعیت ایندکس و پاسخ صفحه را بررسی کنید."), MEANING.get(kind, ""))
     elif delta > 0 and (change is None or change >= CLICK_CHANGE):
         found("good", "رشد کلیک" + (f" {change}٪" if change is not None else ""), numbers)
     else:
-        found("info", "کلیک تقریباً ثابت است", numbers)
+        found("info", "کلیک تقریباً ثابت است", numbers, meaning="در این دو دوره تغییر معناداری در ورودی این صفحه دیده نمی‌شود.")
     if cur["impressions"] >= 100 and not cur["clicks"]:
-        found("warn", "نمایش دارد ولی کلیک نه", f"{cur['impressions']} نمایش در جایگاه {cur['position']}", "نیت عبارت‌ها با نوع صفحه می‌خواند؟ اگر بله، Title و Meta را اصلاح کنید.")
+        found("warn", "نمایش دارد ولی کلیک نه", f"{cur['impressions']} نمایش در جایگاه {cur['position']}", "نیت عبارت‌ها با نوع صفحه می‌خواند؟ اگر بله، Title و Meta را اصلاح کنید.", "مردم صفحه را در گوگل می‌بینند ولی واردش نمی‌شوند.")
     gone = [r for r in rows["lost"] if r["clicks_prev"]]
     if gone:
-        found("warn", f"{len(gone)} عبارت کلیک‌دار کامل حذف شده", "، ".join(r["label"] for r in gone[:5]), "بررسی کنید بخش مربوط از صفحه حذف شده یا صفحهٔ دیگری جایش آمده است.")
+        found("warn", f"{len(gone)} عبارت کلیک‌دار کامل حذف شده", "، ".join(r["label"] for r in gone[:5]), "بررسی کنید بخش مربوط از صفحه حذف شده یا صفحهٔ دیگری جایش آمده است.", "این عبارت‌ها قبلاً بازدید می‌آوردند و حالا صفحه برایشان دیده نمی‌شود.")
     near = sorted((r for k in ("losers", "winners", "new") for r in rows[k] if r["pos_cur"] and 4 < r["pos_cur"] <= 20 and r["impr_cur"] >= 20), key=lambda r: -r["impr_cur"])
     if near:
-        found("good", f"{len(near)} عبارت در جایگاه ۴ تا ۲۰", "، ".join(f"{r['label']} ({r['pos_cur']})" for r in near[:5]), "این‌ها با تقویت همین صفحه زودتر از صفحهٔ تازه نتیجه می‌دهند.")
+        found("good", f"{len(near)} عبارت در جایگاه ۴ تا ۲۰", "، ".join(f"{r['label']} ({r['pos_cur']})" for r in near[:5]), "این‌ها با تقویت همین صفحه زودتر از صفحهٔ تازه نتیجه می‌دهند.", "گوگل صفحه را برای این عبارت‌ها مرتبط می‌داند و تا بالای صفحهٔ اول فاصلهٔ کمی مانده است.")
     rivals = [c for c in cases if any(_same(p["page"]) == _same(page["url"]) and p["share"] >= nz.CANNIBAL_MIN_SHARE for p in c["pages"])]
     if rivals:
-        found("warn", f"هم‌خوری احتمالی در {len(rivals)} عبارت", "، ".join(c["query"] for c in rivals[:5]), "ببینید کدام صفحهٔ دیگر سایت برای همین عبارت‌ها دیده می‌شود.")
+        found("warn", f"هم‌خوری احتمالی در {len(rivals)} عبارت", "، ".join(c["query"] for c in rivals[:5]), "ببینید کدام صفحهٔ دیگر سایت برای همین عبارت‌ها دیده می‌شود.", "شاید دو صفحهٔ سایت خودتان برای یک عبارت با هم رقابت کنند.")
     order = {"bad": 0, "warn": 1, "info": 2, "good": 3}
     return {"at": data["at"], "baseline": data["baseline"], "span": span, "current": cur, "previous": prev, "weeks": _weeks(data["daily"], span["trend"]),
             "findings": sorted(findings, key=lambda f: order[f["level"]]), "losers": sorted(rows["losers"] + gone, key=lambda r: r["clicks_delta"]),
@@ -229,5 +237,6 @@ def view(slug: str) -> dict:
     project, data, dashboard = ws.load_project(slug), load(slug), nz.build_dashboard(slug)
     mine = {_same(p["url"]) for p in data["pages"]}
     losing = [{"url": kw.canonical(r["url"]), "label": r["label"], "delta": r["clicks_delta"]} for r in dashboard["pages"]["losers"] if _same(r["url"]) not in mine]
-    return {"pages": [{"url": p["url"], "label": nz.display_url(p["url"]), "note": p["note"], "report": report(p, dashboard["cannibalization"])} for p in data["pages"]],
+    kept = {_same(a["subject"]) for a in answers.load(slug) if a["playbook"] == "page-review"}
+    return {"pages": [{"url": p["url"], "answered": _same(p["url"]) in kept, "label": nz.display_url(p["url"]), "note": p["note"], "report": report(p, dashboard["cannibalization"])} for p in data["pages"]],
             "losing": losing[:8], "baselines": {k: v for k, v in BASELINES.items() if k != "start" or project["work_started"]}, "work_started": project["work_started"]}

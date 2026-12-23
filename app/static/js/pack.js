@@ -1,4 +1,5 @@
-import { api, busy, copy, el, field, go, num, toast } from './core.js';
+import { ago, api, busy, copy, el, field, go, num, range, toast } from './core.js';
+import { findings } from './review.js';
 
 const NAMES = { query: 'عبارت', url: 'آدرس صفحه', cluster: 'یک خوشه از کیورد مپ' };
 
@@ -49,17 +50,21 @@ export async function pack({ root, project, state, params }) {
       count.textContent = `${num(result.chars)} نویسه`;
       status.replaceChildren(
         result.missing.length ? el('p', { cls: 'down' }, `بدون داده: ${result.missing.join('، ')}`) : '',
-        result.unknown.length ? el('p', {}, `در زمینهٔ پروژه خالی است: ${result.unknown.join('، ')} `, el('button', { cls: 'link', onclick: () => go(slug, 'docs') }, 'تکمیل زمینه')) : '');
+        result.unknown.length ? el('p', { title: result.unknown.join('، ') }, `${num(result.unknown.length)} مورد از زمینهٔ پروژه خالی است؛ پر کردنشان جواب را دقیق‌تر می‌کند. `, el('button', { cls: 'link', onclick: () => go(slug, 'docs') }, 'تکمیل زمینه')) : '');
       show();
+      problem.hidden = true;
     } catch (error) {
       if (mine !== serial) return;
       current = null;
       status.replaceChildren();
       count.textContent = '';
       outline();
-      preview.replaceChildren(el('p', { cls: 'muted' }, error.message));
+      preview.replaceChildren();
+      problem.textContent = error.message;
+      problem.hidden = false;
     }
     actions.forEach((b) => { b.disabled = !current; });
+    await brief();
   };
   let wait;
   const later = () => { clearTimeout(wait); wait = setTimeout(refresh, 300); };
@@ -68,15 +73,14 @@ export async function pack({ root, project, state, params }) {
   const saved = el('div', { cls: 'small' });
   // busy دکمه را دوباره فعال می‌کند، پس خود کار نبودن بسته را بررسی می‌کند
   const need = () => { if (!current) throw new Error('بسته هنوز آماده نیست.'); };
-  actions.push(
-    el('button', { cls: 'btn main', disabled: true, onclick: busy(async () => { need(); await copy(current.markdown); toast('متن کپی شد. آن را در Claude یا Gemini بگذارید.'); }) }, 'کپی متن'),
-    el('button', { cls: 'btn pack', disabled: true, onclick: busy(async () => {
+  const store = el('button', { cls: 'btn pack', disabled: true, title: 'ذخیرهٔ متن به‌صورت فایل برای آپلود', onclick: busy(async () => {
       need();
       const result = await api('POST', `/api/projects/${slug}/export`, options());
       saved.replaceChildren(el('p', {}, 'ذخیره شد. دانلود: ',
         result.files.map((f, i) => [i ? '، ' : '', el('a', { href: `/${f}` }, f.endsWith('.md') ? 'Markdown' : 'HTML راست‌به‌چپ')])));
       toast('بسته ذخیره شد.');
-    }) }, 'Build Context Pack'));
+    }) }, 'Build Context Pack');
+  actions.push(store);
 
   const fetchKeyword = state.mcp && project.gsc && !project.sample && inputs.includes('query') && el('button', { cls: 'btn', onclick: busy(async () => {
     need();
@@ -87,12 +91,87 @@ export async function pack({ root, project, state, params }) {
     await refresh();
   }) }, 'گرفتن دادهٔ همین عبارت');
 
+  // ---------- روند: کپی، چسباندن در مدل، برگرداندن جواب ----------
+  const problem = el('div', { cls: 'notice', hidden: true });
+  const subject = () => form.url.value.trim() || form.query.value.trim() || clusters.find((c) => c.id === form.cluster.value)?.name || '';
+  const send = (title, url, main) => {
+    const button = el('button', { cls: `btn${main ? ' main' : ''}`, disabled: true, onclick: busy(async () => {
+      need();
+      await copy(current.markdown);
+      if (url) window.open(url, '_blank', 'noopener');
+      toast(url ? 'متن کپی شد. در تب تازه Ctrl+V یا Cmd+V بزنید و بفرستید.' : 'متن کپی شد.');
+    }) }, title);
+    actions.push(button);
+    return button;
+  };
+  const reply = el('textarea', { rows: 4, 'aria-label': 'جواب مدل', placeholder: 'جواب Claude یا Gemini را اینجا بچسبانید' });
+  const answers = el('div');
+  const drawAnswers = async () => {
+    const { answers: kept } = await api('GET', `/api/projects/${slug}/answers?playbook=${encodeURIComponent(book?.id || '')}`);
+    answers.replaceChildren(...kept.map((a, i) => {
+      const body = el('div', { cls: 'answer preview' });
+      body.innerHTML = a.html; // render_html.py همهٔ متن را escape می‌کند
+      return el('details', { cls: 'panel', open: i === 0 && a.subject === subject() }, el('summary', {}, el('strong', {}, 'جواب ذخیره‌شده'), a.subject && [' برای ', el('bdi', {}, a.subject)], el('span', { cls: 'muted small' }, ` (${ago(a.at)})`)), body,
+        el('div', { cls: 'row' }, el('button', { cls: 'link small', onclick: busy(async () => { await copy(a.text); toast('جواب کپی شد.'); }) }, 'کپی جواب'),
+          el('button', { cls: 'link small', onclick: busy(async () => { if (!confirm('این جواب از پروژه حذف شود؟')) return; await api('POST', `/api/projects/${slug}/answers/remove`, { id: a.id }); await drawAnswers(); }) }, 'حذف')));
+    }));
+  };
+  // جواب این دو پلی‌بوک با جدولی تمام می‌شود که خود ابزار می‌خواند
+  const importable = ['map-review', 'seed-ideas'].includes(book?.id);
+  const importTable = async () => {
+    const lines = reply.value.split('\n'), at = lines.findLastIndex((l) => /\|/.test(l) && /(^|\|)[\s*]*keyword[\s*]*(\||$)/i.test(l));
+    if (at < 0) throw new Error('جدولی با ستون keyword در جواب پیدا نشد. کل جواب مدل را بچسبانید.');
+    const result = await api('POST', `/api/projects/${slug}/keywords/import`, { text: lines.slice(at).join('\n') });
+    toast(`${num(result.added)} عبارت تازه، ${num(result.clustered)} تغییر خوشه وارد شد.`);
+  };
+  const keep = async () => { await api('POST', `/api/projects/${slug}/answers/add`, { playbook: book?.id || '', subject: subject(), text: reply.value }); reply.value = ''; await drawAnswers(); };
+  const flow = el('ol', { cls: 'panel flow' },
+    el('li', {}, el('div', {}, el('strong', {}, 'متن آماده را کپی کنید'), el('p', { cls: 'muted' }, 'داده‌های سایت و دستور تحلیل داخل آن است. لازم نیست خودتان بخوانیدش.'),
+      el('div', { cls: 'row' }, send('کپی و باز کردن Claude', 'https://claude.ai/new', true), send('کپی و باز کردن Gemini', 'https://gemini.google.com/app'), send('فقط کپی')))),
+    el('li', {}, el('div', {}, el('strong', {}, 'در گفت‌وگوی تازه بچسبانید و بفرستید'), el('p', { cls: 'muted' }, book ? `چیزی که می‌گیرید: ${book.description}.` : 'مدل تسک شما را با داده‌های پروژه انجام می‌دهد.'))),
+    el('li', {}, el('div', {}, el('strong', {}, 'جواب را برگردانید'), el('p', { cls: 'muted' }, importable ? 'کل جواب را بچسبانید؛ جدول کلماتش مستقیم وارد بانک کلمات می‌شود.' : 'جواب در همین پروژه می‌ماند تا هنگام اجرا به آن برگردید.'), reply,
+      el('div', { cls: 'row', style: 'margin-top:.5rem' }, importable && el('button', { cls: 'btn main', onclick: busy(async () => { await importTable(); await keep(); }) }, 'وارد کردن جدول و ذخیره'),
+        el('button', { cls: `btn${importable ? '' : ' main'}`, onclick: busy(async () => { await keep(); toast('جواب در پروژه ذخیره شد.'); }) }, 'ذخیرهٔ جواب')))));
+
+  // ---------- خلاصه برای خود کاربر، فقط در بازبینی صفحه ----------
+  const summary = el('div');
+  const same = (url) => { try { const u = new URL(url); return decodeURI(u.host.replace(/^www\./, '') + u.pathname.replace(/\/$/, '') + u.search).toLowerCase(); } catch { return url; } };
+  let briefed = null;
+  async function brief(force) {
+    const url = form.url.value.trim();
+    if (book?.id !== 'page-review' || (!force && briefed === url)) return;
+    briefed = url;
+    const data = await api('GET', `/api/projects/${slug}/review`);
+    if (briefed !== url) return;
+    const page = data.pages.find((p) => same(p.url) === same(url));
+    const choose = [...data.pages, ...data.losing].filter((p) => same(p.url) !== same(url)).slice(0, 8);
+    const others = choose.length > 0 && el('div', { cls: 'pills', style: 'margin-top:.7rem' }, choose.map((p) => el('button', { cls: 'pick', onclick: () => go(slug, 'pack', { playbook: 'page-review', url: p.url }) }, el('bdi', { cls: 'url' }, p.label.replace(/^https?:\/\/[^/]+/, '') || 'صفحهٔ اصلی'))));
+    if (!url) return summary.replaceChildren(el('section', { cls: 'panel' }, el('h2', {}, 'کدام صفحه را بازبینی کنیم؟'), el('p', { cls: 'muted' }, choose.length ? 'یکی را انتخاب کنید یا آدرس را در ستون کنار بنویسید.' : 'آدرس صفحه را در ستون کنار بنویسید.'), others));
+    const live = state.mcp && project.gsc && !project.sample;
+    if (!page?.report) {
+      return summary.replaceChildren(el('section', { cls: 'panel' }, el('h2', {}, 'این صفحه هنوز بررسی نشده است'),
+        el('p', { style: 'margin:.3rem 0 .8rem' }, 'بدون بررسی، متن آماده عددی از خود این صفحه ندارد و جواب مدل کلی می‌شود. اول داده‌اش را از سرچ کنسول بگیرید.'),
+        live ? el('button', { cls: 'btn main', onclick: busy(async () => {
+          const added = await api('POST', `/api/projects/${slug}/review/add`, { text: url });
+          if (added.skipped.length) throw new Error('این آدرس از سایت همین پروژه نیست.');
+          const { pages } = await api('GET', `/api/projects/${slug}/review`);
+          await api('POST', `/api/projects/${slug}/review/fetch`, { url: pages.find((p) => same(p.url) === same(url)).url, baseline: data.baselines.start ? 'start' : 'previous' });
+          await brief(true);
+          await refresh();
+        }) }, 'بررسی همین صفحه') : el('p', { cls: 'muted' }, project.sample ? 'پروژهٔ نمونه به سرچ کنسول وصل نیست.' : 'برای بررسی، سرچ کنسول باید وصل باشد.')));
+    }
+    const { report } = page;
+    summary.replaceChildren(el('section', { cls: 'panel' }, el('header', {}, el('div', {}, el('h2', {}, 'خلاصه برای شما'), el('p', { cls: 'muted small' }, `${range(report.span.current)}، در مقایسه با ${range(report.span.previous)}`)),
+      el('button', { cls: 'link small', onclick: () => go(slug, 'review') }, 'نمودار و عبارت‌ها')), findings(report)));
+  }
+
   // فهرست بخش‌ها: کلیک روی نام به همان بخش پیش‌نمایش می‌رود، × آن را از بسته برمی‌دارد
   const usable = Object.entries(state.sections).filter(([key]) => project.gsc || !state.gsc_sections.includes(key));
   const toggle = (key, add) => { if (add) on.add(key); else on.delete(key); outline(); later(); };
   const jump = (title) => {
     const target = [...preview.querySelectorAll('details.part')].find((d) => d.dataset.title.startsWith(title));
     if (!target) return toast('این بخش هنوز داده‌ای ندارد و در بسته نمی‌آید.');
+    full.open = true;
     target.open = true;
     target.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
   };
@@ -104,12 +183,13 @@ export async function pack({ root, project, state, params }) {
     extra.replaceChildren(...usable.filter(([key]) => !on.has(key)).map(([key, title]) => el('button', { cls: 'pick', onclick: () => toggle(key, true) }, `+ ${title}`)));
   }
 
+  const full = el('details', { cls: 'full' }, el('summary', {}, el('strong', {}, 'متنی که برای مدل فرستاده می‌شود'), el('span', { cls: 'muted small' }, ' برای کنترل محتوا')), preview);
   root.replaceChildren(
     el('div', { cls: 'bar' },
       el('select', { 'aria-label': 'تسک', onchange: (e) => go(slug, 'pack', { ...params, task: form.task.value, playbook: e.target.value, query: form.query.value, url: form.url.value, cluster: form.cluster.value || params.cluster }) },
         el('option', { value: '' }, 'تسک دلخواه'), state.playbooks.filter((b) => b === book || fitting(state, project).includes(b)).map((b) => el('option', { value: b.id, selected: b === book }, b.title))),
       count, saved, el('div', { cls: 'row end' },
-        el('button', { cls: 'link small', onclick: (e) => { raw = !raw; e.currentTarget.textContent = raw ? 'نمایش خوانا' : 'متن Markdown'; show(); } }, 'متن Markdown'), actions)),
+        el('button', { cls: 'link small', onclick: (e) => { raw = !raw; full.open = true; e.currentTarget.textContent = raw ? 'نمایش خوانا' : 'متن Markdown'; show(); } }, 'متن Markdown'), store)),
     el('div', { cls: 'builder' },
       el('div', { cls: 'set form' },
         book && el('p', { cls: 'muted small' }, book.description),
@@ -120,9 +200,9 @@ export async function pack({ root, project, state, params }) {
         field('توضیح تکمیلی', form.notes), status,
         el('div', {}, el('h3', {}, 'بخش‌های بسته'), chosen, el('details', {}, el('summary', { cls: 'small' }, 'افزودن بخش'), extra)),
         el('details', {}, el('summary', { cls: 'small' }, 'سقف ردیف‌ها'), el('div', { cls: 'pair', style: 'margin-top:.5rem' }, field('صفحه‌ها', form.pages), field('هم‌خوری', form.cannibal)))),
-      preview));
+      el('div', {}, problem, summary, flow, answers, full)));
   outline();
-  await refresh();
+  await Promise.all([refresh(), drawAnswers()]);
 }
 
 const ROWS = 8, LONG = 70;
