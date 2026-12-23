@@ -15,7 +15,7 @@ from workspace import WorkspaceError, connections, env, save_connection
 
 SERVERS = {
     "marketmetrik": {"title": "MarketMetrik", "env": "MARKETMETRIK_MCP", "probe": "gsc_list_sites",
-                     "tools": frozenset({"gsc_list_sites", "gsc_query", "gsc_compare_periods", "gsc_opportunities"})},
+                     "tools": frozenset({"gsc_list_sites", "gsc_query", "gsc_compare_periods", "gsc_opportunities", "gsc_inspect_url"})},
     "seosignal": {"title": "سئو سیگنال", "env": "SEOSIGNAL_MCP", "probe": "gsc_sites",
                   "tools": frozenset({"gsc_sites", "keyword_research", "keyword_research_bulk", "site_analyzer"})},
 }

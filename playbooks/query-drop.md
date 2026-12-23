@@ -1,7 +1,8 @@
 ---
 title: بررسی افت یک عبارت
 description: چرا یک عبارت مشخص افت کرده؛ فرضیه‌ها، شاهد هرکدام و ترتیب بررسی
-order: 9
+mode: optimize
+order: 12
 sections: summary, keyword, cannibalization, losing_queries, context, rules, agents
 required: query
 ---

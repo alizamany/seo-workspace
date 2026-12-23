@@ -1,7 +1,7 @@
 ---
 title: بریف آزاد برای یک عبارت
 description: بریف کامل برای یک عبارت: نیت، ساختار H2/H3، FAQ، لینک داخلی، Title و Meta
-order: 5
+order: 8
 sections: cluster_brief, summary, keyword, page_queries, cannibalization, striking, context, rules, agents
 optional: cluster, query, url
 ---

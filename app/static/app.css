@@ -64,9 +64,15 @@ main{padding:1.6rem 2rem 4rem;max-width:1320px;width:100%}
 .map select{padding:.2rem .3rem;font-size:.85rem;width:auto}
 .edit{max-width:900px;padding:.4rem 0 1rem}
 
+.narrow{max-width:900px}
+.paths{margin-bottom:1.1rem}.paths .book{border:2px solid transparent}.paths .book[aria-pressed=true]{border-color:var(--cobalt)}
+.form label>strong+span{margin-bottom:.2rem}
+.findings{list-style:none;margin:0 0 1rem;padding:0}.findings li{display:grid;grid-template-columns:96px minmax(0,1fr);gap:.8rem;padding:.6rem 0;border-top:1px solid var(--line);align-items:start}
+.findings .tag{text-align:center}
+
 /* نوار سنجه‌ها */
 .figures{display:grid;grid-template-columns:repeat(4,1fr);margin-bottom:1.1rem;background:var(--paper);border-radius:10px}
-.figures>div{padding:1rem 1.3rem}
+.figures.flat{margin:.6rem 0}.figures.flat>div{padding:.3rem 1rem}.figures>div{padding:1rem 1.3rem}
 .figures>div+div{border-inline-start:1px solid var(--line)}
 .figures strong{display:block;font-size:1.75rem;font-weight:700;line-height:1.5}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1.1rem}

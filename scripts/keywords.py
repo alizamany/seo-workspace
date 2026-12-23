@@ -283,8 +283,8 @@ def _all_rows(data: dict, parse) -> tuple[list[dict], str]:
 def from_gsc(slug: str, days: int = 90) -> dict:
     """همهٔ جفت‌های عبارت+صفحه از CSV کامل MarketMetrik؛ اگر CSV نیامد، ۲۰۰ ردیف اول."""
     project = ws.load_project(slug)
-    if project.get("sample"):
-        raise ws.WorkspaceError("پروژهٔ نمونه به سرچ کنسول وصل نیست.")
+    if project.get("sample") or not project["gsc"]:
+        raise ws.WorkspaceError("این پروژه به سرچ کنسول وصل نیست.")
     tool, args = fetch.build_job(project, "query_page", fetch.periods(days))
     data = mcp_client.call(tool, args)
     if data.get("site_url") != project["site_url"]:
@@ -403,8 +403,8 @@ def add_pages(slug: str, urls: list[str]) -> int:
 def pages_from_gsc(slug: str) -> dict:
     """همهٔ صفحه‌هایی که در ۱۶ ماه اخیر دست‌کم یک بار در گوگل دیده شده‌اند."""
     project = ws.load_project(slug)
-    if project.get("sample"):
-        raise ws.WorkspaceError("پروژهٔ نمونه به سرچ کنسول وصل نیست.")
+    if project.get("sample") or not project["gsc"]:
+        raise ws.WorkspaceError("این پروژه به سرچ کنسول وصل نیست.")
     end = date.today() - timedelta(days=fetch.GSC_LAG_DAYS)
     span = [(end - timedelta(days=480)).isoformat(), end.isoformat()]
     tool, args = fetch.build_job({**project, "country": ""}, "pages", {"current": span, "previous": span})
@@ -493,24 +493,3 @@ def view(slug: str) -> dict:
             "pages_known": len(store["pages"]), "gsc_range": store["gsc_range"], "quota": store["quota"], "history": history(slug), "kinds": RESEARCH,
             "options": {"section": clusters.SECTIONS, "work_type": clusters.WORK_TYPES, "status": clusters.STATUSES}}
 
-
-def workflow(slug: str) -> list[dict]:
-    """مرحله‌های شروع پروژه، از روی چیزی که واقعاً ذخیره شده است."""
-    store, project = load(slug), ws.load_project(slug)
-    items = [c for c in clusters.build(project, store)["clusters"] if c["bucket"] != "brand"]
-    empty = sum("[خالی]" in line for line in ws.read_doc(slug, "context.md").splitlines())
-    snaps, total = ws.list_snapshots(slug), len(store["keywords"])
-    volumes = sum(k["volume"] is not None for k in store["keywords"].values())
-    approved = sum(c["status"] != clusters.STATUSES[0] for c in items)
-    briefs = sum(bool(c["brief_at"]) for c in items)
-
-    def step(sid, title, why, tab, done, state):
-        return {"id": sid, "title": title, "why": why, "tab": tab, "done": bool(done), "state": state}
-    return [
-        step("context", "شناخت پروژه", "مدل کسب‌وکار، بازار، صفحه‌های پولساز و خط قرمزها", "docs", not empty, f"{empty} مورد خالی مانده" if empty else "کامل"),
-        step("gsc", "وضعیت فعلی در سرچ کنسول", "مقایسهٔ دوره‌ای، افت‌ها و فرصت‌ها", "data", snaps, f"{len(snaps)} اسنپ‌شات" if snaps else "هنوز داده‌ای نیست"),
-        step("keywords", "تحقیق کلمات کلیدی", "عبارت بذر، عبارت‌های مرتبط، کلمات رقیب و کوئری‌های سایت", "keywords", total, f"{total} عبارت، {volumes} با حجم" if total else "بانک کلمات خالی است"),
-        step("pages", "فهرست صفحه‌های سایت", "تا برای صفحه‌ای که هست، صفحهٔ تکراری پیشنهاد نشود", "map", store["pages"], f"{len(store['pages'])} صفحه" if store["pages"] else "نقشهٔ سایت خوانده نشده"),
-        step("map", "خوشه‌بندی و کیورد مپ", "هر نیت فقط یک صفحهٔ هدف", "map", items and approved == len(items), f"{approved} از {len(items)} خوشه تأیید شده" if items else "پس از افزودن کلمات ساخته می‌شود"),
-        step("brief", "بریف صفحه‌ها", "بریف دسته‌بندی یا بلاگ از روی هر خوشه", "map", items and briefs == len(items), f"{briefs} از {len(items)} بریف ساخته شده" if items else "پس از کیورد مپ"),
-    ]

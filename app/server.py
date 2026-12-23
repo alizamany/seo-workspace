@@ -25,10 +25,12 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import fetch  # noqa: E402
+import intake  # noqa: E402
 import keywords  # noqa: E402
 import mcp_client  # noqa: E402
 import normalize  # noqa: E402
 import pack_context  # noqa: E402
+import review  # noqa: E402
 import workspace as ws  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -69,7 +71,8 @@ def state(_):
     books = [{k: v for k, v in b.items() if k != "task"} for b in pack_context.load_playbooks()]
     return {"projects": ws.list_projects(), "playbooks": books, "sections": pack_context.SECTIONS,
             "default_sections": pack_context.DEFAULT_SECTIONS, "jobs": fetch.JOBS, "keyword_jobs": fetch.KEYWORD_JOBS,
-            "mcp": mcp_client.configured(), "signal": mcp_client.configured("seosignal"), "languages": ws.LANGUAGES}
+            "mcp": mcp_client.configured(), "signal": mcp_client.configured("seosignal"), "languages": ws.LANGUAGES,
+            "gsc_sections": sorted(pack_context.GSC_ONLY), "modes": ws.MODES, "questions": intake.questions()}
 
 
 @route("GET", "/api/sites")
@@ -84,7 +87,30 @@ def connect(params, server):
 
 @route("GET", "/api/projects/([^/]+)/workflow")
 def workflow(_, slug):
-    return {"steps": keywords.workflow(slug)}
+    return intake.workflow(slug)
+
+
+@route("GET", "/api/projects/([^/]+)/intake")
+def open_questions(_, slug):
+    return {"open": intake.open_questions(slug)}
+
+
+@route("POST", "/api/projects/([^/]+)/intake")
+def answer(params, slug):
+    return intake.answer(slug, params)
+
+
+@route("GET", "/api/projects/([^/]+)/review")
+def review_pages(_, slug):
+    return review.view(slug)
+
+
+@route("POST", "/api/projects/([^/]+)/review/(add|remove|fetch)")
+def review_action(params, slug, action):
+    url = str(params.get("url") or "")
+    if action == "add":
+        return review.add(slug, str(params.get("text") or ""))
+    return review.remove(slug, url) if action == "remove" else review.fetch_page(slug, url, str(params.get("baseline") or "previous"))
 
 
 @route("GET", "/api/projects/([^/]+)/keywords")
@@ -122,7 +148,10 @@ def keyword_action(params, slug, action):
 
 @route("POST", "/api/projects")
 def create(params):
-    return ws.create_project(params)
+    project = ws.create_project(params)
+    answers = params.get("answers")
+    result = intake.answer(project["slug"], answers) if isinstance(answers, dict) else {}
+    return {**project, **result}
 
 
 @route("PUT", "/api/projects/([^/]+)")

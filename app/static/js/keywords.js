@@ -32,6 +32,8 @@ export async function keywords({ root, project, state }) {
   const kind = el('select', {}, Object.entries(data.kinds).map(([k, v]) => el('option', { value: k }, v)));
   const seed = el('input', { placeholder: 'مثلاً کفش کوهنوردی', onkeydown: (e) => { if (e.key === 'Enter') runButton.click(); } });
   kind.addEventListener('change', () => { seed.placeholder = kind.value === 'competitor' ? 'example.com' : 'مثلاً کفش کوهنوردی'; });
+  const looked = new Set(data.history.map((h) => `${h.kind} ${h.seed}`));
+  const suggested = [...project.seeds.map((s) => ['similar', s]), ...project.competitors.map((s) => ['competitor', s])].filter((s) => !looked.has(s.join(' '))).slice(0, 20);
   const results = el('div'), quota = el('span', { cls: 'muted small' }, quotaText(data.quota));
   const look = async (force) => {
     const found = await act(slug, 'research', { seed: seed.value, kind: kind.value, force });
@@ -65,6 +67,9 @@ export async function keywords({ root, project, state }) {
   const runButton = el('button', { cls: 'btn main', onclick: busy(() => look(false)) }, 'جست‌وجو');
   const researchPanel = el('section', { cls: 'panel' }, el('header', {}, el('h2', {}, 'پیدا کردن کلمات'), quota),
     state.signal || data.history.length ? [el('div', { cls: 'search' }, field('نوع', kind), field('عبارت بذر یا دامنه', seed), runButton),
+      suggested.length > 0 && el('p', { cls: 'small', style: 'margin-top:.5rem' }, 'از پرسش‌های شروع: ', suggested.map(([type, text]) => el('button', { cls: 'link', style: 'margin-inline-end:.9rem', onclick: busy(async () => {
+        seed.value = text; kind.value = type; await look(false);
+      }) }, type === 'competitor' ? `${text} (رقیب)` : text))),
       data.history.length > 0 && el('p', { cls: 'small', style: 'margin-top:.5rem' }, 'جست‌وجوهای قبلی: ', data.history.slice(0, 8).map((h) => el('button', { cls: 'link', style: 'margin-inline-end:.9rem', onclick: busy(async () => {
         seed.value = h.seed; kind.value = h.kind; await look(false);
       }) }, `${h.seed} (${data.kinds[h.kind]})`))), results]
@@ -75,7 +80,7 @@ export async function keywords({ root, project, state }) {
   const sources = el('div', { cls: 'two' },
     el('section', { cls: 'panel form' }, el('h2', {}, 'کوئری‌های خود سایت'),
       el('p', { cls: 'muted small' }, data.gsc_range ? `آخرین ورود: ${range(data.gsc_range)}` : 'عبارت‌هایی که سایت در ۹۰ روز اخیر با آن‌ها دیده شده است، همراه صفحهٔ هرکدام.'),
-      project.sample ? el('p', { cls: 'muted small' }, 'در پروژهٔ نمونه غیرفعال است.') : state.mcp ? el('div', {}, el('button', { cls: 'btn main', onclick: busy(async () => {
+      project.sample || !project.gsc ? el('p', { cls: 'muted small' }, project.sample ? 'در پروژهٔ نمونه غیرفعال است.' : 'این پروژه هنوز سرچ کنسول ندارد.') : state.mcp ? el('div', {}, el('button', { cls: 'btn main', onclick: busy(async () => {
         const r = await act(slug, 'gsc');
         toast(r.warning || `${num(r.used)} عبارت از سرچ کنسول وارد شد؛ ${num(r.added)} مورد تازه بود.`);
         await again();

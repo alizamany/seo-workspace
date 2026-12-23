@@ -1,7 +1,8 @@
 ---
 title: به‌روزرسانی محتوا
 description: صفحه‌های رو به افت و صفحه‌های پرنمایش بدون کلیک؛ اولویت‌بندی و جدول اجرایی تغییرات
-order: 7
+mode: optimize
+order: 10
 sections: summary, losing_pages, zero_click, losing_page_queries, cannibalization, context, rules, agents
 ---
 صفحه‌های سایت {{site}} را که در {{period}} نسبت به {{previous_period}} افت کرده‌اند برای به‌روزرسانی اولویت‌بندی کن.

@@ -2,9 +2,12 @@ import { api, busy, copy, el, field, go, num, toast } from './core.js';
 
 const NAMES = { query: 'عبارت', url: 'آدرس صفحه', cluster: 'یک خوشه از کیورد مپ' };
 
+/** پلی‌بوک‌های مسیر پروژه؛ پروژهٔ بدون مسیر همه را می‌بیند. */
+const fitting = (state, project) => state.playbooks.filter((b) => !b.mode || !project.mode || b.mode === project.mode);
+
 export function playbooks({ root, project, state, params }) {
   root.replaceChildren(el('p', { style: 'margin-bottom:1rem' }, 'یک سناریو را انتخاب کنید. دستور اجرا با داده‌های ذخیره‌شدهٔ همین پروژه پر می‌شود.'),
-    el('div', { cls: 'books' }, state.playbooks.map((b) => el('button', { cls: 'book', onclick: () => go(project.slug, 'pack', { ...params, playbook: b.id }) },
+    el('div', { cls: 'books' }, fitting(state, project).map((b) => el('button', { cls: 'book', onclick: () => go(project.slug, 'pack', { ...params, playbook: b.id }) },
       el('strong', {}, b.title), b.description, b.required.length > 0 && el('em', {}, `نیاز به ${b.required.map((r) => NAMES[r]).join(' و ')}`)))));
 }
 
@@ -70,7 +73,7 @@ export async function pack({ root, project, state, params }) {
       toast('بسته ذخیره شد.');
     }) }, 'Build Context Pack'));
 
-  const fetchKeyword = state.mcp && !project.sample && inputs.includes('query') && el('button', { cls: 'btn', onclick: busy(async () => {
+  const fetchKeyword = state.mcp && project.gsc && !project.sample && inputs.includes('query') && el('button', { cls: 'btn', onclick: busy(async () => {
     need();
     if (!current.view) throw new Error('اول دادهٔ کلی پروژه را از بخش داده‌ها بگیرید.');
     const { view } = current;
@@ -82,14 +85,14 @@ export async function pack({ root, project, state, params }) {
   root.replaceChildren(el('div', { cls: 'builder' },
     el('section', { cls: 'panel set form' },
       field('تسک', el('select', { onchange: (e) => go(slug, 'pack', { ...params, playbook: e.target.value, query: form.query.value, url: form.url.value, cluster: form.cluster.value || params.cluster }) },
-        el('option', { value: '' }, 'تسک دلخواه'), state.playbooks.map((b) => el('option', { value: b.id, selected: b === book }, b.title)))),
+        el('option', { value: '' }, 'تسک دلخواه'), state.playbooks.filter((b) => b === book || fitting(state, project).includes(b)).map((b) => el('option', { value: b.id, selected: b === book }, b.title)))),
       !book && field('متن تسک', form.task),
       inputs.includes('cluster') && field(book.required.includes('cluster') ? 'خوشه (لازم)' : 'خوشه', form.cluster),
       inputs.includes('query') && field(book?.required.includes('query') ? 'عبارت (لازم)' : 'عبارت', form.query), fetchKeyword,
       inputs.includes('url') && field('آدرس صفحهٔ هدف', form.url),
       field('توضیح تکمیلی', form.notes),
       el('div', { cls: 'pair' }, field('سقف ردیف صفحه‌ها', form.pages), field('سقف هم‌خوری', form.cannibal)),
-      el('div', {}, el('h3', {}, 'بخش‌های بسته'), el('div', { cls: 'checks' }, Object.entries(state.sections).map(([key, title]) => el('label', {},
+      el('div', {}, el('h3', {}, 'بخش‌های بسته'), el('div', { cls: 'checks' }, Object.entries(state.sections).filter(([key]) => project.gsc || !state.gsc_sections.includes(key)).map(([key, title]) => el('label', {},
         el('input', { type: 'checkbox', checked: on.has(key), onchange: (e) => { if (e.target.checked) on.add(key); else on.delete(key); later(); } }), title)))),
       el('div', {}, status, el('div', { cls: 'row' }, actions), saved)),
     el('div', {}, el('div', { cls: 'row', style: 'justify-content:flex-end;margin-bottom:.5rem' },

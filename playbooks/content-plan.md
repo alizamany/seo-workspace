@@ -1,7 +1,8 @@
 ---
 title: برنامهٔ شروع پروژه
 description: نقشهٔ راه ۹۰روزه از روی کیورد مپ، وضعیت سرچ کنسول و زمینهٔ پروژه
-order: 4
+mode: optimize
+order: 7
 sections: summary, keyword_map, map_issues, site_pages, losing_pages, striking, context, rules, agents
 ---
 برای شروع همکاری با سایت {{site}} یک برنامهٔ ۹۰روزه بنویس که بتوان به کارفرما نشان داد.

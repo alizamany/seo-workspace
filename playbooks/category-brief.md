@@ -1,7 +1,7 @@
 ---
 title: بریف صفحهٔ دسته‌بندی
 description: بریف دسته یا کالکشن از روی یک خوشه: متن بالای محصولات، ساختار، فیلترها، FAQ و لینک داخلی
-order: 1
+order: 4
 sections: cluster_brief, page_queries, map_issues, context, rules, agents
 required: cluster
 ---

@@ -1,7 +1,7 @@
 ---
 title: بریف مقالهٔ بلاگ
 description: بریف مقاله از روی یک خوشه: زاویه، پاسخ کوتاه، H2/H3، FAQ و لینک به صفحه‌های پولساز
-order: 2
+order: 5
 sections: cluster_brief, page_queries, map_issues, context, rules, agents
 required: cluster
 ---

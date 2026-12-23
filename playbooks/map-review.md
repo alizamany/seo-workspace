@@ -1,7 +1,7 @@
 ---
 title: بازبینی کیورد مپ
 description: مدل خوشه‌ها را اصلاح می‌کند و جدولی می‌دهد که مستقیم در ابزار وارد می‌شود
-order: 3
+order: 6
 sections: keyword_map, map_issues, site_pages, context, rules
 ---
 کیورد مپ سایت {{site}} را بازبینی کن. این {{clusters_count}} خوشه با قاعدهٔ واژه‌ای و دادهٔ سرچ کنسول ساخته شده‌اند، نه با SERP؛ پس خطا دارند.

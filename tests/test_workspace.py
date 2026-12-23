@@ -8,7 +8,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
-from datetime import date
+from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -22,11 +22,13 @@ sys.path[:0] = [str(REPO / "scripts"), str(REPO / "app")]
 
 import clusters  # noqa: E402
 import fetch  # noqa: E402
+import intake  # noqa: E402
 import keywords as kw  # noqa: E402
 import mcp_client  # noqa: E402
 import normalize as nz  # noqa: E402
 import pack_context as pc  # noqa: E402
 import render_html  # noqa: E402
+import review  # noqa: E402
 import server  # noqa: E402
 import workspace as ws  # noqa: E402
 
@@ -99,7 +101,7 @@ class Analysis(unittest.TestCase):
 class Packs(unittest.TestCase):
     def test_every_playbook_is_fully_filled(self):
         for book in pc.load_playbooks():
-            needed = {"query": "خرید کفش کوهنوردی"} | ({"cluster": kw.view("sample-site")["clusters"][0]["id"]} if "cluster" in book["required"] else {})
+            needed = {"query": "خرید کفش کوهنوردی", "url": "https://example.com/product-category/hiking-shoes/"} | ({"cluster": kw.view("sample-site")["clusters"][0]["id"]} if "cluster" in book["required"] else {})
             for options in (needed, {}):
                 if book["required"] and not options:
                     with self.assertRaises(ws.WorkspaceError):
@@ -118,6 +120,73 @@ class Packs(unittest.TestCase):
 
     def test_html_is_escaped(self):
         self.assertNotIn("<img", render_html.to_html("| a |\n|---|\n| <img src=x> |\n\n<img src=x>\n\n`<img>`"))
+
+
+class Intake(unittest.TestCase):
+    URL = "https://test.com/shoes/"
+
+    def make(self, **data):
+        shutil.rmtree(TMP / "projects/test", ignore_errors=True)
+        project = ws.create_project({"slug": "test", "name": "تست", "language": "fa", "site_url": "sc-domain:test.com", **data})
+        self.addCleanup(shutil.rmtree, TMP / "projects/test", True)
+        return project
+
+    def test_new_project_without_search_console(self):
+        project = self.make(mode="new", gsc="no", site_url="www.Test.com")
+        self.assertEqual((project["site_url"], project["gsc"]), ("sc-domain:test.com", False))
+        intake.answer("test", {"business_model": "فروشگاه", "products": "کفش\n- کوله", "seeds": "کفش کوه\nکوله پشتی", "competitors": "a.com", "client_notes": "# معرفی\nمتن کارفرما"})
+        text = ws.read_doc("test", "context.md")
+        for part in ("- مدل کسب‌وکار: فروشگاه", "به ترتیب اولویت: کفش، کوله", "- رقبا: a.com", "- عبارت‌های بذر: کفش کوه، کوله پشتی", "## یادداشت کارفرما\n\n### معرفی"):
+            self.assertIn(part, text)
+        intake.answer("test", {"business_model": "چیز دیگر"})
+        self.assertNotIn("چیز دیگر", ws.read_doc("test", "context.md"))
+        self.assertEqual(ws.load_project("test")["seeds"], ["کفش کوه", "کوله پشتی"])
+        flow = intake.workflow("test")
+        self.assertEqual([s["id"] for s in flow["steps"]], ["context", "seeds", "keywords", "rivals", "map", "structure", "brief", "gsc"])
+        for book in ("seed-ideas", "site-structure"):
+            self.assertIn("هنوز در سرچ کنسول داده ندارد" if book == "site-structure" else "متن کارفرما", pc.build_pack("test", {"playbook": book})["markdown"])
+        for blocked in (lambda: kw.from_gsc("test"), lambda: fetch.fetch("test", "daily", fetch.periods(28))):
+            with self.assertRaises(ws.WorkspaceError):
+                blocked()
+
+    def test_review_finds_ranking_drop(self):
+        self.make(mode="optimize")
+        intake.answer("test", {"work_started": "2026-06-01", "problem_pages": "/shoes | افت دارد\nhttps://other.com/x"})
+        kw.add_pages("test", [self.URL])
+        with self.subTest("آدرس شناخته‌شده"):
+            review.remove("test", review.load("test")["pages"][0]["url"])
+            self.assertEqual(review.add("test", "/shoes | افت دارد\nhttps://other.com/x"), {"added": 1, "skipped": ["https://other.com/x"]})
+            self.assertEqual(review.load("test")["pages"][0]["url"], self.URL)
+        self.assertEqual(review.spans(ws.load_project("test"), "start", date(2026, 12, 23))["previous"], ["2026-05-04", "2026-05-31"])
+        with self.assertRaises(ws.WorkspaceError):
+            review.spans({"work_started": "2025-01-10"}, "start", date(2026, 12, 23))
+
+        def fake(tool, args, server="marketmetrik"):
+            if tool == "gsc_inspect_url":
+                return {"verdict": "NEUTRAL", "coverage_state": "Crawled - currently not indexed", "canonical_mismatch": True, "google_canonical": "https://test.com/other/", "last_crawl_time": "2020-01-01T00:00:00Z"}
+            self.assertEqual(args["page_regex"], "^https://test\\.com/shoes/(#.*)?$")
+            if tool == "gsc_compare_periods":
+                lost = {"query": "کفش کوه", "clicks_prev": 60, "clicks_cur": 0, "clicks_delta": -60, "impr_prev": 900, "impr_cur": 0, "pos_prev": 4, "pos_cur": None, "status": "lost"}
+                return {"site_url": args["site_url"], "losers": [], "winners": [], "lost": [lost], "new": []}
+            days, start = [], date.fromisoformat(args["start_date"])
+            while start.isoformat() <= args["end_date"]:
+                recent = (date.fromisoformat(args["end_date"]) - start).days < 28
+                days.append({"date": start.isoformat(), "clicks": 2 if recent else 10, "impressions": 100, "position": 12 if recent else 5})
+                start += timedelta(days=1)
+            return {"site_url": args["site_url"], "row_count": len(days), "top_rows": days}
+        original, mcp_client.call = mcp_client.call, fake
+        try:
+            review.fetch_page("test", self.URL)
+        finally:
+            mcp_client.call = original
+        report = review.view("test")["pages"][0]["report"]
+        self.assertEqual((report["current"]["clicks"], report["previous"]["clicks"], len(report["weeks"])), (56, 280, 28))
+        titles = " ".join(f["title"] for f in report["findings"])
+        for part in ("ایندکس‌شده نمی‌داند", "صفحهٔ دیگری را اصلی", "افت کلیک 80", "افت جایگاه", "عبارت کلیک‌دار"):
+            self.assertIn(part, titles)
+        pack = pc.build_pack("test", {"playbook": "page-review", "url": self.URL})
+        self.assertIn("کفش کوه", pack["markdown"])
+        self.assertNotIn("بررسی صفحه", pack["missing"])
 
 
 class Storage(unittest.TestCase):

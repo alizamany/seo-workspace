@@ -1,7 +1,8 @@
 ---
 title: گزارش دوره‌ای (ماهانه)
 description: گزارش آمادهٔ ارسال به کارفرما: وضعیت کلی، برنده‌ها، افت‌ها و برنامهٔ دورهٔ بعد
-order: 8
+mode: optimize
+order: 11
 sections: summary, losing_pages, winning_pages, losing_queries, striking, context, rules, agents
 ---
 گزارش سئوی {{project}} را برای بازهٔ {{period}} در مقایسه با {{previous_period}} بنویس. خواننده کارفرماست و تخصص سئو ندارد.

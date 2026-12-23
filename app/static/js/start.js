@@ -1,13 +1,14 @@
 import { api, busy, el, go, num, toast } from './core.js';
 
 export async function start({ root, project }) {
-  const { steps } = await api('GET', `/api/projects/${project.slug}/workflow`);
+  const { mode, steps, plan } = await api('GET', `/api/projects/${project.slug}/workflow`);
   const next = steps.find((s) => !s.done);
-  root.replaceChildren(el('ol', { cls: 'steps' }, steps.map((s) => el('li', { cls: s.done ? 'done' : s === next ? 'next' : null },
+  root.replaceChildren(!mode && el('div', { cls: 'notice' }, 'مسیر این پروژه مشخص نیست: از صفر شروع می‌شود یا بهینه‌سازی سایت موجود است؟ ', el('button', { cls: 'link', onclick: () => go(project.slug, 'intake') }, 'انتخاب مسیر')) || '',
+  el('ol', { cls: 'steps' }, steps.map((s) => el('li', { cls: s.done ? 'done' : s === next ? 'next' : null },
     el('div', {}, el('strong', {}, s.title), el('p', { cls: 'muted small' }, s.why)),
     el('span', { cls: 'small' }, (s.done ? `انجام شد: ${s.state}` : s.state).replace(/\d+/g, (n) => num(+n))),
-    el('button', { cls: `btn${s === next ? ' main' : ''}`, 'aria-label': `رفتن به ${s.title}`, onclick: () => go(project.slug, s.tab) }, s.done ? 'مرور' : 'شروع')))),
-  el('p', {}, el('button', { cls: 'link', onclick: () => go(project.slug, 'pack', { playbook: 'content-plan' }) }, 'ساخت برنامهٔ ۹۰روزه از همین داده‌ها')));
+    el('button', { cls: `btn${s === next ? ' main' : ''}`, 'aria-label': `رفتن به ${s.title}`, onclick: () => go(project.slug, s.tab, s.playbook ? { playbook: s.playbook } : {}) }, s.done ? 'مرور' : 'شروع')))),
+  plan === 'content-plan' ? el('p', {}, el('button', { cls: 'link', onclick: () => go(project.slug, 'pack', { playbook: plan }) }, 'ساخت برنامهٔ ۹۰روزه از همین داده‌ها')) : '');
 }
 
 const SERVERS = {

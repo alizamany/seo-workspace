@@ -6,7 +6,7 @@ import json
 import os
 import re
 import shutil
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 CODE = Path(__file__).resolve().parent.parent
@@ -19,6 +19,7 @@ TEMPLATES = ROOT / "templates"
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
 SITE_RE = re.compile(r"^(sc-domain:[^\s/]+|https?://\S+/)$")
 EDITABLE = ("context.md", "rules.md")
+MODES = {"new": "شروع از صفر", "optimize": "بهینه‌سازی سایت موجود"}
 LANGUAGES = {"fa": "فارسی", "de": "آلمانی", "en": "انگلیسی"}
 
 
@@ -105,7 +106,8 @@ def project_dir(slug: str) -> Path:
 
 def load_project(slug: str) -> dict:
     data = json.loads((project_dir(slug) / "project.json").read_text("utf-8"))
-    return {"country": "", "brand_terms": [], "language": "fa", "min_impressions": 30, **data, "slug": slug}
+    return {"country": "", "brand_terms": [], "language": "fa", "min_impressions": 30, "mode": "", "gsc": True,
+            "work_started": "", "seeds": [], "competitors": [], **data, "slug": slug}
 
 
 def list_projects() -> list[dict]:
@@ -118,6 +120,21 @@ def list_projects() -> list[dict]:
 def _clean_settings(data: dict) -> dict:
     name = str(data.get("name", "")).strip()
     site = str(data.get("site_url", "")).strip()
+    gsc = data.get("gsc", True) not in (False, "", "no")
+    if not gsc and not site.startswith("sc-domain:"):
+        # بدون سرچ کنسول، دامنهٔ ساده کافی است
+        host = re.sub(r"^https?://", "", site.lower()).split("/")[0].removeprefix("www.")
+        site = f"sc-domain:{host}" if re.fullmatch(r"[^\s.:]+(\.[^\s.:]+)+", host) else ""
+        if not site:
+            raise WorkspaceError("دامنهٔ سایت را بنویسید، مثل example.com. اگر هنوز نهایی نیست، نام احتمالی کافی است و بعداً عوض می‌شود.")
+    mode = data.get("mode") or ""
+    if mode and mode not in MODES:
+        raise WorkspaceError("مسیر پروژه شناخته نشد.")
+    started = str(data.get("work_started") or "").strip()
+    try:
+        started = date.fromisoformat(started).isoformat() if started else ""
+    except ValueError:
+        raise WorkspaceError("تاریخ شروع کار معتبر نیست.") from None
     country = re.sub(r"\s", "", str(data.get("country", ""))).lower()
     language = data.get("language", "fa")
     if not name:
@@ -136,7 +153,8 @@ def _clean_settings(data: dict) -> dict:
     except (TypeError, ValueError):
         raise WorkspaceError("حداقل نمایش باید عدد باشد.") from None
     return {"name": name, "site_url": site, "language": language, "country": country,
-            "brand_terms": [t.strip() for t in terms if t.strip()], "min_impressions": minimum}
+            "brand_terms": [t.strip() for t in terms if t.strip()], "min_impressions": minimum,
+            "mode": mode, "gsc": gsc, "work_started": started, **{k: [str(v) for v in data.get(k) or []] for k in ("seeds", "competitors")}}
 
 
 def create_project(data: dict) -> dict:

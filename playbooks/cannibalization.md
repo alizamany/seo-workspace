@@ -1,7 +1,8 @@
 ---
 title: ممیزی هم‌خوری
 description: صفحه‌هایی که برای یک عبارت با هم رقابت می‌کنند؛ تشخیص، صفحهٔ برنده و اقدام پیشنهادی
-order: 6
+mode: optimize
+order: 9
 sections: summary, cannibalization, variants, context, rules, agents
 optional: query
 ---

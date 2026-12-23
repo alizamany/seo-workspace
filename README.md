@@ -18,7 +18,16 @@ python app/server.py
 
 هر واکشی با زمان ثبت می‌شود. درخواست یکسان تا ۲۴ ساعت از کش خوانده می‌شود (`CACHE_TTL_HOURS`).
 
-## مسیر شروع پروژه
+## دو مسیر پروژه
+
+هنگام ساخت پروژه اول مسیر پرسیده می‌شود. پرسش‌ها، مرحله‌ها، تب‌ها و پلی‌بوک‌ها با آن عوض می‌شوند و جواب‌ها در `context.md` می‌نشینند.
+
+- **بهینه‌سازی سایت موجود:** سرچ کنسول، «بررسی صفحه‌ها» (روند ۲۸ هفته، مقایسه با پیش از شروع کار، عبارت‌ها، ایندکس و canonical) و پلی‌بوک `page-review`
+- **شروع از صفر:** بدون سرچ کنسول. اطلاعات کارفرما، `seed-ideas`، تحقیق کلمه، کلمات رقبا، کیورد مپ و `site-structure`. بعد از راه‌اندازی، سرچ کنسول در تنظیمات پروژه روشن می‌شود.
+
+فهرست صفحه‌های تحت بررسی و نتیجهٔ آن‌ها در `projects/<slug>/review.json` است. پرسش‌ها در `scripts/intake.py` تعریف شده‌اند.
+
+## مسیر کلمات کلیدی
 
 1. **زمینه و قوانین:** مدل کسب‌وکار، بازار، صفحه‌های پولساز
 2. **داده‌ها:** وضعیت فعلی در سرچ کنسول
@@ -45,7 +54,7 @@ python scripts/fetch.py --project my-client --days 28
 python scripts/pack_context.py --project my-client --playbook content-refresh --limit-pages 25 --limit-cannibal 20
 ```
 
-Playbookها: `category-brief`، `article-brief`، `map-review`، `content-plan`، `cannibalization`، `content-refresh`، `brief`، `monthly-report`، `query-drop` و `title-meta`. خروجی در `exports/<project>-<playbook>-<timestamp>.md` و یک نسخهٔ HTML راست‌به‌چپ کنار آن ذخیره می‌شود.
+Playbookها: `page-review`، `seed-ideas`، `site-structure`، `category-brief`، `article-brief`، `map-review`، `content-plan`، `cannibalization`، `content-refresh`، `brief`، `monthly-report`، `query-drop` و `title-meta`. خروجی در `exports/<project>-<playbook>-<timestamp>.md` و یک نسخهٔ HTML راست‌به‌چپ کنار آن ذخیره می‌شود.
 
 ## سفارشی‌سازی
 
@@ -71,7 +80,7 @@ Playbookها: `category-brief`، `article-brief`، `map-review`، `content-plan`
 
 ## ایمنی
 
-- فقط ابزارهای خواندنی فهرست `SERVERS` در `scripts/mcp_client.py` مجازند: چهار ابزار MarketMetrik و چهار ابزار سئو سیگنال.
+- فقط ابزارهای خواندنی فهرست `SERVERS` در `scripts/mcp_client.py` مجازند: پنج ابزار MarketMetrik و چهار ابزار سئو سیگنال.
 - نقشهٔ سایت فقط از دامنهٔ همان پروژه و فقط از آدرس عمومی خوانده می‌شود.
 - سرور به‌طور پیش‌فرض فقط روی `127.0.0.1` است و درخواست سایت‌های دیگر را رد می‌کند. با `HOST=0.0.0.0` ورود با رمز اجباری است و باید پشت HTTPS باشد.
 - برنامه هیچ داده‌ای حذف نمی‌کند. حذف پروژه یا اسنپ‌شات با پاک کردن پوشه‌اش انجام می‌شود.

@@ -15,7 +15,7 @@ addEventListener('hashchange', hideTip);
 const niceMax = (v) => { const p = 10 ** Math.floor(Math.log10(v || 1)); return Math.max(4, [1, 2, 4, 5, 8, 10].find((m) => m * p >= v) * p); };
 
 /** روند روزانه: دورهٔ فعلی رنگی، دورهٔ قبل خاکستری؛ روز به روز روی هم. زمان از چپ به راست. */
-export function trend(current, previous, metric) {
+export function trend(current, previous, metric, mark) {
   const W = 1100, H = 230, L = 52, R = 12, T = 12, B = 28;
   const count = Math.max(current.length, previous.length);
   const top = niceMax(Math.max(...[...current, ...previous].map((r) => r[metric])));
@@ -31,6 +31,10 @@ export function trend(current, previous, metric) {
   for (let i = 0; i < labels.length; i += Math.ceil(labels.length / 6)) svg.append(SVG('text', { x: x(i), y: H - 6, 'text-anchor': 'middle', direction: 'rtl' }, day(labels[i].date)));
   svg.append(SVG('path', { d: path(previous), fill: 'none', stroke: '#8d99ae', 'stroke-width': 2 }),
     SVG('path', { d: path(current), fill: 'none', stroke: '#2446a6', 'stroke-width': 2.5, 'stroke-linejoin': 'round' }));
+  if (mark && mark.date > current[0]?.date && mark.date <= current.at(-1).date) {
+    const at = x((new Date(mark.date) - new Date(current[0].date)) / (new Date(current.at(-1).date) - new Date(current[0].date)) * (count - 1));
+    svg.append(SVG('line', { x1: at, x2: at, y1: T, y2: H - B, stroke: '#ffd84d', 'stroke-width': 4 }), SVG('text', { x: at + 8, y: T + 10, class: 'lab', 'text-anchor': 'end', direction: 'rtl' }, mark.label));
+  }
   const cross = SVG('line', { y1: T, y2: H - B, stroke: '#17202e', 'stroke-dasharray': '3 3', visibility: 'hidden' });
   svg.append(cross, SVG('rect', {
     x: L, y: 0, width: W - L - R, height: H - B, fill: 'transparent',

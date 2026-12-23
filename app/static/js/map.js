@@ -32,7 +32,7 @@ export async function map({ root, project, state, params }) {
     el('p', { cls: 'muted small', style: 'margin-bottom:.5rem' }, 'با خواندن نقشهٔ سایت، برای صفحه‌هایی که وجود دارند ولی در گوگل دیده نمی‌شوند صفحهٔ تکراری پیشنهاد نمی‌شود.'),
     project.sample ? null : [
       el('div', { cls: 'row grow' }, address, el('button', { cls: 'btn', onclick: read('sitemap', () => ({ url: address.value })) }, 'خواندن نقشهٔ سایت'),
-        state.mcp && el('button', { cls: 'btn', onclick: read('pagesgsc', () => ({})) }, 'گرفتن از سرچ کنسول')),
+        state.mcp && project.gsc && el('button', { cls: 'btn', onclick: read('pagesgsc', () => ({})) }, 'گرفتن از سرچ کنسول')),
       el('details', { style: 'margin-top:.8rem' }, el('summary', {}, 'سایت اجازهٔ خواندن نمی‌دهد؟ محتوای sitemap را بچسبانید'),
         el('div', { cls: 'form', style: 'margin-top:.6rem' }, el('p', { cls: 'muted small' }, 'sitemap را در مرورگر خودتان باز کنید، همه را انتخاب و کپی کنید و اینجا بچسبانید؛ یا فایل ذخیره‌شده‌اش را بدهید. چند sitemap را پشت سر هم هم می‌شود گذاشت.'),
           pasted, el('input', { type: 'file', multiple: true, accept: '.xml,.txt,.html,.csv', 'aria-label': 'فایل sitemap', onchange: async (e) => { pasted.value = (await Promise.all([...e.target.files].map((f) => f.text()))).join('\n'); } }),

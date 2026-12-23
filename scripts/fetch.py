@@ -78,6 +78,8 @@ def fetch(slug: str, job: str, span: dict, query: str = "", force: bool = False)
     project = ws.load_project(slug)
     if project.get("sample"):
         raise ws.WorkspaceError("پروژهٔ نمونه دادهٔ ساختگی دارد و به MCP وصل نمی‌شود. یک پروژهٔ تازه بسازید.")
+    if not project["gsc"]:
+        raise ws.WorkspaceError("این پروژه هنوز سرچ کنسول ندارد. بعد از راه‌اندازی، آن را در تنظیمات پروژه روشن کنید.")
     tool, args = build_job(project, job, span, query)
     if not force:
         hit = ws.cached(slug, tool, args)
