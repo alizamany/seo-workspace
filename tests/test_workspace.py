@@ -1833,6 +1833,79 @@ Slug: tent
         other = wordpress.begin("site", self.url, "boss", "https://tool.example/site-login").split("state%3D")[1].split("&")[0]
         self.refuse("معتبر نیست", wordpress.finish, {**state, "state": other}, "someone")
 
+    def test_feedback_revises_the_same_text(self):
+        cid, user = self.ids["چادر"], {"username": "boss", "role": "admin", "projects": "*", "app": "Claude"}
+        options = {"playbook": "page-content", "cluster": cid}
+        call = lambda name, **more: agent.CALLS[name](user, {"project": "site", "task": "page-content", "cluster": cid, **more})
+        pages = lambda: {p["cluster"]: p for p in json.loads(agent.CALLS["project_status"](user, {"project": "site"}))["pages"]}
+        self.refuse("هنوز جوابی نیست", tasks.feedback, "site", "کوتاه‌تر شود", cluster=cid)
+        self.assertIn("waits for the user's approval", call("save_answer", text=self.text()))
+        self.assertNotIn("جواب قبلی", call("get_task"))
+        first = tasks.kept("site", "page-content")[0]
+        self.assertEqual((first["latest"], first["place"], first["waiting"]), (True, "review", False))
+        # ویرایش دستی کاربر یک نسخه می‌شود و همان به مدل می‌رسد
+        content.save("site", cid, {"title": "خرید چادر سبک"})
+        content.approve("site", [cid])
+        self.assertTrue(content.approved("site", cid))
+        tasks.feedback("site", "کوتاه‌تر شود\n- قیمت حذف شود", cluster=cid, keep_rule=True)
+        self.assertFalse(content.approved("site", cid))
+        rows = tasks.kept("site", "page-content")
+        self.assertEqual([(r["by"], r["latest"], r["waiting"]) for r in rows], [(tasks.EDITED, True, True), ("Claude", False, False)])
+        self.assertIn("- کوتاه‌تر شود\n- قیمت حذف شود", ws.read_doc("site", "rules.md"))
+        ws.add_rules("site", "کوتاه‌تر شود\nلحن رسمی")
+        self.assertEqual(ws.read_doc("site", "rules.md").count("کوتاه‌تر شود"), 1)
+        self.assertEqual(ws.read_doc("site", "rules.md").count("## نکته‌های بازخورد"), 1)
+        for pack in (call("get_task"), pc.build_pack("site", options)["markdown"]):
+            self.assertIn("> کوتاه‌تر شود", pack)
+            self.assertLess(pack.index("### بازخورد من روی جواب قبلی"), pack.index("## جواب قبلی"))
+            self.assertIn("Title: خرید چادر سبک", pack.split("## جواب قبلی")[1])
+        self.assertEqual(pages()[cid]["feedback"], ["page-content"])
+        self.assertNotIn("feedback", pages()[self.ids["کیسه خواب"]])
+        self.assertNotIn("جواب قبلی", pc.build_pack("site", {"playbook": "page-content", "cluster": self.ids["کیسه خواب"]})["markdown"])
+        # نسخهٔ تازه بازخورد را می‌بندد و نسخه‌های قبلی می‌مانند
+        call("save_answer", text=self.text("چادر کوتاه"))
+        rows = tasks.kept("site", "page-content")
+        self.assertEqual([r["by"] for r in rows], ["Claude", tasks.EDITED, "Claude"])
+        self.assertEqual((rows[0]["waiting"], rows[1]["waiting"], rows[1]["feedback"]["text"][:10]), (False, False, "کوتاه‌تر ش"))
+        self.assertNotIn("جواب قبلی", call("get_task"))
+        self.assertNotIn("feedback", pages()[cid])
+        self.refuse("نسخهٔ تازه‌تری", tasks.feedback, "site", "چیزی", answer_id=rows[1]["id"])
+        tasks.use("site", rows[1]["id"])
+        self.assertEqual((content.load("site")[cid]["title"], content.approved("site", cid)), ("خرید چادر سبک", False))
+        self.assertEqual(len(tasks.kept("site", "page-content")), 3)
+        # تأیید خود کاربر بازخورد باز را می‌بندد؛ متن خالی هم آن را برمی‌دارد
+        tasks.feedback("site", "باز هم کوتاه‌تر", cluster=cid)
+        content.approve("site", [cid])
+        self.assertIsNone(tasks.pending("site", options))
+        self.assertIn("NOT replaced", call("save_answer", text=self.text("متن رسیده بعد از تأیید")))
+        self.assertEqual(tasks.kept("site", "page-content")[0]["place"], "held")
+        self.assertEqual(content.load("site")[cid]["title"], "خرید چادر سبک")
+        tasks.feedback("site", "لحن ساده‌تر", cluster=cid)
+        self.assertTrue(tasks.pending("site", options))
+        tasks.feedback("site", "", cluster=cid)
+        self.assertIsNone(tasks.pending("site", options))
+        # فرمی که پیش از رسیدن نسخهٔ تازه باز شده روی آن ذخیره نمی‌شود
+        self.refuse("نسخهٔ تازه‌ای", content.save, "site", cid, {"title": "x", "seen": "2020-01-01T00:00:00+00:00"})
+        # بقیهٔ تسک‌ها با موضوعشان شناخته می‌شوند
+        tasks.keep("site", "site-structure", "", "جواب ساختار ~~~~ با بلوک")
+        tasks.feedback("site", "دسته‌ها کمتر شوند", answer_id=answers.latest("site", "site-structure")["id"])
+        pack = pc.build_pack("site", {"playbook": "site-structure"})
+        self.assertEqual(pack["earlier"]["feedback"], "دسته‌ها کمتر شوند")
+        self.assertIn("\n~~~~~\nجواب ساختار ~~~~ با بلوک\n~~~~~", pack["markdown"])
+
+    def test_answer_in_a_code_block_reads_as_text(self):
+        show = lambda text: render_html.to_html(render_html.unwrap(text))
+        page = show(f"متن آماده است:\n\n```\n{self.text()}```\n\nپایان")
+        self.assertNotIn("<pre", page)
+        self.assertIn("<strong>Title:</strong> خرید چادر کوه", page)
+        self.assertRegex(page, r"<h2[^>]*>متن</h2>")
+        self.assertIn("دو نفره <code>/tent/two/</code>", page)
+        for bad in ("<script", "href=", "=== "):
+            self.assertNotIn(bad, page)
+        self.assertIn('<pre dir="ltr">{&quot;a&quot;: 1}</pre>', show('```json\n{"a": 1}\n```'))
+        self.assertIn("&lt;b&gt;", show("```markdown\n<b>x</b>\n```"))
+        self.assertNotIn("<pre", show("~~~~markdown\nمتن\n```\nکد\n```\n~~~~").replace("<pre dir=\"rtl\">کد</pre>", ""))
+
     def test_structure_is_built_once_and_nothing_is_overwritten(self):
         about = FakeWordpress.add("page", slug="about", title="دربارهٔ شرکت", content="<p>متن خودشان</p>")
         self.link()
@@ -1887,7 +1960,7 @@ Slug: tent
         self.assertEqual(content.approve("site", [cid])["held"][0]["name"], "چادر")
         content.save("site", cid, {"body": found["item"]["body"].replace("[تکمیل شود: مدت]", "دو سال")})
         self.assertEqual(content.approve("site", [cid]), {"approved": 1, "held": []})
-        self.assertEqual(content.save("site", cid, {}), {"ok": True, "changed": False})
+        self.assertFalse(content.save("site", cid, {})["changed"])
         self.assertEqual(content.detail("site", cid)["state"], "ready")
         # جواب بعدی یک برنامه، متن تأییدشده را عوض نمی‌کند
         self.assertEqual(tasks.keep("site", "page-content", "چادر", self.text(title="دیگر"), cid, app="x", by="Claude")["content"], "held")

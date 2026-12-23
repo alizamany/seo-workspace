@@ -420,7 +420,10 @@ CONTENT_ADMIN = {
 
 @route("GET", "/api/projects/([^/]+)/content")
 def content_view(params, slug):
-    return content.detail(slug, str(params["id"])) if params.get("id") else {"items": content.queue(slug), "states": content.STATES, "site": wordpress.info(slug), "platform": rollout.platform(slug)}
+    if params.get("id"):
+        earlier = tasks.pending(slug, {"playbook": content.PLAYBOOK, "cluster": str(params["id"])})
+        return {**content.detail(slug, str(params["id"])), "feedback": earlier and earlier["feedback"]["text"]}
+    return {"items": content.queue(slug), "states": content.STATES, "site": wordpress.info(slug), "platform": rollout.platform(slug)}
 
 
 @route("POST", f"/api/projects/([^/]+)/content/({'|'.join(CONTENT_ACTIONS)})")
@@ -485,7 +488,7 @@ def tracked_sites(_):
 
 @route("GET", "/api/projects/([^/]+)/answers")
 def kept_answers(params, slug):
-    return {"answers": answers.view(slug, str(params.get("playbook") or ""))}
+    return {"answers": tasks.kept(slug, str(params.get("playbook") or ""))}
 
 
 @route("GET", "/api/projects/([^/]+)/news")
@@ -493,10 +496,14 @@ def news(_, slug):
     return {"last": answers.news(slug)}
 
 
-@route("POST", "/api/projects/([^/]+)/answers/(add|remove)")
+@route("POST", "/api/projects/([^/]+)/answers/(add|remove|feedback|use)")
 def keep_answer(params, slug, action):
     if action == "remove":
         return answers.remove(slug, str(params.get("id") or ""))
+    if action == "use":
+        return tasks.use(slug, str(params.get("id") or ""))
+    if action == "feedback":
+        return tasks.feedback(slug, *(str(params.get(k) or "") for k in ("text", "id", "cluster")), keep_rule=params.get("keep") is True)
     return tasks.keep(slug, *(str(params.get(k) or "") for k in ("playbook", "subject", "text", "cluster")))
 
 

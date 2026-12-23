@@ -1,5 +1,6 @@
 import { ago, api, busy, copy, digits, el, field, go, num, toast } from './core.js';
 import { stateTag } from './calendar.js';
+import { dropFeedback, feedbackBox, quoted } from './feedback.js';
 import { openBrief } from './flow.js';
 import { chooser, launch, model, place } from './models.js';
 
@@ -157,8 +158,9 @@ async function editor({ root, project, state, params }) {
   const input = { title: el('input', { value: item.title }), meta: el('textarea', { rows: 2, value: item.meta }), h1: el('input', { value: item.h1 }), excerpt: el('textarea', { rows: 2, value: item.excerpt }), body: el('textarea', { rows: 26, value: item.body, cls: 'writing' }) };
   const alts = {}, counter = (node, low, high) => { const out = el('small', { cls: 'muted' }); const tell = () => { const n = node.value.length; out.textContent = ` ${num(n)} نویسه${n > high ? '، بلند است' : n && n < low ? '، کوتاه است' : ''}`; out.className = n > high ? 'down' : 'muted'; }; node.addEventListener('input', tell); tell(); return out; };
   const labeled = (title, node, extra) => el('label', {}, el('span', {}, title, extra), node);
-  let cover = item.cover;
-  const save = () => act('save', { ...Object.fromEntries(Object.entries(input).map(([k, n]) => [k, n.value])), alts: Object.fromEntries(Object.entries(alts).map(([k, n]) => [k, n.value])), cover });
+  let cover = item.cover, seen = item.saved_at;
+  // seen نمی‌گذارد این فرم روی نسخهٔ تازه‌ای که همین حالا از مدل رسیده ذخیره شود
+  const save = async () => { const r = await act('save', { seen, ...Object.fromEntries(Object.entries(input).map(([k, n]) => [k, n.value])), alts: Object.fromEntries(Object.entries(alts).map(([k, n]) => [k, n.value])), cover }); seen = r.saved_at; return r; };
   let dirty = false;
   root.addEventListener('input', () => { dirty = true; });
 
@@ -204,12 +206,23 @@ async function editor({ root, project, state, params }) {
   const status = at && el('p', { cls: 'small' }, `${data.states[data.state === 'ready' ? (live ? 'live' : 'draft') : data.state]}، ${ago(at.at)}. `, web(at.url) && live && [outer(at.url, 'دیدن در سایت'), ' '], at.edit && outer(at.edit, 'باز کردن در وردپرس'), data.state === 'ready' && el('span', { cls: 'down' }, ' متن بعد از انتشار عوض شده است.'),
     at.seo === 'manual' && el('span', { cls: 'down' }, ' Title و Meta را در افزونهٔ سئو خودتان بگذارید.'), at.lost && el('span', { cls: 'down' }, ' وردپرس بخشی از قالب متن را حذف کرد.'));
   const approved = Boolean(item.approved_at);
+  // ---------- بازخورد به مدل ----------
+  const room = el('div'), target = { cluster: params.id };
+  const comment = () => {
+    if (room.firstChild) return room.replaceChildren();
+    const box = feedbackBox({ slug, target, text: data.feedback || '', writing: true, before: async () => { if (dirty) { await save(); dirty = false; } }, send: [['ذخیره و ساخت نسخهٔ تازه', write]],
+      note: `${approved ? 'با این کار تأیید متن برداشته می‌شود. ' : ''}مدل همین متن را، با ویرایش‌های خودتان، بر اساس بازخورد اصلاح می‌کند. نسخهٔ فعلی هم می‌ماند و قابل برگشت است.` });
+    room.replaceChildren(box);
+    return box.focusInput();
+  };
+  const asked = data.feedback && el('div', { cls: 'given' }, el('strong', {}, 'بازخورد شما، منتظر نسخهٔ تازه'), quoted(data.feedback), el('div', { cls: 'row' }, el('button', { cls: 'btn', onclick: write }, 'ساخت نسخهٔ تازه'), el('button', { cls: 'link small', onclick: dropFeedback(slug, target, again) }, 'برداشتن بازخورد')));
   const next = list.items.find((r) => r.id !== params.id && r.state === 'review') || list.items.find((r) => r.id !== params.id && r.state === 'text');
   const finish = el('section', { cls: 'panel verdict' }, el('div', { cls: 'row spread' }, el('div', {}, el('h2', {}, approved ? 'متن تأیید شده است' : 'متن را خواندید و درست است؟'), status || el('p', { cls: 'muted small' }, approved ? 'هر تغییری در متن، تأیید را برمی‌دارد.' : `${item.by ? `نوشتهٔ ${item.by}، ` : ''}${num(data.words)} کلمه، ${ago(item.saved_at)}`)),
     el('div', { cls: 'row' }, el('button', { cls: `btn${approved ? '' : ''}`, onclick: busy(async () => { const r = await save(); dirty = false; toast(r.changed ? 'تغییرها ذخیره شد.' : 'چیزی عوض نشده بود.'); await again(); }) }, 'ذخیره'),
+      el('button', { cls: 'btn', onclick: comment }, data.feedback ? 'ویرایش بازخورد' : 'بازخورد به مدل'),
       !approved && el('button', { cls: 'btn main', onclick: busy(async () => { await save(); dirty = false; const r = await api('POST', `/api/projects/${slug}/content/approve`, { ids: [params.id] }); if (r.held.length) toast(digits(r.held[0].why)); else toast('متن تأیید شد.'); await again(); }) }, 'ذخیره و تأیید'),
       approved && linked && admin && [data.kind !== 'product' && !live && !/_cat$|^category$/.test(data.kind) && how, el('button', { cls: 'btn main', onclick: busy(async () => { if (dirty) throw new Error('تغییر ذخیره‌نشده دارید. اول ذخیره و تأیید کنید.'); await publish(false); }) }, at ? 'به‌روز کردن در سایت' : 'گذاشتن در سایت')],
-      approved && next && el('button', { cls: 'btn', onclick: () => go(slug, 'content', { id: next.id, step }) }, `بعدی: ${next.name}`))), result,
+      approved && next && el('button', { cls: 'btn', onclick: () => go(slug, 'content', { id: next.id, step }) }, `بعدی: ${next.name}`))), result, asked, room,
   approved && !linked && el('p', { cls: 'small', style: 'margin-top:.6rem' }, 'سایت وصل نیست. ', el('a', { href: `#/${slug}/site${step ? '?step=site' : ''}` }, 'وصل کردن سایت'), ' یا متن را خودتان در سایت بگذارید.'));
   const view = el('div', { cls: 'preview page-view', dir: project.language === 'fa' ? 'rtl' : 'ltr' });
   view.innerHTML = data.html; // content.site_html همهٔ متن را escape می‌کند و فقط قالب ساده می‌سازد
@@ -218,6 +231,6 @@ async function editor({ root, project, state, params }) {
   root.replaceChildren(...[top, finish, checks, item.notes && el('div', { cls: 'notice' }, el('strong', {}, 'یادداشت مدل برای شما'), el('div', { cls: 'pre' }, item.notes)),
     el('section', { cls: 'panel form' }, el('h2', {}, 'نتیجهٔ گوگل و عنوان'), labeled('Title', input.title, counter(input.title, 30, 60)), labeled('Meta Description', input.meta, counter(input.meta, 80, 160)), el('div', { cls: data.section === 'محصول' || data.section === 'بلاگ' ? 'pair' : '' }, labeled('H1', input.h1), (data.section === 'محصول' || data.section === 'بلاگ') && labeled('خلاصه (Excerpt)', input.excerpt))),
     both, shots,
-    el('div', { cls: 'row' }, el('button', { cls: 'link small', onclick: write }, 'نوشتن دوباره با مدل'), at?.backup && admin && el('button', { cls: 'link small', onclick: busy(async () => { if (!confirm('متنی که پیش از جایگزینی در سایت بود برگردد؟')) return; await act('restore'); toast('متن قبلی به سایت برگشت.'); await again(); }) }, 'برگرداندن متن قبلی سایت'),
+    el('div', { cls: 'row' }, el('button', { cls: 'link small', onclick: write }, 'نوشتن از نو یا دیدن نسخه‌های قبلی'), at?.backup && admin && el('button', { cls: 'link small', onclick: busy(async () => { if (!confirm('متنی که پیش از جایگزینی در سایت بود برگردد؟')) return; await act('restore'); toast('متن قبلی به سایت برگشت.'); await again(); }) }, 'برگرداندن متن قبلی سایت'),
       approved && el('button', { cls: 'link small', onclick: busy(async () => { await api('POST', `/api/projects/${slug}/content/approve`, { ids: [params.id], on: false }); await again(); }) }, 'برداشتن تأیید'), !live && byMe)].filter(Boolean));
 }

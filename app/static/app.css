@@ -185,7 +185,13 @@ textarea{line-height:1.9;resize:vertical}
 .flow li{counter-increment:f;display:grid;grid-template-columns:2.2rem minmax(0,1fr);gap:1rem;padding:1.1rem 0;border-top:1px solid var(--line)}.flow li:first-child{border-top:0}
 .flow li::before{content:counter(f,persian);width:2rem;height:2rem;line-height:2rem;text-align:center;border-radius:50%;background:var(--marker);font-weight:700}
 .flow p{margin-bottom:.6rem}.flow strong{font-size:1.05rem}
-.full>summary{padding:.6rem .2rem}.answer.preview{padding:.8rem 0}.findings b{font-weight:600}
+.full>summary{padding:.6rem .2rem}.answer.preview{padding:.4rem 0 .6rem;overflow-wrap:anywhere}.answer.preview>:first-child{margin-top:.4rem;border-top:0;padding-top:0}
+.preview pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;background:var(--ground);border:1px solid var(--line);border-radius:9px;padding:.7rem .9rem;font:inherit;font-size:.88rem;margin:.6rem 0}.preview pre[dir=ltr]{text-align:left}
+.reply .acts{position:sticky;top:0;z-index:2;background:var(--paper);padding:.7rem 0;margin:.3rem 0 .4rem;border-bottom:1px solid var(--line)}.bar~.builder .reply .acts{top:4.2rem}.acts .end{margin-inline-start:auto}
+.older>summary{padding:.3rem .2rem .9rem}.given{margin:.7rem 0;display:grid;gap:.4rem}.given strong{font-size:.92rem}
+.said{margin:0;padding:.1rem .8rem;border-inline-start:3px solid var(--marker);white-space:pre-wrap;overflow-wrap:anywhere}
+.feedback{border:1px solid var(--marker);background:var(--wash);border-radius:12px;padding:1rem 1.1rem;margin:.7rem 0}.feedback .pick{background:var(--paper);padding:.15rem .75rem;font-size:.86rem}.feedback .check{display:flex;flex-direction:row;gap:.5rem;align-items:baseline}.feedback .check input{width:auto;flex:none}.verdict blockquote{margin:.5rem 0}
+.findings b{font-weight:600}
 
 /* انتخاب مدل و ساختن با API */
 .seg.models{display:inline-flex;margin:0;max-width:100%}.seg.models button{padding:.3rem 1rem;white-space:nowrap}

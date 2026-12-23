@@ -102,6 +102,14 @@ def parse(text: str) -> dict:
     return {**out, **{k: out[k][:n] for k, n in LIMITS.items()}}
 
 
+def as_answer(item: dict) -> str:
+    """متن فعلی صفحه به همان قالبی که مدل می‌دهد و parse می‌خواند."""
+    cell = lambda text: str(text or "").replace("\n", " ").replace("|", "\\|").strip()
+    head = [f"{name}: {item[key]}" for name, key in (("Title", "title"), ("Meta Description", "meta"), ("H1", "h1"), ("Slug", "slug"), ("Excerpt", "excerpt")) if item.get(key)]
+    images = [f"| {i['name']} | {cell(i.get('alt'))} | {cell(i.get('prompt'))} |" for i in item["images"]]
+    return "\n".join([*head, "", "=== متن ===", "", item["body"], *(["", "=== تصویرها ===", "", "| file | alt | prompt |", "|---|---|---|", *images] if images else []), *(["", "=== یادداشت ===", "", item["notes"]] if item.get("notes") else [])]).strip()
+
+
 def _split(text: str) -> str:
     return re.sub(r"<!--\s*more\s*-->", MORE, text, flags=re.I)
 
@@ -367,6 +375,8 @@ def approved(slug: str, cid: str) -> bool:
 def save(slug: str, cid: str, given: dict) -> dict:
     """ویرایش دستی. هر تغییری در متن، تأیید قبلی را برمی‌دارد."""
     old = load(slug).get(cid) or {**{k: "" for k in LIMITS}, "images": []}
+    if given.get("seen") and old.get("saved_at") and given["seen"] != old["saved_at"]:
+        raise ws.WorkspaceError("نسخهٔ تازه‌ای از این متن رسیده است. نوشتهٔ خودتان را کپی کنید و صفحه را تازه کنید تا روی آن نرود.")
     fresh = {k: str(given.get(k, old[k]) or "").replace("\r", "").strip()[:n] for k, n in LIMITS.items()}
     fresh["body"] = _split(fresh["body"])
     if not fresh["body"]:
@@ -374,12 +384,12 @@ def save(slug: str, cid: str, given: dict) -> dict:
     alts = given.get("alts") if isinstance(given.get("alts"), dict) else {}
     images = [{**i, "alt": kw.tidy(alts.get(i["name"], i.get("alt")))} for i in old["images"]]
     if old.get("body") and all(fresh[k] == old[k] for k in fresh) and images == old["images"] and given.get("cover", old.get("cover")) == old.get("cover"):
-        return {"ok": True, "changed": False}
+        return {"ok": True, "changed": False, "saved_at": old["saved_at"]}
     for name in dict.fromkeys(_name(n) for n in re.findall(r"!\[[^\]]*\]\(([^)\s]+)\)", fresh["body"])):
         if name and name not in [i["name"] for i in images]:
             images.append({"name": name, "alt": "", "prompt": ""})
     _put(slug, cid, {**fresh, "images": images}, by=old.get("by", ""), cover=_name(str(given.get("cover") or old.get("cover") or "")))
-    return {"ok": True, "changed": True}
+    return {"ok": True, "changed": True, "saved_at": load(slug)[cid]["saved_at"]}
 
 
 def approve(slug: str, ids: list, on: bool = True) -> dict:

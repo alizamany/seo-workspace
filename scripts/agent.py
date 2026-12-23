@@ -71,7 +71,7 @@ def _list(user: dict, _) -> str:
 def _task_of(step: dict) -> dict:
     """تسکی که همان مرحله را جلو می‌برد؛ بقیهٔ مرحله‌ها فقط در داشبورد انجام می‌شوند."""
     task = {"map": "map-review", "structure": "site-structure"}.get(step["id"], step["playbook"])
-    pages = {"brief": "a brief task (category-brief, article-brief or brief) for one of the pages below whose state is brief", "content": "page-content for one of the pages below whose state is text"}
+    pages = {"brief": "a brief task (category-brief, article-brief or brief) for one of the pages below whose state is brief", "content": "page-content for one of the pages below whose state is text, or a task listed under a page's feedback: the user asked for changes and get_task includes them"}
     return {"task": task} if task else {"where": pages.get(step["id"], "only in the dashboard")}
 
 
@@ -93,12 +93,13 @@ def _status(user: dict, args: dict) -> str:
     project = _project(user, args)
     slug = project["slug"]
     steps = intake.workflow(slug)["steps"]
+    wishes = tasks.wishes(slug)  # get_task همان تسک، بازخورد کاربر و نسخهٔ قبلی را هم دارد
     dates = {r["id"]: r["date"] for rows in schedule.view(slug)["tracks"].values() for r in rows}
     return json.dumps({
         "next": next(({"title": s["title"], "how": s["how"], **_task_of(s)} for s in steps if _open(s)), None),
         "steps": [{"title": s["title"], "done": s["done"], "skipped": s["passed"], "state": s["state"], **_task_of(s)} for s in steps],
         "tasks": [{"task": b["id"], "title": b["title"], "description": b["description"], "needs": b["required"]} for b in _fitting(project)],
-        "pages": [{"cluster": b["id"], "name": b["name"], "section": b["section"], "wave": b["wave"], "state": b["state"], "date": dates.get(b["id"], "")} for b in content.queue(slug)[:200]],
+        "pages": [{"cluster": b["id"], "name": b["name"], "section": b["section"], "wave": b["wave"], "state": b["state"], "date": dates.get(b["id"], ""), **({"feedback": wishes[b["id"]]} if b["id"] in wishes else {})} for b in content.queue(slug)[:200]],
         "reportages": [{"reportage": r["id"], "keyword": r["keyword"]} for r in reportage.view(slug)["items"]],
     }, ensure_ascii=False, indent=1)
 

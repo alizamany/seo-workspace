@@ -123,6 +123,7 @@ class Pack:
         self.query = str(options.get("query") or "").strip()
         self.url = str(options.get("url") or "").strip()
         self.notes = str(options.get("notes") or "").strip()
+        self.earlier = None  # جواب قبلی و بازخورد کاربر؛ build_pack پرش می‌کند
         self.map = kw.build(self.project, kw.load(slug))
         self.cluster = None
         if options.get("cluster"):
@@ -516,6 +517,9 @@ class Pack:
             out += ["", "## Prompt Header (دستور اجرا)", "", self.fill(self.task)]
         if self.notes:
             out += ["", "### توضیح تکمیلی", "", self.notes]
+        if self.earlier:
+            out += ["", "### بازخورد من روی جواب قبلی", "", "این کار یک بار انجام شده است، پس از صفر ننویس. نسخه‌ای را که در بخش «جواب قبلی» پایان این متن آمده با بازخورد زیر اصلاح کن، چیزی را که بازخورد به آن کاری ندارد نگه دار و کل جواب اصلاح‌شده را در همان قالب خواسته‌شده بده.", "",
+                    "\n\n".join(f"> {line.strip()}" for line in self.earlier["feedback"]["text"].splitlines() if line.strip())]
         out += ["", "## مشخصات بسته", "", f"- سایت: `{project['site_url'].replace('sc-domain:', '')}`"]
         if view:
             out += [f"- دورهٔ فعلی: `{view['current'][0]}` تا `{view['current'][1]}`",
@@ -542,13 +546,21 @@ class Pack:
                 self.missing.append(SECTIONS[name])
                 body = "داده‌ای برای این بخش ذخیره نشده یا موردی پیدا نشده است. دربارهٔ آن حدس نزن."
             out += ["", f"## {SECTIONS[name]}", "", body]
+        if self.earlier:
+            text = self.earlier["text"]
+            fence = "~" * max(4, max((len(m) + 1 for m in re.findall(r"~{3,}", text)), default=0))
+            out += ["", "## جواب قبلی", "", fence, text, fence]
         markdown = "\n".join(out).strip() + "\n"
         return {"title": f"{title}: {project['name']}", "markdown": markdown, "html": render_html.to_html(markdown),
-                "missing": self.missing, "unknown": self.unknown, "chars": len(markdown), "view": view["id"] if view else ""}
+                "missing": self.missing, "unknown": self.unknown, "chars": len(markdown), "view": view["id"] if view else "",
+                "earlier": self.earlier and {"id": self.earlier["id"], "feedback": self.earlier["feedback"]["text"]}}
 
 
 def build_pack(slug: str, options: dict) -> dict:
-    return Pack(slug, options).build()
+    import tasks  # tasks خودش این فایل را می‌خواند
+    built = Pack(slug, options)
+    built.earlier = tasks.pending(slug, options)
+    return built.build()
 
 
 def export_pack(slug: str, options: dict) -> dict:

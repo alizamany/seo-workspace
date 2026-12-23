@@ -1,4 +1,5 @@
 import { ago, api, busy, copy, el, field, go, num, range, toast } from './core.js';
+import { dropFeedback, feedbackBox, quoted } from './feedback.js';
 import { openBrief } from './flow.js';
 import { APPS, MODELS, launch, model, opens, picker, place } from './models.js';
 import { SCOPES, detail, figures, findings, scopeTag } from './review.js';
@@ -95,6 +96,7 @@ export async function pack({ root, project, state, params }) {
     }
     actions.forEach((b) => { b.disabled = !current; });
     if (book) showOrder();
+    drawRevise();
     await brief();
     await watch();
   };
@@ -149,13 +151,54 @@ export async function pack({ root, project, state, params }) {
   const answers = el('div');
   const drawAnswers = async () => {
     const { answers: kept } = await api('GET', `/api/projects/${slug}/answers?playbook=${encodeURIComponent(book?.id || '')}`);
-    answers.replaceChildren(...kept.map((a, i) => {
-      const body = el('div', { cls: 'answer preview' });
-      body.innerHTML = a.html; // render_html.py همهٔ متن را escape می‌کند
-      return el('details', { cls: 'panel', open: i === 0 && a.subject === subject() }, el('summary', {}, el('strong', {}, a.by ? `جواب ${a.by}` : 'جواب ذخیره‌شده'), a.subject && [' برای ', el('bdi', {}, a.subject)], el('span', { cls: 'muted small' }, ` (${ago(a.at)})`)), body,
-        el('div', { cls: 'row' }, importable && !media && el('button', { cls: 'link small', onclick: busy(async () => { await importTable(a.text); onward(); }) }, 'وارد کردن جدول این جواب'), el('button', { cls: 'link small', onclick: busy(async () => { await copy(a.text); toast('جواب کپی شد.'); }) }, 'کپی جواب'),
-          el('button', { cls: 'link small', onclick: busy(async () => { if (!confirm('این جواب از پروژه حذف شود؟')) return; await api('POST', `/api/projects/${slug}/answers/remove`, { id: a.id }); await drawAnswers(); }) }, 'حذف')));
-    }));
+    newest = kept[0]?.id;
+    const cards = kept.map((a) => {
+      const mine = a.cluster ? a.cluster === form.cluster.value : a.subject === subject();
+      return { latest: a.latest, node: answerCard(a, a.latest && mine) };
+    });
+    const old = cards.filter((c) => !c.latest).map((c) => c.node);
+    answers.replaceChildren(...cards.filter((c) => c.latest).map((c) => c.node), old.length ? el('details', { cls: 'older' }, el('summary', {}, `نسخه‌های قبلی (${num(old.length)})`), old) : '');
+  };
+  let newest;
+  const PLACE = { review: ['', 'متن در جای خودش نشسته و منتظر تأیید شماست.'], approved: ['up', 'این متن را تأیید کرده‌اید.'], held: ['down', 'این متن جای متن قبلی را نگرفت، چون آن را تأیید کرده بودید.'], unread: ['down', 'متن صفحه از این جواب خوانده نشد؛ قالبش کامل نیست.'] };
+  /** یک جواب: دکمه‌ها بالا می‌مانند و متن زیرشان خوانده می‌شود. */
+  function answerCard(a, mine) {
+    const body = el('div', { cls: 'answer preview' }), room = el('div'), [tone, said] = PLACE[a.place] || [];
+    body.innerHTML = a.html; // render_html.py همهٔ متن را escape می‌کند
+    const again = async () => { await refresh(); await drawAnswers(); };
+    const use = busy(async () => { await api('POST', `/api/projects/${slug}/answers/use`, { id: a.id }); toast('این متن در صفحه نشست و منتظر تأیید شماست.'); openText(a.cluster); });
+    const open = () => {
+      if (room.firstChild) return room.replaceChildren();
+      const box = feedbackBox({ slug, target: { id: a.id }, text: a.waiting ? a.feedback.text : '', writing: page || /brief|article/.test(book.id), send: route(again),
+        note: `${a.place === 'approved' ? 'با این کار تأیید متن برداشته می‌شود. ' : ''}همین جواب با بازخورد شما به مدل می‌رود تا اصلاحش کند؛ نسخهٔ فعلی هم در پروژه می‌ماند.` });
+      room.replaceChildren(box);
+      return box.focusInput();
+    };
+    const acts = el('div', { cls: 'acts row' },
+      page && a.cluster && a.latest && ['review', 'approved'].includes(a.place) && el('button', { cls: 'btn main', onclick: () => openText(a.cluster) }, a.place === 'review' ? 'خواندن و تأیید متن' : 'دیدن متن صفحه'),
+      page && a.cluster && (!a.latest || a.place === 'held') && el('button', { cls: 'btn', onclick: use }, a.latest ? 'گذاشتن این متن در صفحه' : 'برگرداندن این نسخه'),
+      importable && !media && el('button', { cls: 'btn', onclick: busy(async () => { await importTable(a.text); onward(); }) }, 'وارد کردن جدول این جواب'),
+      mine && book && !media && el('button', { cls: 'btn', onclick: open }, a.waiting ? 'ویرایش بازخورد' : 'بازخورد و اصلاح'),
+      el('button', { cls: 'btn', onclick: busy(async () => { await copy(a.text); toast('جواب کپی شد.'); }) }, 'کپی جواب'),
+      el('button', { cls: 'link small end', onclick: busy(async () => { if (!confirm(page ? 'این جواب از پروژه حذف شود؟ متنی که در صفحه نشسته است می‌ماند.' : 'این جواب از پروژه حذف شود؟')) return; await api('POST', `/api/projects/${slug}/answers/remove`, { id: a.id }); await again(); }) }, 'حذف'));
+    return el('details', { cls: 'panel reply', open: mine }, el('summary', {}, el('strong', {}, a.by ? (a.by === 'ویرایش شما' ? a.by : `جواب ${a.by}`) : 'جواب ذخیره‌شده'), a.subject && [' برای ', el('bdi', {}, a.subject)], el('span', { cls: 'muted small' }, ` (${ago(a.at)})`)), acts,
+      said && el('p', { cls: `small ${tone}` }, said),
+      a.feedback && el('div', { cls: 'given' }, el('strong', {}, a.waiting ? 'بازخورد شما، منتظر نسخهٔ تازه' : 'بازخورد شما روی این نسخه'), quoted(a.feedback.text)), room, body);
+  }
+  // بعد از ذخیرهٔ بازخورد، همان راهی که کاربر برای تسک انتخاب کرده ادامه پیدا می‌کند
+  const route = (again) => {
+    const key = using(), name = MODELS[key].chat;
+    return [state.models[key] && [`ساختن نسخهٔ تازه با ${MODELS[key].title}`, async () => { await again(); await start(); flow.scrollIntoView({ block: 'start' }); }],
+      [opens(key) ? `فرستادن به ${name}` : 'ذخیره و کپی پیام', async () => { await again(); await deliver(); flow.scrollIntoView({ block: 'start' }); }]].filter(Boolean);
+  };
+  // برنامهٔ وصل‌شده تسک را خودش می‌گیرد؛ بقیه متن کامل را لازم دارند
+  const agentFor = (key) => Boolean(book) && !media && (key === 'antigravity' || state.apps.includes(APPS[key]));
+  const deliver = async () => { need(); const key = using(); await launch(key, agentFor(key) ? order().join('') : current.markdown); };
+  const start = async () => {
+    need();
+    await api('POST', `/api/projects/${slug}/runs/start`, { ...options(), provider: using(), subject: subject() });
+    seen = '';
+    await watch();
   };
   const importable = media || Boolean(THEN[book?.id]);
   const importTable = async (text) => {
@@ -176,8 +219,8 @@ export async function pack({ root, project, state, params }) {
   // بعد از وارد کردن جدول، کاربر همان‌جایی می‌رود که نتیجه‌اش دیده می‌شود
   const onward = () => { if (media) return go(slug, 'reportage', { item: form.reportage.value }); const [tab, step] = THEN[book.id]; return go(slug, tab, guided || project.mode === 'new' ? { step } : {}); };
   // متن صفحه بعد از ذخیره در صفحهٔ خودش باز می‌شود
-  const page = book?.id === 'page-content', openText = () => go(slug, 'content', { id: form.cluster.value, step: params.step || (project.mode === 'new' && 'content') });
-  const keep = async () => { const made = await api('POST', `/api/projects/${slug}/answers/add`, { playbook: book?.id || '', subject: subject(), text: reply.value, cluster: form.cluster.value }); if (made.content === 'unread') { await drawAnswers(); throw new Error(`جواب ذخیره شد، ولی متن صفحه از آن خوانده نشد: ${made.problem}`); } reply.value = ''; await drawAnswers(); };
+  const page = book?.id === 'page-content', openText = (id) => go(slug, 'content', { id: typeof id === 'string' ? id : form.cluster.value, step: params.step || (project.mode === 'new' && 'content') });
+  const keep = async () => { const made = await api('POST', `/api/projects/${slug}/answers/add`, { playbook: book?.id || '', subject: subject(), text: reply.value, cluster: form.cluster.value }); if (made.content === 'unread') { await drawAnswers(); throw new Error(`جواب ذخیره شد، ولی متن صفحه از آن خوانده نشد: ${made.problem}`); } reply.value = ''; await refresh(); await drawAnswers(); };
   const gives = media ? 'جدول رسانه‌ها مستقیم وارد همین رپورتاژ می‌شود.' : book?.id === 'site-structure' ? 'درخت سایت از جدول آخرش ساخته می‌شود و بقیهٔ متن هم کنارش می‌ماند.' : { 'site-slugs': 'آدرس صفحه‌ها از جدولش عوض می‌شود.', 'site-attributes': 'ویژگی‌ها از جدولش به فهرست اضافه می‌شوند.', 'blog-ideas': 'موضوع‌ها از جدولش به تقویم بلاگ اضافه می‌شوند.', 'page-content': 'متن، Title، Meta و تصویرها هرکدام در جای خودشان می‌نشینند.' }[book?.id] || (importable ? 'جدول کلماتش مستقیم وارد بانک کلمات می‌شود.' : '');
   const step = (title, text, ...more) => el('li', {}, el('div', {}, el('strong', {}, title), text && el('p', { cls: 'muted' }, text), more));
   /** سه قدم با اشتراک خود کاربر: کپی، چسباندن در گفت‌وگو، برگرداندن جواب. */
@@ -192,7 +235,7 @@ export async function pack({ root, project, state, params }) {
   const order = () => {
     const wanted = { project: slug, task: book?.id, ...Object.fromEntries(Object.entries({ cluster: form.cluster.value, url: inputs.includes('url') ? target() : '', query: inputs.includes('query') ? form.query.value.trim() : '', reportage: form.reportage.value }).filter(([, v]) => v)) };
     const spec = Object.entries(wanted).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(', ');
-    return [`${using() === 'antigravity' ? 'با سرور MCP به نام seo-workspace' : 'با کانکتور SEO Workspace'} این تسک را انجام بده: اول get_task را با `, spec, ` صدا بزن، کار را کامل انجام بده و کل جواب را با save_answer و همین مشخصات ذخیره کن.${form.notes.value.trim() ? ` توضیح: ${form.notes.value.trim()}` : ''}`];
+    return [`${using() === 'antigravity' ? 'با سرور MCP به نام seo-workspace' : 'با کانکتور SEO Workspace'} این تسک را انجام بده: اول get_task را با `, spec, ` صدا بزن، کار را کامل انجام بده و کل جواب را با save_answer و همین مشخصات ذخیره کن.${current?.earlier ? ' بازخورد من و جواب قبلی داخل همین تسک است؛ همان جواب را اصلاح کن و از نو ننویس.' : ''}${form.notes.value.trim() ? ` توضیح: ${form.notes.value.trim()}` : ''}`];
   };
   // مشخصات لاتین جدا می‌شود تا وسط جملهٔ فارسی به هم نریزد
   const showOrder = () => { const [before, spec, after] = order(); message.replaceChildren(before, el('bdi', { dir: 'ltr' }, spec), after); };
@@ -204,7 +247,7 @@ export async function pack({ root, project, state, params }) {
       !linked && step(`${title} را وصل کنید`, 'یک بار انجام می‌شود: کلید بسازید و تنظیم آماده را در آن بگذارید.', el('a', { cls: 'btn main', href: '#/connections' }, 'رفتن به اتصال‌ها')),
       step(`پیام را به ${name} بدهید`, `داده و دستور را خودش از ابزار می‌گیرد. اگر گفت به ابزار دسترسی ندارد، ${using() === 'antigravity' ? 'فهرست سرورهای MCP را تازه کنید' : 'کانکتور را در همان گفت‌وگو روشن کنید'}${using() === 'openai' ? '؛ اگر در برنامه پیدایش نکردید، در مرورگر باز کنید' : ''}.`, message, el('button', { cls: `btn${linked ? ' main' : ''}`, onclick: busy(async () => { need(); await launch(key, order().join('')); }) }, opens(key) ? `کپی پیام و باز کردن ${name}` : 'کپی پیام'), place(key)),
       step('به همین صفحه برگردید', `${name} شاید پیش از ذخیره از شما اجازه بخواهد. وقتی برگردید خبر رسیدن جواب را بالای صفحه می‌بینید${gives ? `؛ ${gives.replace(/\.$/, '')}` : ''}.${using() === 'openai' ? ' اگر ChatGPT نتوانست ذخیره کند، جواب را پایین در «کپی و چسباندن» بگذارید.' : ''}`,
-        el('button', { cls: 'btn', onclick: busy(async () => { const before = answers.children.length; await drawAnswers(); toast(answers.children.length > before ? 'جواب تازه پایین همین صفحه است.' : 'هنوز جواب تازه‌ای نرسیده است.'); }) }, 'بررسی رسیدن جواب')));
+        el('button', { cls: 'btn', onclick: busy(async () => { const before = newest; await drawAnswers(); if (newest === before) return toast('هنوز جواب تازه‌ای نرسیده است.'); dispatchEvent(new Event('changed')); await refresh(); toast('جواب تازه رسید.'); return answers.scrollIntoView({ block: 'start' }); }) }, 'بررسی رسیدن جواب')));
   };
 
   // ---------- ساختن همین‌جا با API ----------
@@ -220,7 +263,7 @@ export async function pack({ root, project, state, params }) {
     if (run?.status === 'running') { drawRun(run); poll = setTimeout(() => watch().catch(() => { poll = setTimeout(watch, 5000); }), 1500); return; }
     if (`${run?.id}${run?.status}` === seen) return;
     seen = `${run?.id}${run?.status}`;
-    if (run?.status === 'done') { await drawAnswers(); dispatchEvent(new Event('changed')); }
+    if (run?.status === 'done') { current = await api('POST', `/api/projects/${slug}/pack`, options()); show(); drawRevise(); await drawAnswers(); dispatchEvent(new Event('changed')); }
     drawRun(run);
   }
   function drawRun(run) {
@@ -241,12 +284,7 @@ export async function pack({ root, project, state, params }) {
     return running.replaceChildren(el('div', { cls: 'notice bad' }, el('strong', {}, run.status === 'stopped' ? 'ساخت جواب متوقف شد.' : `${name}: ${run.message}`), spent, run.text && el('p', {}, 'متن ناقص در کادر جواب، پایین در «کپی و چسباندن» گذاشته شد؛ خودتان تصمیم بگیرید که به کار می‌آید یا نه.'), el('div', {}, close)));
   }
   const byApi = (on) => el('section', { cls: 'panel here' }, el('div', {}, el('strong', {}, 'همین‌جا بسازید'), el('p', { cls: 'muted small' }, `با ${on.name} اجرا می‌شود و هزینه‌اش از حساب API شما کم می‌شود. جواب در همین پروژه می‌ماند.`)), (() => {
-    const button = el('button', { cls: 'btn main', disabled: !current, onclick: busy(async () => {
-      need();
-      await api('POST', `/api/projects/${slug}/runs/start`, { ...options(), provider: using(), subject: subject() });
-      seen = '';
-      await watch();
-    }) }, `ساختن با ${MODELS[using()].title}`);
+    const button = el('button', { cls: 'btn main', disabled: !current, onclick: busy(start) }, `ساختن با ${MODELS[using()].title}`);
     actions.add(button);
     return button;
   })());
@@ -262,7 +300,16 @@ export async function pack({ root, project, state, params }) {
     ways.replaceChildren(...[on && book && byApi(on), agent && byAgent(linked), key !== 'antigravity' && ((on || linked) && book ? el('details', { cls: 'hand' }, el('summary', {}, linked ? 'بدون کانکتور (کپی و چسباندن)' : 'اجرا با اشتراک خودم (کپی و چسباندن)'), byHand()) : byHand()),
       !agent && !media && book && el('p', { cls: 'muted small remark' }, `اگر ${MODELS[key].chat} را با کانکتور وصل کنید، این کپی و چسباندن لازم نیست. `, el('a', { href: '#/connections' }, `وصل کردن ${MODELS[key].chat}`))].filter(Boolean));
   };
-  const flow = el('div', {}, media ? el('p', { cls: 'muted small remark' }, 'این تسک کانکتور تریبون را لازم دارد که در Claude شما وصل است.') : el('div', { cls: 'with' }, el('span', {}, 'با کدام مدل؟'), picker(drawWays)), running, ways);
+  // بازخورد ثبت‌شده بالای قدم‌ها می‌آید تا معلوم باشد این بار اصلاح است، نه نوشتن از نو
+  const revise = el('div', { 'aria-live': 'polite' });
+  function drawRevise() {
+    const kept = current?.earlier;
+    if (!kept) return revise.replaceChildren();
+    return revise.replaceChildren(el('section', { cls: 'panel verdict' }, el('h2', {}, 'این بار مدل جواب قبلی را اصلاح می‌کند'), quoted(kept.feedback),
+      el('p', { cls: 'muted small' }, 'بازخورد شما و جواب قبلی داخل تسک است. قدم‌های زیر را انجام دهید تا نسخهٔ اصلاح‌شده برسد.'),
+      el('div', { cls: 'row' }, el('button', { cls: 'link small', onclick: dropFeedback(slug, { id: kept.id }, async () => { await refresh(); await drawAnswers(); }) }, 'برداشتن بازخورد و نوشتن از نو'))));
+  }
+  const flow = el('div', {}, revise, media ? el('p', { cls: 'muted small remark' }, 'این تسک کانکتور تریبون را لازم دارد که در Claude شما وصل است.') : el('div', { cls: 'with' }, el('span', {}, 'با کدام مدل؟'), picker(drawWays)), running, ways);
   drawWays();
 
   // ---------- خلاصه برای خود کاربر، فقط در بازبینی صفحه ----------

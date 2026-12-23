@@ -223,6 +223,16 @@ def write_doc(slug: str, name: str, text: str) -> None:
     write_text(project_dir(slug) / name, text.replace("\r\n", "\n"))
 
 
+def add_rules(slug: str, text: str) -> None:
+    """نکته‌هایی که کاربر در بازخورد نوشته و می‌خواهد در کارهای بعدی پروژه هم رعایت شوند."""
+    head, doc = "## نکته‌های بازخورد", read_doc(slug, "rules.md").rstrip()
+    fresh = [f"- {line}" for raw in text.splitlines() if (line := raw.strip(" -*•\t").strip()) and f"- {line}" not in doc.splitlines()]
+    if not fresh:
+        return
+    lines = "\n".join(fresh)
+    write_doc(slug, "rules.md", (doc.replace(head, f"{head}\n\n{lines}", 1).replace(f"{lines}\n\n- ", f"{lines}\n- ", 1) if head in doc else f"{doc}\n\n{head}\n\n{lines}").strip() + "\n")
+
+
 def agents_md() -> str:
     path = ROOT / "AGENTS.md"
     return path.read_text("utf-8-sig") if path.exists() else ""

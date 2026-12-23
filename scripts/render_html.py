@@ -9,6 +9,7 @@ h1{font-size:1.6rem}h2{font-size:1.2rem;margin-top:2.2rem}h3{font-size:1rem}
 .table{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.88rem}
 th,td{border-bottom:1px solid #e3e0d6;padding:.4rem .6rem;text-align:start;vertical-align:top}th{background:#f5f3ed}
 code{direction:ltr;unicode-bidi:isolate;font-family:inherit;overflow-wrap:anywhere;color:#5f5b16}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f3ed;padding:.8rem 1rem;border-radius:8px;font:inherit;font-size:.88rem}pre[dir=ltr]{font-family:ui-monospace,Menlo,Consolas,monospace}
 @media print{body{margin:0;max-width:none}tr{break-inside:avoid}}"""
 
 
@@ -25,6 +26,8 @@ def inline(text: str) -> str:
             out.append(f"<code>{html.escape(part[1:-1])}</code>")
         else:
             text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", html.escape(part))
+            # لینک فقط نشان داده می‌شود؛ آدرس نسبی آن مال سایت پروژه است، نه این ابزار
+            text = re.sub(r"(!?)\[([^\]]+)\]\(([^)\s]+)\)", lambda m: f"{'تصویر: ' if m[1] else ''}{m[2]} <code>{m[3]}</code>", text)
             # علامت عدد در متن راست‌به‌چپ جابه‌جا نشود
             out.append(re.sub(r"(?<![\w.-])([+-]\d[\d,.]*%?)", r'<bdi dir="ltr">\1</bdi>', text))
     return "".join(out)
@@ -32,6 +35,40 @@ def inline(text: str) -> str:
 
 def _cells(line: str) -> list[str]:
     return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+
+
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})\s*([\w-]*)\s*$")
+
+
+def _block(lines: list[str], at: int, mark: str) -> tuple[list[str], int]:
+    """سطرهای داخل بلوک کد و شمارهٔ سطر بعد از آن. بلوک فقط با همان علامت و دست‌کم همان طول بسته می‌شود."""
+    end = next((i for i in range(at + 1, len(lines)) if re.fullmatch(rf"\s*{re.escape(mark[0])}{{{len(mark)},}}\s*", lines[i])), len(lines))
+    return lines[at + 1:end], end + 1
+
+
+def unwrap(markdown: str) -> str:
+    """مدل گاهی کل جواب را در یک بلوک کد می‌دهد تا راحت کپی شود. برای خواندن، بلوکی که خودش نوشته است باز می‌شود و کد واقعی می‌ماند."""
+    lines, out, i = markdown.replace("\r", "").split("\n"), [], 0
+    while i < len(lines):
+        fence = FENCE.match(lines[i])
+        if not fence:
+            out.append(lines[i])
+            i += 1
+            continue
+        block, after = _block(lines, i, fence[1])
+        if fence[2].lower() in ("markdown", "md", "text") or (not fence[2] and not direction("\n".join(block))):
+            for line in block:
+                if part := re.fullmatch(r"\s*={3,}\s*(.+?)\s*={3,}\s*", line):
+                    line = f"## {part[1]}"
+                elif re.fullmatch(r"\s*<!--\s*more\s*-->\s*", line, re.I):
+                    line = "**[محصول‌های دسته اینجا می‌آیند]**"
+                else:
+                    line = re.sub(r"^(Title|Meta Description|H1|Slug|Excerpt):\s*(?=\S)", r"**\1:** ", line)
+                out.append(line)
+        else:
+            out += lines[i:after]
+        i = after
+    return "\n".join(out)
 
 
 def to_html(markdown: str) -> str:
@@ -59,13 +96,12 @@ def to_html(markdown: str) -> str:
                 i += 1
             out.append(f"</{tag}>")
             continue
-        elif line.startswith("```"):
-            block = []
-            i += 1
-            while i < len(lines) and not lines[i].startswith("```"):
-                block.append(lines[i])
-                i += 1
-            out.append(f'<pre dir="ltr">{html.escape(chr(10).join(block))}</pre>')
+        elif fence := FENCE.match(line):
+            block, i = _block(lines, i, fence[1])
+            text = "\n".join(block)
+            side = "ltr" if direction(text) else "rtl"
+            out.append(f'<pre dir="{side}">{html.escape(text)}</pre>')
+            continue
         elif re.match(r"^---+$", line):
             out.append("<hr>")
         elif line.strip() and not line.startswith("<!--"):
