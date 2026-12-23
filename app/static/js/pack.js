@@ -1,6 +1,6 @@
 import { api, busy, copy, el, field, go, num, toast } from './core.js';
 
-const NAMES = { query: 'عبارت', url: 'آدرس صفحه' };
+const NAMES = { query: 'عبارت', url: 'آدرس صفحه', cluster: 'یک خوشه از کیورد مپ' };
 
 export function playbooks({ root, project, state, params }) {
   root.replaceChildren(el('p', { style: 'margin-bottom:1rem' }, 'یک سناریو را انتخاب کنید. دستور اجرا با داده‌های ذخیره‌شدهٔ همین پروژه پر می‌شود.'),
@@ -12,8 +12,10 @@ export async function pack({ root, project, state, params }) {
   const { slug } = project;
   const book = state.playbooks.find((b) => b.id === params.playbook);
   const inputs = book ? [...book.required, ...book.optional] : ['query', 'url'];
+  const { clusters } = inputs.includes('cluster') ? await api('GET', `/api/projects/${slug}/keywords`) : { clusters: [] };
   const on = new Set(book?.sections || state.default_sections);
   const form = {
+    cluster: el('select', {}, el('option', { value: '' }, clusters.length ? 'انتخاب خوشه' : 'کیورد مپ خالی است'), clusters.filter((c) => c.bucket !== 'brand').map((c) => el('option', { value: c.id, selected: c.id === params.cluster }, `${c.name} (${c.section})`))),
     query: el('input', { value: params.query || '', placeholder: 'مثلاً خرید کفش کوهنوردی' }), url: el('input', { value: params.url || '', dir: 'ltr' }),
     task: el('textarea', { rows: 5, placeholder: 'از مدل چه می‌خواهید؟' }), notes: el('textarea', { rows: 2, placeholder: 'کارهای انجام‌شده، تاریخ تغییرات، محدودیت‌ها' }),
     pages: el('input', { type: 'number', min: 1, max: 200, value: 25 }), cannibal: el('input', { type: 'number', min: 1, max: 200, value: 20 }),
@@ -24,7 +26,7 @@ export async function pack({ root, project, state, params }) {
 
   const options = () => ({
     playbook: book?.id, view: params.view, sections: [...on], task: form.task.value, notes: form.notes.value, limit_pages: form.pages.value, limit_cannibal: form.cannibal.value,
-    query: inputs.includes('query') ? form.query.value : '', url: inputs.includes('url') ? form.url.value : '',
+    cluster: form.cluster.value, query: inputs.includes('query') ? form.query.value : '', url: inputs.includes('url') ? form.url.value : '',
   });
   const show = () => {
     if (!current) return;
@@ -79,9 +81,10 @@ export async function pack({ root, project, state, params }) {
 
   root.replaceChildren(el('div', { cls: 'builder' },
     el('section', { cls: 'panel set form' },
-      field('تسک', el('select', { onchange: (e) => go(slug, 'pack', { ...params, playbook: e.target.value, query: form.query.value, url: form.url.value }) },
+      field('تسک', el('select', { onchange: (e) => go(slug, 'pack', { ...params, playbook: e.target.value, query: form.query.value, url: form.url.value, cluster: form.cluster.value || params.cluster }) },
         el('option', { value: '' }, 'تسک دلخواه'), state.playbooks.map((b) => el('option', { value: b.id, selected: b === book }, b.title)))),
       !book && field('متن تسک', form.task),
+      inputs.includes('cluster') && field(book.required.includes('cluster') ? 'خوشه (لازم)' : 'خوشه', form.cluster),
       inputs.includes('query') && field(book?.required.includes('query') ? 'عبارت (لازم)' : 'عبارت', form.query), fetchKeyword,
       inputs.includes('url') && field('آدرس صفحهٔ هدف', form.url),
       field('توضیح تکمیلی', form.notes),

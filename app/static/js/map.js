@@ -1,0 +1,97 @@
+import { api, busy, csv, el, field, go, num, table, toast } from './core.js';
+import { act } from './keywords.js';
+
+const ISSUES = { cannibalization: 'هم‌خوری', intent_mismatch: 'نوع صفحهٔ نامناسب', homepage_targeting: 'صفحهٔ اصلی رتبه دارد', shared_url: 'صفحهٔ مشترک', no_data: 'بدون داده' };
+const BRIEFS = { بلاگ: 'article-brief', دسته: 'category-brief' };
+const PRIORITY = { 3: 'بالا', 2: 'متوسط', 1: 'کم' };
+const list = (c) => c.keywords.map((k) => k.keyword);
+// نام و ترتیب ستون‌ها با اسکیل kw-url-mapping یکی است تا content-calendar مستقیم بخواند
+const MAP_CSV = Object.entries({
+  map_id: (c) => c.map_id, primary_keyword: (c) => c.primary, secondary_keywords: (c) => list(c).slice(1).join(' | '), cluster: (c) => c.topic, search_intent: (c) => c.intent, funnel_stage: (c) => c.funnel,
+  section: (c) => c.section, target_url: (c) => c.target_label, url_status: (c) => c.url_status, work_type: (c) => c.work_type, current_ranking_url: (c) => c.current_ranking_url, search_volume: (c) => c.volume,
+  gsc_clicks: (c) => c.clicks, gsc_impressions: (c) => c.impressions, gsc_position: (c) => c.position, variants: (c) => c.keywords[0].variants.join(' | '), business_relevance: (c) => c.priority, confidence: (c) => c.confidence,
+  serp_checked: () => 'no', kw_ids: () => '', data_source: (c) => c.source, notes: (c) => c.notes,
+}).map(([title, raw]) => ({ title, raw }));
+
+export async function map({ root, project, params }) {
+  const { slug } = project;
+  const data = await api('GET', `/api/projects/${slug}/keywords`);
+  const again = async () => { const y = scrollY; await map({ root, project, params }); scrollTo(0, y); };
+  const { clusters, issues, options } = data;
+  const range = data.gsc_range ? `GSC ${data.gsc_range.join('..')}` : '';
+  clusters.forEach((c) => { c.source = [c.impressions ? range : '', c.keywords.some((k) => k.sources.includes('seosignal')) ? 'SeoSignal' : ''].filter(Boolean).join(' | ') || 'فرض'; });
+
+  const address = el('input', { dir: 'ltr', placeholder: 'خالی = پیدا کردن خودکار sitemap.xml', 'aria-label': 'آدرس نقشهٔ سایت' });
+  const pages = el('section', { cls: 'panel' }, el('header', {}, el('h2', {}, 'صفحه‌های سایت'), el('span', { cls: 'muted small' }, data.pages_known ? `${num(data.pages_known)} صفحه شناخته شده` : 'هنوز خوانده نشده')),
+    el('p', { cls: 'muted small', style: 'margin-bottom:.5rem' }, 'با خواندن نقشهٔ سایت، برای صفحه‌هایی که وجود دارند ولی در گوگل دیده نمی‌شوند صفحهٔ تکراری پیشنهاد نمی‌شود.'),
+    project.sample ? null : el('div', { cls: 'row grow' }, address, el('button', { cls: 'btn', onclick: busy(async () => {
+      const r = await act(slug, 'sitemap', { url: address.value });
+      toast(`${num(r.found)} صفحه خوانده شد؛ ${num(r.added)} مورد تازه بود.${r.failed ? ` ${num(r.failed)} نقشه خوانده نشد.` : ''}`);
+      await again();
+    }) }, 'خواندن نقشهٔ سایت')));
+  if (!clusters.length) {
+    return root.replaceChildren(el('section', { cls: 'panel' }, el('p', {}, 'کیورد مپ از بانک کلمات ساخته می‌شود و بانک کلمات این پروژه خالی است.'),
+      el('button', { cls: 'btn main', style: 'margin-top:.6rem', onclick: () => go(slug, 'keywords') }, 'افزودن کلمات')), pages);
+  }
+
+  const brief = (c) => go(slug, 'pack', { playbook: BRIEFS[c.section] || 'brief', cluster: c.id });
+  const save = (c, changes) => act(slug, 'cluster', { id: c.id, ...changes });
+  const choose = (c, name, values) => el('select', {}, el('option', { value: '' }, `خودکار (${c[name]})`), values.map((v) => el('option', { value: v }, v)));
+  const editor = (c) => {
+    const input = { section: choose(c, 'section', options.section), work_type: choose(c, 'work_type', options.work_type),
+      target_url: el('input', { dir: 'ltr', value: c.target_label }) };
+    return el('div', { cls: 'edit form' },
+      c.notes && el('p', { cls: 'small' }, c.notes),
+      issues.filter((i) => i.cluster === c.id).map((i) => el('p', { cls: 'small' }, el('span', { cls: 'tag mid' }, ISSUES[i.type]), ` ${i.evidence.replace(/\d+(\.\d+)?/g, (n) => num(+n))}. ${i.recommendation}`)),
+      table([{ title: 'عبارت', cell: (k) => k.keyword }, { title: 'حجم', n: 1, cell: (k) => num(k.volume) }, { title: 'رقابت', cell: (k) => k.competition || '–' }, { title: 'نمایش', n: 1, cell: (k) => num(k.impressions) },
+        { title: 'کلیک', n: 1, cell: (k) => num(k.clicks) }, { title: 'جایگاه', n: 1, cell: (k) => num(k.position) }], c.keywords),
+      field('صفحهٔ هدف (آدرس کامل صفحهٔ موجود، یا مسیر پیشنهادی با / در ابتدا)', input.target_url),
+      el('div', { cls: 'pair' }, field('نوع صفحه', input.section), field('نوع کار', input.work_type)),
+      el('div', { cls: 'row' }, el('button', { cls: 'btn main', onclick: busy(async () => {
+        const changes = {};
+        for (const name of ['section', 'work_type']) if (input[name].value) changes[name] = input[name].value;
+        if (input.target_url.value.trim() !== c.target_label) changes.target_url = input.target_url.value;
+        await save(c, changes); toast('خوشه ذخیره شد.'); await again();
+      }) }, 'ذخیرهٔ خوشه'), el('button', { cls: 'btn', onclick: busy(async () => { await save(c, { section: '', work_type: '', target_url: '' }); await again(); }) }, 'برگشت به پیشنهاد خودکار')));
+  };
+
+  const text = el('input', { placeholder: 'فیلتر عبارت، موضوع یا صفحه', 'aria-label': 'فیلتر کیورد مپ' });
+  const pick = (label, values) => el('select', { 'aria-label': label }, el('option', { value: '' }, label), values.map((v) => el('option', { value: v }, v)));
+  const section = pick('همهٔ نوع‌ها', options.section), work = pick('همهٔ کارها', options.work_type), status = pick('همهٔ وضعیت‌ها', options.status);
+  const box = el('div');
+  let step = 60;
+  const visible = () => clusters.filter((c) => (!section.value || c.section === section.value) && (!work.value || c.work_type === work.value) && (!status.value || c.status === status.value)
+    && `${c.name} ${c.topic} ${c.target_label} ${list(c).join(' ')}`.includes(text.value.trim()));
+  const draw = () => {
+    const rows = visible();
+    const small = (c, name, entries) => el('select', { 'aria-label': `${name === 'status' ? 'وضعیت' : 'اولویت'} ${c.name}`, onchange: async (e) => {
+      try { await save(c, { [name]: e.target.value }); c[name] = e.target.value; toast('ذخیره شد.'); } catch (error) { toast(error.message); }
+    } }, entries.map(([value, title]) => el('option', { value, selected: String(c[name]) === String(value) }, title)));
+    const head = ['خوشه', 'نیت', 'صفحهٔ هدف', 'نوع کار', 'حجم', 'نمایش', 'جایگاه', 'اولویت', 'وضعیت', ''];
+    box.replaceChildren(rows.length ? el('div', { cls: 'table map' }, el('table', {}, el('thead', {}, el('tr', {}, head.map((h) => el('th', { scope: 'col' }, h)))),
+      el('tbody', {}, rows.slice(0, step).flatMap((c) => {
+        const detail = el('tr', { hidden: true }, el('td', { colspan: head.length }));
+        const toggle = el('button', { cls: 'link', 'aria-expanded': 'false', onclick: () => {
+          if (!detail.firstChild.firstChild) detail.firstChild.append(editor(c));
+          detail.hidden = !detail.hidden; toggle.setAttribute('aria-expanded', String(!detail.hidden));
+        } }, c.name);
+        return [el('tr', {}, el('td', {}, toggle, el('div', { cls: 'muted small' }, `${num(c.keywords.length)} عبارت، موضوع: ${c.topic}`), c.issues.map((i) => el('span', { cls: 'tag mid', style: 'margin-inline-end:.3rem' }, ISSUES[i]))),
+          el('td', {}, c.intent), el('td', {}, el('div', { cls: 'small muted' }, `${c.section}، ${c.url_status}`), el('bdi', { cls: 'url small' }, c.target_label.replace(/^https?:\/\/[^/]+/, '') || '/')),
+          el('td', {}, c.work_type), el('td', { cls: 'n' }, num(c.volume)), el('td', { cls: 'n' }, num(c.impressions)), el('td', { cls: 'n' }, num(c.position)),
+          el('td', {}, small(c, 'priority', Object.entries(PRIORITY).reverse())), el('td', {}, small(c, 'status', options.status.map((s) => [s, s]))),
+          el('td', {}, c.bucket !== 'brand' && el('button', { cls: 'btn', onclick: () => brief(c), 'aria-label': `بریف ${c.name}` }, 'بریف'))), detail];
+      })))) : el('p', { cls: 'muted' }, 'خوشه‌ای با این فیلتر پیدا نشد.'),
+    rows.length > step ? el('button', { cls: 'link', onclick: () => { step += 100; draw(); } }, `نمایش بیشتر (${num(rows.length - step)} خوشه)`) : '');
+  };
+  [text, section, work, status].forEach((i) => i.addEventListener('input', draw));
+  draw();
+  const issueCsv = Object.entries({ issue_id: (i) => i.issue_id, type: (i) => i.type, keywords: (i) => i.keywords, urls: (i) => i.urls.join(' | '), evidence: (i) => i.evidence, recommendation: (i) => i.recommendation, decision_needed: () => 'yes', map_ids: (i) => i.map_id }).map(([title, raw]) => ({ title, raw }));
+  issues.forEach((i, n) => { i.issue_id = `I-${String(n + 1).padStart(3, '0')}`; i.map_id = clusters.find((c) => c.id === i.cluster)?.map_id; });
+  const fresh = clusters.filter((c) => c.url_status === 'پیشنهادی').length;
+  root.replaceChildren(el('section', { cls: 'panel' },
+    el('header', {}, el('div', {}, el('h2', {}, 'کیورد مپ'), el('p', { cls: 'muted small' }, `${num(clusters.length)} خوشه، ${num(fresh)} صفحهٔ تازهٔ پیشنهادی، ${num(issues.length)} تصمیم باز. پیشنهادها با واژه‌ها و سرچ کنسول ساخته شده‌اند، نه SERP.`)),
+      el('div', { cls: 'row' }, el('button', { cls: 'link small', onclick: () => csv('keyword-map', MAP_CSV, visible()) }, 'خروجی keyword-map.csv'),
+        issues.length > 0 && el('button', { cls: 'link small', onclick: () => csv('map-issues', issueCsv, issues) }, 'خروجی map-issues.csv'),
+        el('button', { cls: 'btn pack', onclick: () => go(slug, 'pack', { playbook: 'map-review' }) }, 'بازبینی با Claude'))),
+    el('div', { cls: 'row inline', style: 'margin-bottom:.7rem' }, text, section, work, status), box), pages);
+}

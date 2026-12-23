@@ -20,7 +20,9 @@ shutil.copy(REPO / "AGENTS.md", TMP)
 os.environ["SEO_WORKSPACE_ROOT"] = str(TMP)
 sys.path[:0] = [str(REPO / "scripts"), str(REPO / "app")]
 
+import clusters  # noqa: E402
 import fetch  # noqa: E402
+import keywords as kw  # noqa: E402
 import mcp_client  # noqa: E402
 import normalize as nz  # noqa: E402
 import pack_context as pc  # noqa: E402
@@ -97,7 +99,8 @@ class Analysis(unittest.TestCase):
 class Packs(unittest.TestCase):
     def test_every_playbook_is_fully_filled(self):
         for book in pc.load_playbooks():
-            for options in ({"query": "خرید کفش کوهنوردی"}, {}):
+            needed = {"query": "خرید کفش کوهنوردی"} | ({"cluster": kw.view("sample-site")["clusters"][0]["id"]} if "cluster" in book["required"] else {})
+            for options in (needed, {}):
                 if book["required"] and not options:
                     with self.assertRaises(ws.WorkspaceError):
                         pc.build_pack("sample-site", {"playbook": book["id"]})
@@ -127,6 +130,25 @@ class Storage(unittest.TestCase):
         self.assertNotIn("[خالی]", result["markdown"])
         self.assertIn("مدل کسب‌وکار", result["unknown"])
         self.assertIn("آلمانی", result["markdown"])
+
+    def test_seed_updates_only_untouched_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            original, ws.ROOT = ws.ROOT, Path(folder)
+            try:
+                old = ws.ROOT / "playbooks/brief.md"
+                old.parent.mkdir()
+                old.write_text("old")
+                (ws.ROOT / "projects/sample-site").mkdir(parents=True)
+                (ws.ROOT / "projects/sample-site/context.md").write_text("mine")
+                ws.seed()
+                self.assertIn("title:", old.read_text("utf-8"))
+                self.assertEqual((ws.ROOT / "playbooks/brief.md.bak").read_text(), "old")
+                self.assertEqual((ws.ROOT / "projects/sample-site/context.md").read_text(), "mine")
+                old.write_text("edited")
+                ws.seed()
+                self.assertEqual(old.read_text(), "edited")
+            finally:
+                ws.ROOT = original
 
     def test_bad_slugs(self):
         for slug in ("../x", "A", "", "a/b"):
@@ -164,6 +186,155 @@ class Storage(unittest.TestCase):
         finally:
             httpd.shutdown()
             del os.environ["MARKETMETRIK_MCP_URL"], os.environ["MARKETMETRIK_MCP_HEADER"]
+
+
+class FakeSignal(BaseHTTPRequestHandler):
+    """سئو سیگنال ساختگی با همان ساختار پاسخ واقعی."""
+    fail = False
+
+    def do_POST(self):
+        message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert self.headers["X-Api-Key"] == "a@b.c:tok"
+        params = message.get("params", {})
+        reply = {"ok": True, "data": [{"id": "1"}]}
+        if message["method"] == "tools/call" and params["name"] != "gsc_sites":
+            CALLS.append(params)
+            asked = params["arguments"].get("keywords") or ["كفش كوه", "کفش کوه چیست"]
+            reply = {"ok": True, "data": {"keyword_list": [{"word": w, "search_volume": 100 * (i + 1), "competition": "معمولی"} for i, w in enumerate(asked[:2])],
+                                          "intent_keywords": [{"word": "خرید کفش کوه", "search_volume": 50, "competition": 0}], "related_keywords": []},
+                     "meta": {"daily": {"remaining": 90}, "plan_limit": 1000, "plan_usage": 10}}
+        result = {"content": [{"type": "text", "text": json.dumps(reply)}]}
+        if FakeSignal.fail and message["method"] == "tools/call":
+            result = {"isError": True, "content": [{"type": "text", "text": json.dumps({"ok": False, "error": {"message": "x", "hint": {"tell_user": "سقف امروز پر شده است."}}})}]}
+        body = json.dumps({"jsonrpc": "2.0", "id": message.get("id"), "result": result}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+class Keywords(unittest.TestCase):
+    def setUp(self):
+        shutil.rmtree(TMP / "projects/test", ignore_errors=True)
+        (TMP / ".connections.json").unlink(missing_ok=True)
+        ws.create_project({"slug": "test", "name": "تست", "site_url": SITE, "language": "fa", "brand_terms": "کوه‌یار"})
+
+    def find(self, keyword):
+        return next(c for c in kw.view("test")["clusters"] if keyword in [k["keyword"] for k in c["keywords"]])
+
+    def test_grouping_by_intent(self):
+        kw.import_text("test", "خرید کفش کوه\nقیمت کفش کوه\nکفش‌های کوه\nکفش کوه چیست\nبهترین کفش کوه\nکفش کوه تهران\nفروشگاه کوهیار")
+        self.assertEqual({k["keyword"] for k in self.find("خرید کفش کوه")["keywords"]}, {"خرید کفش کوه", "قیمت کفش کوه", "کفش‌های کوه"})
+        self.assertEqual([self.find(k)["intent"] for k in ("خرید کفش کوه", "کفش کوه چیست", "بهترین کفش کوه", "کفش کوه تهران", "فروشگاه کوهیار")],
+                         ["تراکنشی", "اطلاعاتی", "تجاری", "محلی", "ناوبری"])
+        german = [clusters.analyse(k) for k in ("e-bike kaufen", "e-bike test", "was ist ein e-bike", "e-bike wien")]
+        self.assertEqual([g["bucket"] for g in german], ["deal", "best", "info", "local"])
+
+    def test_targets(self):
+        row = lambda q, p, i, pos: {"query": q, "page": "https://test.com" + p, "clicks": 1, "impressions": i, "position": pos}  # noqa: E731
+        kw.load_gsc("test", [row("کفش کوه", "/product-category/shoes/", 100, 3), row("کفش کوه مردانه", "/product-category/shoes/", 90, 8),
+                             row("خرید چادر", "/blog/tent/", 80, 9), row("خرید چادر", "/product-category/tents/", 30, 15), row("خرید طناب", "/", 70, 12), row("کم", "/x/", 2, 1)],
+                    ["2026-01-01", "2026-03-31"])
+        shoes = self.find("کفش کوه")
+        self.assertEqual(shoes, self.find("کفش کوه مردانه"))   # یک صفحه برای هر دو: ادغام با شاهد
+        self.assertEqual((shoes["target_url"], shoes["url_status"], shoes["position"]), ("https://test.com/product-category/shoes/", "موجود", 5.4))
+        tent, rope = self.find("خرید چادر"), self.find("خرید طناب")
+        self.assertEqual((tent["target_url"], tent["issues"]), ("https://test.com/product-category/tents/", ["intent_mismatch", "cannibalization"]))
+        self.assertEqual((rope["work_type"], rope["issues"]), ("جدید", ["homepage_targeting"]))
+        targets = [c["target_url"] for c in kw.view("test")["clusters"]]
+        self.assertEqual(len(targets), len(set(targets)))
+        self.assertEqual(kw.view("test")["count"], 4)
+
+    def test_content_site_follows_ranking_page(self):
+        row = lambda q, i: {"query": q, "page": "https://test.com/blog/telegram/", "clicks": 1, "impressions": i, "position": 6}  # noqa: E731
+        kw.import_text("test", "تلگرام ویندوز")
+        kw.edit_cluster("test", self.find("تلگرام ویندوز")["id"], {"priority": 3})
+        kw.load_gsc("test", [row("تلگرام ویندوز", 900), row("تلگرام لپ تاپ", 500), row("نحوه نصب تلگرام", 300)], ["2026-01-01", "2026-03-31"])
+        found = kw.view("test")
+        self.assertEqual((len(found["clusters"]), found["issues"]), (1, []))
+        item = found["clusters"][0]
+        self.assertEqual((item["section"], item["work_type"], item["intent"], item["priority"]), ("بلاگ", "بهینه‌سازی سریع", "اطلاعاتی", 3))
+        kw.edit_cluster("test", item["id"], {"priority": 1})
+        self.assertEqual(kw.view("test")["clusters"][0]["priority"], 1)
+
+    def test_sitemap_index(self):
+        files = {"https://test.com/sitemap.xml": b"<sitemapindex><loc>https://test.com/a.xml</loc></sitemapindex>",
+                 "https://test.com/a.xml": "<urlset><loc>https://test.com/x/?a=1&amp;b=2</loc><loc>https://test.com/p.jpg</loc><loc>https://other.com/</loc></urlset>".encode()}
+        original, kw._get = kw._get, lambda project, url: files[url]
+        try:
+            self.assertEqual(kw.read_sitemap("test"), {"found": 2, "added": 1, "failed": 0})
+        finally:
+            kw._get = original
+        self.assertEqual(kw.load("test")["pages"], ["https://test.com/x/?a=1&b=2"])
+
+    def test_edits_survive_and_are_checked(self):
+        kw.import_text("test", "خرید کفش کوه")
+        cid = self.find("خرید کفش کوه")["id"]
+        kw.edit_cluster("test", cid, {"target_url": "https://www.test.com/a/", "status": "تأییدشده", "priority": 3})
+        kw.import_text("test", "قیمت کفش کوه")
+        kept = self.find("قیمت کفش کوه")
+        self.assertEqual((kept["target_url"], kept["status"], kept["priority"]), ("https://www.test.com/a/", "تأییدشده", 3))
+        for bad in ({"target_url": "https://other.com/"}, {"target_url": "javascript:x"}, {"status": "x"}):
+            with self.assertRaises(ws.WorkspaceError):
+                kw.edit_cluster("test", cid, bad)
+
+    def test_import_tables(self):
+        kw.import_text("test", "Keyword;Search volume\nWanderschuhe;1.300\nWanderschuhe Damen;90")
+        self.assertEqual(self.find("Wanderschuhe")["volume"], 1300)
+        reviewed = "اصلاح‌ها:\n\n| keyword | cluster | section | target_url |\n|---|---|---|---|\n| Wanderschuhe Damen | Schuhe | دسته | `/schuhe/` |\n| Wanderschuhe | Schuhe | دسته | https://evil.com/ |"
+        self.assertEqual(kw.import_text("test", reviewed)["clustered"], 2)
+        merged = self.find("Wanderschuhe")
+        self.assertEqual((merged["name"], merged["target_url"], len(merged["keywords"])), ("Schuhe", "/schuhe/", 2))
+        self.assertEqual(kw.import_text("test", "https://test.com/a/\nhttps://other.com/b/")["pages"], 1)
+
+    def test_seosignal_connection_cache_and_errors(self):
+        httpd, url = serve(FakeSignal)
+        try:
+            CALLS.clear()
+            FakeSignal.fail = True
+            with self.assertRaisesRegex(ws.WorkspaceError, "سقف امروز"):
+                mcp_client.connect("seosignal", url, "a@b.c:tok")
+            self.assertFalse(mcp_client.configured("seosignal"))
+            FakeSignal.fail = False
+            self.assertEqual(mcp_client.connect("seosignal", url, "a@b.c:tok"), 1)
+            self.assertEqual((TMP / ".connections.json").stat().st_mode & 0o777, 0o600)
+            self.assertNotIn("tok", json.dumps(server.state({})))
+            first, second = (kw.research("test", "کفش کوه", "similar") for _ in range(2))
+            self.assertEqual((first["from_cache"], second["from_cache"], len(CALLS)), (False, True, 1))
+            self.assertEqual([r["keyword"] for r in first["rows"]], ["کفش کوه چیست", "کفش کوه", "خرید کفش کوه"])
+            kw.add("test", first["rows"][:1])
+            kw.import_text("test", "چادر\nطناب\nزیرانداز")
+            self.assertEqual(kw.fill_volumes("test"), {"filled": 2, "asked": 3, "left": 0})
+            self.assertEqual(kw.fill_volumes("test")["asked"], 0)   # عبارت بی‌نتیجه دوباره سهمیه مصرف نمی‌کند
+            with self.assertRaises(ws.WorkspaceError):
+                mcp_client.call("reportage_buyer", {}, "seosignal")
+        finally:
+            httpd.shutdown()
+            (TMP / ".connections.json").unlink(missing_ok=True)
+
+    def test_sitemap_stays_on_public_project_domain(self):
+        project = ws.load_project("test")
+        for url in ("https://other.com/sitemap.xml", "file:///etc/passwd", "http://localhost/x"):
+            with self.assertRaises(ws.WorkspaceError):
+                kw._check_public(project, url)
+        with self.assertRaisesRegex(ws.WorkspaceError, "داخلی"):
+            original, kw.socket.getaddrinfo = kw.socket.getaddrinfo, lambda *a: [(0, 0, 0, "", ("172.18.0.2", 443))]
+            try:
+                kw._check_public(project, "https://test.com/sitemap.xml")
+            finally:
+                kw.socket.getaddrinfo = original
+
+    def test_brief_marks_cluster(self):
+        kw.import_text("test", "خرید کفش کوه")
+        cid = self.find("خرید کفش کوه")["id"]
+        text = pc.export_pack("test", {"playbook": "category-brief", "cluster": cid})["markdown"]
+        self.assertIn("خوشهٔ «خرید کفش کوه»", text)
+        self.assertNotRegex(text, r"\{\{|\}\}")
+        self.assertEqual(self.find("خرید کفش کوه")["status"], "بریف آماده")
 
 
 class Http(unittest.TestCase):

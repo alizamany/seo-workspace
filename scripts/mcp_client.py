@@ -1,17 +1,24 @@
 """کلاینت کوچک MCP (Streamable HTTP) فقط با کتابخانهٔ استاندارد.
 
-فقط ابزارهای فهرست READ_ONLY قابل فراخوانی‌اند؛ هیچ مسیری برای نوشتن روی سایت یا سرچ کنسول وجود ندارد.
+فقط ابزارهای فهرست SERVERS قابل فراخوانی‌اند؛ هیچ مسیری برای نوشتن روی سایت یا سرچ کنسول وجود ندارد.
 """
 from __future__ import annotations
 
 import json
+import re
 import threading
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 
-from workspace import WorkspaceError, env
+from workspace import WorkspaceError, connections, env, save_connection
 
-READ_ONLY = frozenset({"gsc_list_sites", "gsc_query", "gsc_compare_periods", "gsc_opportunities"})
+SERVERS = {
+    "marketmetrik": {"title": "MarketMetrik", "env": "MARKETMETRIK_MCP", "probe": "gsc_list_sites",
+                     "tools": frozenset({"gsc_list_sites", "gsc_query", "gsc_compare_periods", "gsc_opportunities"})},
+    "seosignal": {"title": "سئو سیگنال", "env": "SEOSIGNAL_MCP", "probe": "gsc_sites",
+                  "tools": frozenset({"gsc_sites", "keyword_research", "keyword_research_bulk", "site_analyzer"})},
+}
 PROTOCOL = "2025-06-18"
 TIMEOUT = 120
 
@@ -20,15 +27,60 @@ class McpError(WorkspaceError):
     pass
 
 
-def configured() -> bool:
-    return bool(env("MARKETMETRIK_MCP_URL"))
+def settings(server: str) -> tuple[str, str]:
+    """اتصال ذخیره‌شده در داشبورد بر متغیر محیطی و .env مقدم است."""
+    saved = connections().get(server)
+    if saved:
+        return saved["url"], saved["header"]
+    prefix = SERVERS[server]["env"]
+    return env(f"{prefix}_URL"), env(f"{prefix}_HEADER")
+
+
+def configured(server: str = "marketmetrik") -> bool:
+    return bool(settings(server)[0])
+
+
+def _check_url(url: str) -> None:
+    local = url.startswith(("http://127.0.0.1:", "http://localhost:"))
+    if not (url.startswith("https://") or local) or re.search(r"\s", url):
+        raise McpError("آدرس MCP باید با https:// شروع شود.")
+
+
+def connect(server: str, url: str, header: str) -> int:
+    """اتصال را اول آزمایش و فقط در صورت موفقیت ذخیره می‌کند. تعداد سایت‌های حساب را برمی‌گرداند."""
+    if server not in SERVERS:
+        raise McpError("این اتصال شناخته نشد.")
+    url, header = url.strip(), header.strip()
+    if server == "seosignal" and header and not header.lower().startswith("x-api-key:"):
+        header = f"X-Api-Key: {header}"
+    if header and not re.fullmatch(r"[A-Za-z0-9-]+:\s*[\x20-\x7e]+", header):
+        raise McpError("هدر باید به شکل «نام: مقدار» باشد.")
+    _check_url(url)
+    reply = McpClient(url, header, server).call(SERVERS[server]["probe"], {})
+    save_connection(server, url, header)
+    found = reply.get("sites", reply.get("data"))
+    return len(found) if isinstance(found, list) else 0
+
+
+def download(url: str, limit: int) -> bytes:
+    """فایل CSV کامل MarketMetrik؛ فقط از همان میزبانی که MCP روی آن است."""
+    base = urlsplit(settings("marketmetrik")[0])
+    if (urlsplit(url).scheme, urlsplit(url).netloc) != (base.scheme, base.netloc):
+        raise McpError("آدرس فایل با آدرس MCP یکی نیست.")
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "seo-workspace/1.0"}), timeout=TIMEOUT) as response:
+            body = response.read(limit + 1)
+    except (urllib.error.URLError, OSError):
+        raise McpError("فایل CSV گرفته نشد.") from None
+    if len(body) > limit:
+        raise McpError("فایل CSV بیش از حد بزرگ است.")
+    return body
 
 
 class McpClient:
-    def __init__(self, url: str, header: str = ""):
-        local = url.startswith(("http://127.0.0.1", "http://localhost"))
-        if not (url.startswith("https://") or local):
-            raise McpError("آدرس MCP باید با https:// شروع شود.")
+    def __init__(self, url: str, header: str = "", server: str = "marketmetrik"):
+        _check_url(url)
+        self.server = server
         self.url = url
         self.extra: dict[str, str] = {}
         name, sep, value = header.partition(":")
@@ -39,7 +91,7 @@ class McpClient:
         self.counter = 0
 
     def call(self, tool: str, args: dict) -> dict:
-        if tool not in READ_ONLY:
+        if tool not in SERVERS[self.server]["tools"]:
             raise McpError(f"ابزار {tool} در فهرست ابزارهای فقط‌خواندنی نیست و اجرا نشد.")
         if not self.ready:
             self._handshake()
@@ -77,9 +129,9 @@ class McpClient:
         except urllib.error.HTTPError as exc:
             self.ready, self.session = False, ""
             # آدرس عمداً در پیام نمی‌آید چون ممکن است خودش محرمانه باشد
-            hint = {401: "احراز هویت پذیرفته نشد؛ MARKETMETRIK_MCP_HEADER را بررسی کنید.",
-                    403: "دسترسی رد شد؛ آدرس یا هدر را بررسی کنید.",
-                    404: "آدرس MCP پیدا نشد؛ MARKETMETRIK_MCP_URL را بررسی کنید."}.get(exc.code, "")
+            hint = {401: "احراز هویت پذیرفته نشد؛ کلید را در بخش اتصال‌ها بررسی کنید.",
+                    403: "دسترسی رد شد؛ آدرس یا کلید را در بخش اتصال‌ها بررسی کنید.",
+                    404: "آدرس MCP پیدا نشد؛ آن را در بخش اتصال‌ها بررسی کنید."}.get(exc.code, "")
             raise McpError(f"سرور MCP با کد {exc.code} پاسخ داد. {hint}".strip()) from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             self.ready, self.session = False, ""
@@ -106,10 +158,19 @@ def _read_sse(stream, expect_id: int) -> dict | None:
     return None
 
 
+def _tool_error(text: str) -> str:
+    """سئو سیگنال پیام مناسب کاربر را در error.hint.tell_user می‌فرستد."""
+    try:
+        error = json.loads(text)["error"]
+        return error["hint"]["tell_user"] if isinstance(error.get("hint"), dict) else error["message"]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return text[:500] or "ابزار MCP خطا داد."
+
+
 def parse_result(result: dict) -> dict:
     text = "\n".join(c.get("text", "") for c in result.get("content", []) if c.get("type") == "text")
     if result.get("isError"):
-        raise McpError(text or "ابزار MCP خطا داد.")
+        raise McpError(_tool_error(text))
     data = result.get("structuredContent")
     if isinstance(data, dict) and set(data) == {"result"}:
         data = data["result"]
@@ -126,16 +187,17 @@ def parse_result(result: dict) -> dict:
 
 
 _lock = threading.Lock()
-_client: tuple[tuple[str, str], McpClient] | None = None
+_clients: dict[str, tuple[tuple[str, str], McpClient, threading.Lock]] = {}
 
 
-def call(tool: str, args: dict) -> dict:
-    """فراخوانی با یک نشست مشترک در کل برنامه."""
-    global _client
-    url, header = env("MARKETMETRIK_MCP_URL"), env("MARKETMETRIK_MCP_HEADER")
-    if not url:
-        raise McpError("اتصال مستقیم تنظیم نشده است. MARKETMETRIK_MCP_URL را در فایل .env بنویسید یا داده را دستی وارد کنید.")
+def call(tool: str, args: dict, server: str = "marketmetrik") -> dict:
+    """فراخوانی با یک نشست مشترک برای هر سرور."""
+    current = settings(server)
+    if not current[0]:
+        raise McpError(f"اتصال {SERVERS[server]['title']} تنظیم نشده است. آن را در بخش «اتصال‌ها» وارد کنید.")
     with _lock:
-        if _client is None or _client[0] != (url, header):
-            _client = ((url, header), McpClient(url, header))
-        return _client[1].call(tool, args)
+        if server not in _clients or _clients[server][0] != current:
+            _clients[server] = (current, McpClient(*current, server), threading.Lock())
+        _, client, turn = _clients[server]
+    with turn:
+        return client.call(tool, args)

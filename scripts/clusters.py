@@ -1,0 +1,264 @@
+"""خوشه‌بندی کلمات و ساخت کیورد مپ. همهٔ تصمیم‌ها پیشنهاد است و کاربر می‌تواند هرکدام را عوض کند.
+
+شواهد به ترتیب قوت: صفحهٔ مشترک در سرچ کنسول، سپس واژه‌های مشترک. SERP بررسی نمی‌شود.
+نیت‌های متفاوت هرگز خودکار یکی نمی‌شوند. مقدارها با ستون‌های اسکیل kw-url-mapping یکی است.
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from itertools import combinations
+from urllib.parse import unquote, urlsplit
+
+import normalize as nz
+
+INTENTS = ("اطلاعاتی", "تجاری", "تراکنشی", "محلی", "ناوبری")
+SECTIONS = ("دسته", "بلاگ", "محصول", "خدمت", "لندینگ", "محلی", "صفحه اصلی", "سایر")
+WORK_TYPES = ("بدون اقدام", "بهینه‌سازی سریع", "به‌روزرسانی", "بازنویسی", "جدید", "ادغام (پیشنهاد)")
+STATUSES = ("پیشنهادی", "تأییدشده", "بریف آماده", "منتشرشده")
+SECOND_PAGE_SHARE = 20   # درصد نمایش صفحهٔ دوم که کاندید هم‌خوری است
+MERGE_POSITION = 20      # صفحه‌ای پایین‌تر از این، شاهد ادغام نیست
+MERGE_PAGE_SHARE = 50    # صفحه‌ای که دست‌کم این سهم از هر دو گروه را دارد، شاهد یکی بودن آن‌هاست
+
+
+def tokenize(text: str) -> list[str]:
+    text = unicodedata.normalize("NFKC", text).translate(nz.CHARS).lower().replace("\u200c", " ")
+    text = "".join(c for c in text if not unicodedata.combining(c) or c == "\u0308")
+    out = []
+    for token in re.findall(r"\w+", text.replace("_", " ")):
+        # جمع فارسی: «کفشهای» و «کفش‌ها» به «کفش»
+        token = re.sub(r"(?<=\w{3})(های|ها)$", "", token) if token not in ("ها", "های") else ""
+        if token:
+            out.append(token)
+    return out
+
+
+def words(text: str) -> frozenset:
+    return frozenset(t for chunk in text.split() for t in tokenize(chunk))
+
+
+STOP = words("و در از به با برای را که این آن یک ای ی است the a an of for to in on and der die das ein eine einen im am für mit und von zu den dem auf")
+MODIFIERS = (  # ترتیب مهم است: اولین گروهی که دیده شود نیت را تعیین می‌کند
+    ("how", words("چیست چیه چگونه چطور چطوری چرا نحوه روش طرز آموزش راهنما راهنمای علت آیا تفاوت فرق معنی معنای مزایا معایب کاربرد فواید مضرات "
+                  "was ist wie warum wozu anleitung unterschied vorteile nachteile bedeutung ratgeber tipps "
+                  "what how why guide tutorial tips meaning difference benefits")),
+    ("local", words("تهران مشهد اصفهان شیراز تبریز کرج قم اهواز کرمانشاه ارومیه رشت زاهدان همدان کرمان یزد اردبیل بندرعباس قزوین زنجان گرگان ساری کیش "
+                    "berlin hamburg münchen köln frankfurt stuttgart düsseldorf leipzig dresden hannover nürnberg bremen "
+                    "wien graz linz salzburg innsbruck klagenfurt zürich basel bern genf nähe near nearby")),
+    ("best", words("بهترین برترین مقایسه بررسی نقد test tests vergleich beste bester bestes besten best top review reviews compare comparison vs")),
+    ("price", words("قیمت هزینه تعرفه لیست نرخ ارزان ارزانترین preis preise kosten günstig günstige billig price prices cost cheap")),
+    ("buy", words("خرید فروش سفارش فروشگاه اینترنتی آنلاین عمده نمایندگی kaufen bestellen shop onlineshop online buy order store sale")),
+    ("type", words("انواع مدل")),
+)
+CITY = MODIFIERS[1][1] - words("nähe near nearby")
+BUCKET = {"how": "info", "local": "local", "best": "best", "price": "deal", "buy": "deal", "type": "deal", "": "deal"}
+INTENT = {"how": "اطلاعاتی", "local": "محلی", "best": "تجاری", "price": "تراکنشی", "buy": "تراکنشی", "type": "تجاری", "": "تجاری", "brand": "ناوبری"}
+FUNNEL = {"اطلاعاتی": "آگاهی", "تجاری": "بررسی", "تراکنشی": "تصمیم", "محلی": "تصمیم", "ناوبری": "تصمیم"}
+DEFAULT_SECTION = {"info": "بلاگ", "best": "بلاگ", "deal": "دسته", "local": "محلی", "brand": "صفحه اصلی"}
+
+
+def analyse(keyword: str, brand_keys: list[str] = ()) -> dict:
+    key = nz.query_key(keyword)
+    if any(b and b in key for b in brand_keys):
+        return {"modifier": "brand", "bucket": "brand", "intent": INTENT["brand"], "core": frozenset()}
+    tokens = tokenize(keyword)
+    modifier = next((name for name, vocabulary in MODIFIERS if vocabulary & set(tokens)), "")
+    drop = STOP.union(*(v for _, v in MODIFIERS)) - CITY
+    core = frozenset(t for t in tokens if t not in drop) or frozenset(tokens)
+    return {"modifier": modifier, "bucket": BUCKET[modifier], "intent": INTENT[modifier], "core": core}
+
+
+def page_section(url: str) -> str:
+    path = unquote(urlsplit(url).path).lower()
+    if path.strip("/") in ("", "de", "en", "fa", "index.html", "index.php"):
+        return "صفحه اصلی"
+    for pattern, section in ((r"/(product-category|category|categories|collections?|kategorie|cat|shop/c|دسته)", "دسته"),
+                             (r"/(blogs?|mag|magazine|magazin|articles?|news|ratgeber|wiki|tutorials?|learn|مقالات|مجله|وبلاگ|بلاگ)(/|-|$)", "بلاگ"),
+                             (r"/(products?|produkte?|p|محصول)(/|$)", "محصول"), (r"/(services?|leistungen|خدمات)(/|$)", "خدمت")):
+        if re.search(pattern, path):
+            return section
+    return "سایر"
+
+
+def _pages(members: list[dict]) -> list[dict]:
+    merged: dict[str, dict] = {}
+    for member in members:
+        for row in member.get("pages", []):
+            item = merged.setdefault(row["page"], {"page": row["page"], "impressions": 0, "clicks": 0, "_pos": 0.0})
+            item["impressions"] += row["impressions"]
+            item["clicks"] += row["clicks"]
+            item["_pos"] += (row["position"] or 0) * row["impressions"]
+    total = sum(p["impressions"] for p in merged.values()) or 1
+    for item in merged.values():
+        item["position"] = round(item.pop("_pos") / item["impressions"], 1) if item["impressions"] else None
+        item["share"] = round(item["impressions"] / total * 100)
+        item["label"] = nz.display_url(item["page"])
+    return sorted(merged.values(), key=lambda p: (-p["impressions"], p["page"]))
+
+
+def _value(keyword: dict) -> tuple:
+    return (keyword.get("volume") or 0, keyword.get("impressions") or 0, -len(keyword["keyword"]))
+
+
+def _cid(row: dict, bucket: str = "") -> str:
+    return f"m:{row['cluster']}" if row.get("cluster") else f"{bucket or row['bucket']}:{' '.join(sorted(row['core']))}"
+
+
+def _follow_page(row: dict) -> dict:
+    """عبارتی که نشانهٔ خرید ندارد («تلگرام ویندوز») و گوگل برایش مقالهٔ بلاگ نشان می‌دهد، اطلاعاتی است."""
+    top = _pages([row])[:1]
+    if row["modifier"] in ("", "type") and top and top[0]["share"] >= MERGE_PAGE_SHARE and page_section(top[0]["page"]) == "بلاگ":
+        return {**row, "bucket": "info", "intent": INTENT["how"], "first_cid": _cid(row)}
+    return {**row, "first_cid": _cid(row)}
+
+
+def _group(rows: list[dict]) -> dict[str, list[dict]]:
+    """گروه‌ها: دستی، یا نیت + واژه‌های اصلی؛ سپس ادغام گروه‌های هم‌نیتی که سرچ کنسول برایشان یک صفحه نشان می‌دهد."""
+    groups: dict[str, list[dict]] = {}
+    for row in map(_follow_page, rows):
+        groups.setdefault(_cid(row), []).append(row)
+    owners: dict[tuple, list[str]] = {}
+    for cid, members in groups.items():
+        top = next(iter(_pages(members)), None)
+        if (top and top["share"] >= MERGE_PAGE_SHARE and top["position"] <= MERGE_POSITION and members[0]["bucket"] != "brand"
+                and not cid.startswith("m:") and page_section(top["page"]) != "صفحه اصلی"):
+            owners.setdefault((top["page"], members[0]["bucket"]), []).append(cid)
+    for cids in owners.values():
+        root, *others = sorted(cids, key=lambda c: (-sum(m.get("impressions") or 0 for m in groups[c]), c))
+        for cid in others:
+            groups[root] += [{**row, "merged_by_page": True} for row in groups.pop(cid)]
+    return groups
+
+
+def _edits(store: dict, cid: str, members: list[dict], taken) -> tuple[str, dict]:
+    """ویرایش کاربر حتی وقتی می‌ماند که با دادهٔ تازه شناسهٔ خوشه عوض شده باشد."""
+    for old in [cid, *(c for m in members for c in (m["first_cid"], _cid(m)))]:
+        if old in store["clusters"] and (old == cid or old not in taken):
+            return old, store["clusters"][old]
+    return cid, {}
+
+
+def _slug(project: dict, primary: str, section: str, known: list[str]) -> str:
+    text = re.sub(r"[\s\u200c]+", "-", primary.strip().lower())
+    for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        text = text.replace(a, b)
+    text = re.sub(r"[^\w-]", "", text)
+    folders: dict[str, int] = {}
+    for url in known:
+        parts = [p for p in urlsplit(url).path.split("/") if p]
+        if len(parts) > 1 and page_section(url) == section:
+            folders[parts[0]] = folders.get(parts[0], 0) + 1
+    folder = max(folders, key=lambda f: folders[f]) if folders else ""
+    return "/" + (unquote(folder) + "/" if folder else "") + text + "/"
+
+
+def build(project: dict, store: dict) -> dict:
+    """کیورد مپ کامل: هر ردیف یک خوشه = یک صفحهٔ هدف."""
+    brands = [nz.query_key(b) for b in project["brand_terms"]]
+    rows = [{**k, "key": key, **analyse(k["keyword"], brands)} for key, k in store["keywords"].items()]
+    known = sorted(set(store["pages"]) | {p["page"] for r in rows for p in r.get("pages", [])})
+    page_words = {u: frozenset(tokenize(re.sub(r"[-/+.]", " ", unquote(urlsplit(u).path)))) for u in known}
+    clusters = []
+    groups = _group(rows)
+    for cid, members in groups.items():
+        members.sort(key=_value, reverse=True)
+        (record, edits), bucket, pages = _edits(store, cid, members, groups), members[0]["bucket"], _pages(members)
+        intents = [m["intent"] for m in members]
+        clusters.append({
+            "id": cid, "record": record, "name": edits.get("name") or (cid[2:] if cid.startswith("m:") else "برند" if bucket == "brand" else members[0]["keyword"]),
+            "primary": members[0]["keyword"], "bucket": bucket, "core": members[0]["core"], "modifier": members[0]["modifier"],
+            "intent": "تراکنشی" if bucket == "deal" and "تراکنشی" in intents else members[0]["intent"],
+            "keywords": [{k: m.get(k) for k in ("key", "keyword", "variants", "volume", "competition", "clicks", "impressions", "position", "sources")} for m in members],
+            "volume": sum(m.get("volume") or 0 for m in members) if any(m.get("volume") is not None for m in members) else None,
+            "clicks": sum(m.get("clicks") or 0 for m in members), "impressions": sum(m.get("impressions") or 0 for m in members),
+            "pages": pages[:5], "merged": any(m.get("merged_by_page") for m in members), "edits": edits,
+            "priority": edits.get("priority", 2), "status": edits.get("status", STATUSES[0]), "brief_at": edits.get("brief_at")})
+    clusters.sort(key=lambda c: (-c["priority"], -c["impressions"], -(c["volume"] or 0), c["name"]))
+    _topics(clusters)
+    issues = _targets(project, clusters, known, page_words)
+    for index, item in enumerate(clusters, 1):
+        item["map_id"] = f"M-{index:03d}"
+        item["funnel"] = FUNNEL[item["intent"]]
+        del item["core"], item["edits"]
+    return {"clusters": clusters, "issues": issues}
+
+
+def _topics(clusters: list[dict]) -> None:
+    """موضوع: کوچک‌ترین مجموعهٔ واژه‌ای که خودش خوشه دارد. «کفش کوهنوردی مردانه» زیر «کفش کوهنوردی» می‌رود."""
+    heads: dict[frozenset, str] = {}
+    for item in sorted(clusters, key=lambda c: c["bucket"] != "deal"):
+        if item["bucket"] != "brand":
+            heads.setdefault(item["core"], " ".join(t for t in item["primary"].split() if set(tokenize(t)) & item["core"]) or item["primary"])
+    for item in clusters:
+        core = sorted(item["core"])
+        found = next((heads[frozenset(c)] for size in range(1, len(core)) for c in combinations(core, size) if frozenset(c) in heads), None) if len(core) <= 8 else None
+        item["topic"] = "برند" if item["bucket"] == "brand" else found or heads[item["core"]]
+
+
+def _targets(project: dict, clusters: list[dict], known: list[str], page_words: dict) -> list[dict]:
+    issues: list[dict] = []
+    used: dict[str, str] = {}
+
+    def issue(kind, item, evidence, advice, urls=()):
+        issues.append({"type": kind, "cluster": item["id"], "keywords": item["primary"], "urls": [nz.display_url(u) for u in urls],
+                       "evidence": evidence, "recommendation": advice})
+        item.setdefault("issues", []).append(kind)
+
+    # اول انتخاب‌های دستی، تا پیشنهاد خودکار صفحهٔ آن‌ها را نگیرد
+    for item in sorted(clusters, key=lambda c: not c["edits"].get("target_url")):
+        edits, bucket, pages = item["edits"], item["bucket"], item["pages"]
+        top = pages[0] if pages else None
+        target, notes, confidence, work = edits.get("target_url", ""), [], 2, ""
+        if target:
+            confidence = 5
+        elif bucket == "brand":
+            target = next((u for u in known if page_section(u) == "صفحه اصلی"), "")
+            work, confidence = "بدون اقدام", 4
+        elif top:
+            section = page_section(top["page"])
+            if section == "صفحه اصلی":
+                issue("homepage_targeting", item, f"صفحهٔ اصلی {top['share']}٪ نمایش این خوشه را دارد", "برای این عبارت صفحهٔ مستقل بسازید یا تأیید کنید که صفحهٔ اصلی هدف درستی است.", [top["page"]])
+            elif section == "بلاگ" and bucket in ("deal", "local") and item["intent"] in ("تراکنشی", "محلی"):
+                issue("intent_mismatch", item, f"مقالهٔ بلاگ با جایگاه {top['position']} برای عبارت خرید دیده می‌شود", "صفحهٔ دسته یا خدمت هدف شود و مقاله به آن لینک بدهد.", [top["page"]])
+            elif top["page"] in used:
+                issue("shared_url", item, f"همین صفحه هدف خوشهٔ «{used[top['page']]}» است", "یا دو خوشه را یکی کنید یا برای این نیت صفحهٔ جدا بسازید.", [top["page"]])
+            else:
+                target, confidence = top["page"], 4 if item["merged"] else 3
+        if not target and bucket != "brand":
+            # صفحه‌ای از نوع درست که خودش هم برای این خوشه دیده می‌شود، بهتر از صفحهٔ تازه است
+            better = next((p for p in pages[1:] if p["share"] >= 10 and p["page"] not in used and page_section(p["page"]) == DEFAULT_SECTION[bucket]), None)
+            if better:
+                target, confidence = better["page"], 3
+        if not target:
+            taken = {top["page"]} if top else set()
+            wanted = DEFAULT_SECTION[bucket]
+            match = [u for u in known if u not in used and u not in taken and item["core"] and item["core"] <= page_words[u] and page_section(u) in (wanted, "سایر")]
+            if match:
+                target = min(match, key=lambda u: (page_section(u) != wanted, len(page_words[u]), len(u)))
+                notes.append("صفحه از روی شباهت آدرس پیدا شده؛ محتوایش را بررسی کنید")
+        exists = bool(target) and target.startswith("http")
+        if exists:
+            if target in used and edits.get("target_url"):
+                issue("shared_url", item, f"همین صفحه هدف خوشهٔ «{used[target]}» است", "هر صفحه فقط یک نیت اصلی داشته باشد.", [target])
+            used.setdefault(target, item["name"])
+        found = page_section(target) if exists else "سایر"
+        section = edits.get("section") or (found if found != "سایر" else DEFAULT_SECTION[bucket])
+        if not target:
+            target = _slug(project, item["primary"], section, known)
+            if project["language"] == "fa" and known and sum(u.isascii() and "%" not in u for u in known) > len(known) * 0.7:
+                notes.append("اسلاگ‌های سایت لاتین‌اند و صفحهٔ موجود از روی آدرس شناخته نمی‌شود؛ اول بررسی کنید چنین صفحه‌ای هست یا نه، بعد اسلاگ را به الگوی سایت بنویسید")
+        rank = next((p["position"] for p in pages if p["page"] == target), None)
+        if not work:
+            work = "جدید" if not exists else "به‌روزرسانی" if rank is None or rank > 20 else "بدون اقدام" if rank <= 4 else "بهینه‌سازی سریع"
+        rivals = [p for p in pages if p["share"] >= SECOND_PAGE_SHARE]
+        if len(rivals) > 1 and bucket != "brand":
+            issue("cannibalization", item, "، ".join(f"{p['share']}٪ در جایگاه {p['position']}" for p in rivals), "یک صفحه را هدف کنید و بقیه را ادغام یا متمایز کنید.", [p["page"] for p in rivals])
+        if len(item["keywords"]) > 1 and not item["merged"] and not top:
+            notes.append("گروه‌بندی فقط با واژه‌ها (فرض)؛ با SERP بررسی شود")
+        if item["volume"] is None and not item["impressions"]:
+            issue("no_data", item, "نه حجم جست‌وجو دارد و نه نمایش", "پیش از تولید محتوا حجم را بگیرید.")
+        item.update(target_url=target, target_label=nz.display_url(target), url_status="موجود" if exists else "پیشنهادی", section=section,
+                    work_type=edits.get("work_type") or work, position=rank, confidence=confidence, notes="؛ ".join(notes),
+                    current_ranking_url=top["label"] if top else "")
+        item.setdefault("issues", [])
+    return issues

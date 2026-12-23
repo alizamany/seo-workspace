@@ -6,3 +6,4 @@ exports/*
 # دادهٔ مشتری‌ها وارد git نشود؛ فقط پروژهٔ نمونه نگه داشته می‌شود
 projects/*
 !projects/sample-site/
+.connections.json*

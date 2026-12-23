@@ -39,6 +39,23 @@ def env(name: str, default: str = "") -> str:
     return default
 
 
+def connections() -> dict:
+    """اتصال‌هایی که از داشبورد ذخیره شده‌اند. مقدارها محرمانه‌اند و به مرورگر برنمی‌گردند."""
+    path = ROOT / ".connections.json"
+    return json.loads(path.read_text("utf-8")) if path.exists() else {}
+
+
+def save_connection(server: str, url: str, header: str) -> None:
+    data = connections()
+    data[server] = {"url": url, "header": header}
+    path = ROOT / ".connections.json"
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as handle:
+        json.dump(data, handle)
+    tmp.replace(path)
+
+
 def write_text(path: Path, text: str) -> None:
     """نوشتن اتمیک تا قطع شدن برنامه فایل نیمه‌کاره نسازد."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -49,14 +66,30 @@ def write_text(path: Path, text: str) -> None:
 
 
 def seed() -> None:
-    """وقتی داده جدا از کد است (روی سرور)، فایل‌های پایهٔ ناموجود را کپی می‌کند و چیزی را بازنویسی نمی‌کند."""
+    """روی سرور، داده جدا از کد است: فایل‌های پایه کپی و با نسخهٔ تازه به‌روز می‌شوند.
+
+    فایلی که کاربر تغییر داده دست نمی‌خورد. در اولین اجرا که سابقه‌ای نیست، از نسخهٔ متفاوت یک .bak می‌ماند.
+    """
     if ROOT.resolve() == CODE:
         return
-    for source in [CODE / "AGENTS.md", *(p for d in ("playbooks", "templates", "projects/sample-site") for p in (CODE / d).rglob("*"))]:
-        target = ROOT / source.relative_to(CODE)
-        if source.is_file() and not target.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
+    record = ROOT / ".seeded.json"
+    known = json.loads(record.read_text("utf-8")) if record.exists() else {}
+    first = not known
+    for source in [CODE / "AGENTS.md", *(p for d in ("playbooks", "templates", "projects/sample-site") for p in sorted((CODE / d).rglob("*")))]:
+        if not source.is_file():
+            continue
+        name = source.relative_to(CODE).as_posix()
+        target, fresh = ROOT / name, hashlib.sha256(source.read_bytes()).hexdigest()
+        if target.exists():
+            current = hashlib.sha256(target.read_bytes()).hexdigest()
+            if current != fresh and first and not name.startswith("projects/"):
+                shutil.copyfile(target, target.with_name(target.name + ".bak"))
+            elif current != fresh and known.get(name) != current:
+                continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+        known[name] = fresh
+    write_text(record, json.dumps(known, indent=1))
 
 
 # ---------- پروژه‌ها ----------
@@ -110,6 +143,8 @@ def create_project(data: dict) -> dict:
     slug = str(data.get("slug", "")).strip()
     if not SLUG_RE.match(slug):
         raise WorkspaceError("شناسهٔ پوشه فقط حروف کوچک انگلیسی، عدد و خط تیره می‌پذیرد؛ مثل my-client.")
+    if slug in ("new", "connections"):
+        raise WorkspaceError("این نام برای خود برنامه رزرو شده است.")
     settings = _clean_settings(data)
     path = PROJECTS / slug
     if path.exists():

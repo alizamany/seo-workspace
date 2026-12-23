@@ -6,7 +6,7 @@ export async function api(method, path, body) {
       method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
     });
   } catch {
-    throw new Error('سرور لوکال پاسخ نمی‌دهد. دستور python app/server.py را دوباره اجرا کنید.');
+    throw new Error('سرور پاسخ نمی‌دهد. اتصال اینترنت و روشن بودن برنامه را بررسی کنید.');
   }
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'خطای ناشناخته');
@@ -79,7 +79,7 @@ export function listing(columns, rows, { empty, name, step = 8 }) {
   return box;
 }
 
-function csv(name, columns, rows) {
+export function csv(name, columns, rows) {
   // پیشوند ' جلوی اجرای فرمول در Excel را می‌گیرد
   const safe = (v) => `"${String(v ?? '').replace(/^([=+@]|-(?![\d.]))/, "'$1").replace(/"/g, '""')}"`;
   const used = columns.filter((c) => c.raw);

@@ -13,6 +13,7 @@ import re
 import sys
 from datetime import datetime
 
+import keywords as kw
 import normalize as nz
 import render_html
 import workspace as ws
@@ -28,6 +29,10 @@ SECTIONS = {
     "cannibalization": "هم‌خوری احتمالی",
     "low_ctr": "CTR پایین‌تر از میانهٔ سایت",
     "variants": "املاهای مختلف یک عبارت",
+    "cluster_brief": "خوشهٔ هدف",
+    "keyword_map": "کیورد مپ",
+    "map_issues": "تصمیم‌های باز کیورد مپ",
+    "site_pages": "صفحه‌های موجود سایت",
     "keyword": "دادهٔ عبارت هدف",
     "page_queries": "عبارت‌های صفحهٔ هدف",
     "context": "زمینهٔ پروژه (context.md)",
@@ -35,8 +40,9 @@ SECTIONS = {
     "agents": "قوانین کلی (AGENTS.md)",
 }
 DEFAULT_SECTIONS = ["summary", "losing_pages", "zero_click", "striking", "cannibalization", "context", "rules", "agents"]
-INPUTS = {"query", "url"}
+INPUTS = {"query", "url", "cluster"}
 QUERIES_PER_PAGE = 5
+MAX_SITE_PAGES = 400
 
 
 # ---------- پلی‌بوک‌ها ----------
@@ -91,6 +97,14 @@ class Pack:
         self.query = str(options.get("query") or "").strip()
         self.url = str(options.get("url") or "").strip()
         self.notes = str(options.get("notes") or "").strip()
+        self.map = kw.clusters.build(self.project, kw.load(slug))
+        self.cluster = None
+        if options.get("cluster"):
+            self.cluster = next((c for c in self.map["clusters"] if c["id"] == options["cluster"]), None)
+            if not self.cluster:
+                raise ws.WorkspaceError("این خوشه پیدا نشد؛ شاید با تغییر کلمات عوض شده است.")
+            self.query = self.query or self.cluster["primary"]
+            self.url = self.url or (self.cluster["target_url"] if self.cluster["url_status"] == "موجود" else "")
         self.limit = clamp(options.get("limit_pages"), 25)
         self.limit_cannibal = clamp(options.get("limit_cannibal"), 20)
         self.data = nz.build_dashboard(slug, options.get("view") or "")
@@ -101,13 +115,13 @@ class Pack:
             self.book = next((b for b in load_playbooks() if b["id"] == options["playbook"]), None)
             if not self.book:
                 raise ws.WorkspaceError("این پلی‌بوک پیدا نشد.")
-            names = {"query": "عبارت", "url": "آدرس صفحه"}
+            names = {"query": "عبارت", "url": "آدرس صفحه", "cluster": "انتخاب یک خوشه از کیورد مپ"}
             for field in self.book["required"]:
                 if not getattr(self, field):
                     raise ws.WorkspaceError(f"این پلی‌بوک به {names[field]} نیاز دارد.")
         wanted = options.get("sections") or (self.book["sections"] if self.book else DEFAULT_SECTIONS)
         # بخش وابسته به ورودی، بدون آن ورودی معنایی ندارد
-        needs = {"keyword": self.query, "page_queries": self.url}
+        needs = {"keyword": self.query, "page_queries": self.url, "cluster_brief": self.cluster}
         self.sections = [s for s in SECTIONS if s in wanted and needs.get(s, True)]
         self.task = self.book["task"] if self.book else str(options.get("task") or "").strip()
 
@@ -195,6 +209,41 @@ class Pack:
               self.page(p["page"]), f"{num(p['share'])}%", num(p["position"]), num(p["clicks"])]
              for c in items for i, p in enumerate(c["pages"][:5])]), self.limit_cannibal)
 
+    def cluster_brief(self):
+        c = self.cluster
+        facts = [["نیت و مرحلهٔ قیف", f"{c['intent']}، {c['funnel']}"], ["نوع صفحه", c["section"]], ["صفحهٔ هدف", f"{self.page(c['target_url'])} ({c['url_status']})"],
+                 ["نوع کار", c["work_type"]], ["موضوع", c["topic"]], ["جمع حجم ماهانه", num(c["volume"])], ["نمایش / کلیک", f"{num(c['impressions'])} / {num(c['clicks'])}"]]
+        parts = [table(["ویژگی", "مقدار"], facts), "### عبارت‌های همین صفحه\n\n" + self.capped(c["keywords"], lambda items: table(
+            ["عبارت", "حجم ماهانه", "رقابت", "نمایش", "کلیک", "جایگاه", "املاهای دیگر"],
+            [[k["keyword"], num(k["volume"]), k["competition"] or "-", num(k["impressions"]), num(k["clicks"]), num(k["position"]),
+              "، ".join(v for v in k["variants"] if v != k["keyword"]) or "-"] for k in items]))]
+        if c["pages"]:
+            parts.append("### صفحه‌هایی که الان دیده می‌شوند\n\n" + table(["صفحه", "سهم نمایش", "جایگاه", "کلیک"],
+                         [[self.page(p["page"]), f"{p['share']}%", num(p["position"]), num(p["clicks"])] for p in c["pages"]]))
+        near = [o for o in self.map["clusters"] if o["topic"] == c["topic"] and o["id"] != c["id"]][: self.limit]
+        if near:
+            parts.append("### خوشه‌های هم‌موضوع (برای لینک داخلی؛ عبارت‌هایشان را در این صفحه هدف نگیر)\n\n" + table(["خوشه", "نوع صفحه", "صفحه", "وضعیت URL"],
+                         [[o["name"], o["section"], self.page(o["target_url"]), o["url_status"]] for o in near]))
+        return "\n\n".join(parts)
+
+    def keyword_map(self):
+        rows = self.map["clusters"]
+        return self.capped(rows, lambda items: table(
+            ["شناسه", "خوشه", "عبارت‌ها", "موضوع", "نیت", "نوع صفحه", "صفحهٔ هدف", "وضعیت URL", "نوع کار", "حجم", "نمایش", "جایگاه", "اولویت", "اطمینان"],
+            [[c["map_id"], c["name"], "، ".join(k["keyword"] for k in c["keywords"][:12]) + (f" و {len(c['keywords']) - 12} عبارت دیگر" if len(c["keywords"]) > 12 else ""),
+              c["topic"], c["intent"], c["section"], self.page(c["target_url"]), c["url_status"], c["work_type"], num(c["volume"]), num(c["impressions"]),
+              num(c["position"]), num(c["priority"]), num(c["confidence"])] for c in items]), max(self.limit, 80)) if rows else None
+
+    def map_issues(self):
+        rows = self.map["issues"]
+        return self.capped(rows, lambda items: table(["نوع", "عبارت", "شاهد", "پیشنهاد", "صفحه‌ها"],
+                           [[i["type"], i["keywords"], i["evidence"], i["recommendation"], "، ".join(self.page(u) for u in i["urls"]) or "-"] for i in items])) if rows else None
+
+    def site_pages(self):
+        store = kw.load(self.project["slug"])
+        pages = sorted(set(store["pages"]) | {p["page"] for k in store["keywords"].values() for p in k.get("pages", [])})
+        return self.capped(pages, lambda items: "\n".join(f"- {self.page(u)}" for u in items), MAX_SITE_PAGES) if pages else None
+
     def variants(self):
         rows = self.data["variants"]
         return self.capped(rows, lambda items: table(["املاها", "نمایش"], [["، ".join(r["variants"]), num(r["impressions"])] for r in items])) if rows else None
@@ -258,7 +307,8 @@ class Pack:
             "language": ws.LANGUAGES[self.project["language"]],
             "period": " تا ".join(view["current"]) if view else "نامشخص",
             "previous_period": " تا ".join(view["previous"]) if view else "نامشخص",
-            "query": self.query, "url": self.url,
+            "query": self.query, "url": self.url, "cluster": self.cluster["name"] if self.cluster else "",
+            "section": self.cluster["section"] if self.cluster else "", "clusters_count": num(len(self.map["clusters"])),
             "losing_pages_count": num(len(self.data["pages"]["losers"])), "striking_count": num(len(self.data["striking"])),
             "cannibalization_count": num(len(self.data["cannibalization"])), "low_ctr_count": num(len(self.data["low_ctr"])),
         }
@@ -315,6 +365,8 @@ def export_pack(slug: str, options: dict) -> dict:
     stem = f"{slug}-{options.get('playbook') or 'custom'}-{stamp}"
     ws.write_text(ws.EXPORTS / f"{stem}.md", pack["markdown"])
     ws.write_text(ws.EXPORTS / f"{stem}.html", render_html.page(pack["title"], pack["markdown"]))
+    if options.get("cluster") and options.get("playbook") in ("brief", "category-brief", "article-brief"):
+        kw.mark_brief(slug, options["cluster"])
     return {**pack, "files": [f"exports/{stem}.md", f"exports/{stem}.html"]}
 
 
@@ -326,6 +378,7 @@ def main() -> None:
     parser.add_argument("--limit-pages", type=int, default=25, help="سقف ردیف جدول‌های صفحه و عبارت")
     parser.add_argument("--limit-cannibal", type=int, default=20, help="سقف عبارت‌های هم‌خوری")
     parser.add_argument("--query", help="عبارت هدف (برای query-drop لازم، برای brief اختیاری)")
+    parser.add_argument("--cluster", help="شناسهٔ خوشه در کیورد مپ (برای category-brief و article-brief)")
     parser.add_argument("--url", help="آدرس صفحهٔ هدف")
     parser.add_argument("--notes", help="توضیحی که به دستور اجرا اضافه می‌شود")
     try:

@@ -1,0 +1,352 @@
+{
+ "keywords": {
+  "کفشکوهنوردی": {
+   "keyword": "کفش کوهنوردی",
+   "variants": [
+    "کفش کوهنوردی"
+   ],
+   "volume": 8100,
+   "competition": null,
+   "sources": [
+    "sample"
+   ]
+  },
+  "خریدکفشکوهنوردی": {
+   "keyword": "خرید کفش کوهنوردی",
+   "variants": [
+    "خرید کفش کوهنوردی"
+   ],
+   "volume": 2400,
+   "competition": null,
+   "sources": [
+    "sample"
+   ],
+   "clicks": 84,
+   "impressions": 5100,
+   "pages": [
+    {
+     "page": "https://example.com/product-category/hiking-shoes/",
+     "clicks": 55,
+     "impressions": 2907,
+     "position": 9.1
+    },
+    {
+     "page": "https://example.com/blog/%D8%B1%D8%A7%D9%87%D9%86%D9%85%D8%A7%DB%8C-%D8%AE%D8%B1%DB%8C%D8%AF-%DA%A9%D9%81%D8%B4-%DA%A9%D9%88%D9%87%D9%86%D9%88%D8%B1%D8%AF%DB%8C/",
+     "clicks": 29,
+     "impressions": 2193,
+     "position": 10.5
+    }
+   ],
+   "position": 9.7
+  },
+  "قیمتکفشکوهنوردی": {
+   "keyword": "قیمت کفش کوهنوردی",
+   "variants": [
+    "قیمت کفش کوهنوردی"
+   ],
+   "volume": 1300,
+   "competition": null,
+   "sources": [
+    "sample"
+   ]
+  },
+  "کفشکوهنوردیمردانه": {
+   "keyword": "کفش کوهنوردی مردانه",
+   "variants": [
+    "کفش کوهنوردی مردانه"
+   ],
+   "volume": 1900,
+   "competition": null,
+   "sources": [
+    "sample"
+   ],
+   "clicks": 151,
+   "impressions": 5200,
+   "pages": [
+    {
+     "page": "https://example.com/product-category/hiking-shoes/",
+     "clicks": 151,
+     "impressions": 5200,
+     "position": 6.1
+    }
+   ],
+   "position": 6.1
+  },
+  "کفشکوهنوردیزنانه": {
+   "keyword": "کفش کوهنوردی زنانه",
+   "variants": [
+    "کفش کوهنوردی زنانه"
+   ],
+   "volume": 1300,
+   "competition": null,
+   "sources": [
+    "sample"
+   ]
+  },
+  "بهترینکفشکوهنوردی": {
+   "keyword": "بهترین کفش کوهنوردی",
+   "variants": [
+    "بهترین کفش کوهنوردی"
+   ],
+   "volume": 590,
+   "competition": null,
+   "sources": [
+    "sample"
+   ]
+  },
+  "راهنمایخریدکفشکوهنوردی": {
+   "keyword": "راهنمای خرید کفش کوهنوردی",
+   "variants": [
+    "راهنمای خرید کفش کوهنوردی"
+   ],
+   "volume": 320,
+   "competition": null,
+   "sources": [
+    "sample"
+   ],
+   "clicks": 71,
+   "impressions": 2450,
+   "pages": [
+    {
+     "page": "https://example.com/blog/%D8%B1%D8%A7%D9%87%D9%86%D9%85%D8%A7%DB%8C-%D8%AE%D8%B1%DB%8C%D8%AF-%DA%A9%D9%81%D8%B4-%DA%A9%D9%88%D9%87%D9%86%D9%88%D8%B1%D8%AF%DB%8C/",
+     "clicks": 71,
+     "impressions": 2450,
+     "position": 7.8
+    }
+   ],
+   "position": 7.8
+  },
+  "کولهپشتیکوهنوردی": {
+   "keyword": "کوله‌پشتی کوهنوردی",
+   "variants": [
+    "کوله پشتی کوهنوردی",
+    "کوله‌پشتی کوهنوردی"
+   ],
+   "volume": 2900,
+   "competition": null,
+   "sources": [
+    "sample"
+   ],
+   "clicks": 64,
+   "impressions": 3590,
+   "pages": [
+    {
+     "page": "https://example.com/product-category/backpacks/",
+     "clicks": 61,
+     "impressions": 2200,
+     "position": 6.2
+    },
+    {
+     "page": "https://example.com/blog/how-to-pack-backpack/",
+     "clicks": 3,
+     "impressions": 1390,
+     "position": 9.4
+    }
+   ],
+   "position": 7.4
+  },
+  "قیمتکولهپشتیکوهنوردی": {
+   "keyword": "قیمت کوله پشتی کوهنوردی",
+   "variants": [
+    "قیمت کوله پشتی کوهنوردی"
+   ],
+   "volume": 480,
+   "competition": null,
+   "sources": [
+    "sample"
+   ]
+  },
+  "چگونهکولهپشتیببندیم": {
+   "keyword": "چگونه کوله پشتی ببندیم",
+   "variants": [
+    "چگونه کوله پشتی ببندیم"
+   ],
+   "volume": 140,
+   "competition": null,
+   "sources": [
+    "sample"
+   ]
+  },
+  "چادرکوهنوردی": {
+   "keyword": "چادر کوهنوردی",
+   "variants": [
+    "چادر کوهنوردی"
+   ],
+   "volume": 1600,
+   "competition": null,
+   "sources": [
+    "sample"
+   ],
+   "clicks": 49,
+   "impressions": 2460,
+   "pages": [
+    {
+     "page": "https://example.com/product-category/tents/",
+     "clicks": 49,
+     "impressions": 2460,
+     "position": 4.7
+    }
+   ],
+   "position": 4.7
+  },
+  "خریدچادرکوهنوردی": {
+   "keyword": "خرید چادر کوهنوردی",
+   "variants": [
+    "خرید چادر کوهنوردی"
+   ],
+   "volume": 390,
+   "competition": null,
+   "sources": [
+    "sample"
+   ]
+  },
+  "نحوهشستنچادر": {
+   "keyword": "نحوه شستن چادر",
+   "variants": [
+    "نحوه شستن چادر"
+   ],
+   "volume": 110,
+   "competition": null,
+   "sources": [
+    "sample"
+   ]
+  },
+  "کیسهخوابپر": {
+   "keyword": "کیسه خواب پر",
+   "variants": [
+    "کیسه خواب پر"
+   ],
+   "volume": 720,
+   "competition": null,
+   "sources": [
+    "sample"
+   ],
+   "clicks": 26,
+   "impressions": 1150,
+   "pages": [
+    {
+     "page": "https://example.com/blog/sleeping-bag-guide/",
+     "clicks": 20,
+     "impressions": 816,
+     "position": 8.0
+    },
+    {
+     "page": "https://example.com/product-category/sleeping-bags/",
+     "clicks": 6,
+     "impressions": 334,
+     "position": 9.0
+    }
+   ],
+   "position": 8.3
+  },
+  "تفاوتکیسهخوابپروالیاف": {
+   "keyword": "تفاوت کیسه خواب پر و الیاف",
+   "variants": [
+    "تفاوت کیسه خواب پر و الیاف"
+   ],
+   "volume": 90,
+   "competition": null,
+   "sources": [
+    "sample"
+   ]
+  },
+  "هدلامپ": {
+   "keyword": "هدلامپ",
+   "variants": [
+    "هدلامپ"
+   ],
+   "volume": 3600,
+   "competition": null,
+   "sources": [
+    "sample"
+   ],
+   "clicks": 47,
+   "impressions": 1400,
+   "pages": [
+    {
+     "page": "https://example.com/product-category/headlamps/",
+     "clicks": 47,
+     "impressions": 1400,
+     "position": 6.4
+    }
+   ],
+   "position": 6.4
+  },
+  "خریدهدلامپ": {
+   "keyword": "خرید هدلامپ",
+   "variants": [
+    "خرید هدلامپ"
+   ],
+   "volume": 880,
+   "competition": null,
+   "sources": [
+    "sample"
+   ]
+  },
+  "باتومکوهنوردی": {
+   "keyword": "باتوم کوهنوردی",
+   "variants": [
+    "باتوم کوهنوردی"
+   ],
+   "volume": 2400,
+   "competition": null,
+   "sources": [
+    "sample"
+   ]
+  },
+  "قیمتباتومکوهنوردی": {
+   "keyword": "قیمت باتوم کوهنوردی",
+   "variants": [
+    "قیمت باتوم کوهنوردی"
+   ],
+   "volume": 590,
+   "competition": null,
+   "sources": [
+    "sample"
+   ]
+  },
+  "طرزاستفادهازباتومکوهنوردی": {
+   "keyword": "طرز استفاده از باتوم کوهنوردی",
+   "variants": [
+    "طرز استفاده از باتوم کوهنوردی"
+   ],
+   "volume": 170,
+   "competition": null,
+   "sources": [
+    "sample"
+   ]
+  },
+  "فروشگاهلوازمکوهنوردیتهران": {
+   "keyword": "فروشگاه لوازم کوهنوردی تهران",
+   "variants": [
+    "فروشگاه لوازم کوهنوردی تهران"
+   ],
+   "volume": 260,
+   "competition": null,
+   "sources": [
+    "sample"
+   ]
+  }
+ },
+ "clusters": {},
+ "pages": [
+  "https://example.com/",
+  "https://example.com/product-category/hiking-shoes/",
+  "https://example.com/blog/%D8%B1%D8%A7%D9%87%D9%86%D9%85%D8%A7%DB%8C-%D8%AE%D8%B1%DB%8C%D8%AF-%DA%A9%D9%81%D8%B4-%DA%A9%D9%88%D9%87%D9%86%D9%88%D8%B1%D8%AF%DB%8C/",
+  "https://example.com/product-category/tents/",
+  "https://example.com/product-category/backpacks/",
+  "https://example.com/blog/winter-hiking-checklist/",
+  "https://example.com/blog/sleeping-bag-guide/",
+  "https://example.com/product-category/headlamps/",
+  "https://example.com/product-category/jackets/",
+  "https://example.com/blog/how-to-wash-tent/",
+  "https://example.com/product-category/crampons/",
+  "https://example.com/product-category/climbing-ropes/",
+  "https://example.com/blog/damavand-route-map/"
+ ],
+ "gsc_range": [
+  "2026-11-02",
+  "2026-11-29"
+ ],
+ "quota": null
+}

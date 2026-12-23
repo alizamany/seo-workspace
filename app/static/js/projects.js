@@ -29,7 +29,7 @@ export function newProject({ root, state, reload }) {
     el('button', { cls: 'btn main', style: 'margin-top:1rem', onclick: busy(async () => {
       const project = await api('POST', '/api/projects', form.read());
       await reload();
-      go(project.slug, 'data');
+      go(project.slug, 'start');
     }) }, 'ساخت پروژه')));
 }
 

@@ -47,7 +47,7 @@ export async function data({ root, project, state }) {
         state.mcp ? [el('div', { cls: 'pair' }, field('بازه', days), field('مقایسه با', compare)),
           el('label', { cls: 'row' }, force, 'کش را نادیده بگیر و دوباره بگیر'),
           el('div', {}, el('button', { cls: 'btn main', onclick: run }, 'گرفتن داده')), log]
-          : el('div', { cls: 'notice' }, 'اتصال مستقیم تنظیم نشده است. فایل ', el('bdi', {}, '.env.example'), ' را با نام ', el('bdi', {}, '.env'), ' کپی کنید و ', el('bdi', {}, 'MARKETMETRIK_MCP_URL'), ' را پر کنید. تا آن زمان از ورود دستی استفاده کنید.')),
+          : el('div', { cls: 'notice' }, 'MarketMetrik وصل نیست. ', el('a', { href: '#/connections' }, 'اتصال MarketMetrik'), ' یا از ورود دستی استفاده کنید.')),
       el('section', { cls: 'panel form' }, el('h2', {}, 'ورود دستی از Claude'),
         el('ol', { style: 'margin:0;padding-inline-start:1.3rem' },
           el('li', {}, el('button', { cls: 'link', onclick: busy(async () => {

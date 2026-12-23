@@ -1,9 +1,9 @@
 ---
-title: بریف محتوا
+title: بریف آزاد برای یک عبارت
 description: بریف کامل برای یک عبارت: نیت، ساختار H2/H3، FAQ، لینک داخلی، Title و Meta
-order: 3
-sections: summary, keyword, page_queries, cannibalization, striking, context, rules, agents
-optional: query, url
+order: 5
+sections: cluster_brief, summary, keyword, page_queries, cannibalization, striking, context, rules, agents
+optional: cluster, query, url
 ---
 {{#query}}برای عبارت «{{query}}» در سایت {{site}} یک بریف محتوای آمادهٔ نگارش بنویس.{{/query}}{{^query}}از جدول «عبارت‌های نزدیک صفحهٔ اول» بهترین فرصت سایت {{site}} را با توجه به نمایش، جایگاه و اولویت کسب‌وکار انتخاب کن، دلیل انتخاب را در دو جمله بنویس و برای همان عبارت یک بریف محتوای آمادهٔ نگارش بساز.{{/query}}{{#url}} صفحهٔ هدف: {{url}}{{/url}}
 

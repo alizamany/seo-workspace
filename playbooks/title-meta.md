@@ -1,7 +1,7 @@
 ---
 title: بهبود Title و Meta
 description: عبارت‌هایی که CTR پایین‌تر از میانهٔ خود سایت دارند؛ پیشنهاد Title و Meta تازه
-order: 6
+order: 10
 sections: low_ctr, zero_click, striking, context, rules, agents
 ---
 برای صفحه‌هایی که CTR آن‌ها از میانهٔ سایت {{site}} در همان جایگاه کمتر است، Title و Meta Description تازه پیشنهاد بده. {{low_ctr_count}} مورد در داده هست.

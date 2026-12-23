@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import fetch  # noqa: E402
+import keywords  # noqa: E402
 import mcp_client  # noqa: E402
 import normalize  # noqa: E402
 import pack_context  # noqa: E402
@@ -68,12 +69,53 @@ def state(_):
     books = [{k: v for k, v in b.items() if k != "task"} for b in pack_context.load_playbooks()]
     return {"projects": ws.list_projects(), "playbooks": books, "sections": pack_context.SECTIONS,
             "default_sections": pack_context.DEFAULT_SECTIONS, "jobs": fetch.JOBS, "keyword_jobs": fetch.KEYWORD_JOBS,
-            "mcp": mcp_client.configured(), "languages": ws.LANGUAGES}
+            "mcp": mcp_client.configured(), "signal": mcp_client.configured("seosignal"), "languages": ws.LANGUAGES}
 
 
 @route("GET", "/api/sites")
 def sites(_):
     return {"sites": mcp_client.call("gsc_list_sites", {}).get("sites", [])}
+
+
+@route("POST", "/api/connections/([a-z]+)")
+def connect(params, server):
+    return {"sites": mcp_client.connect(server, str(params.get("url") or ""), str(params.get("header") or ""))}
+
+
+@route("GET", "/api/projects/([^/]+)/workflow")
+def workflow(_, slug):
+    return {"steps": keywords.workflow(slug)}
+
+
+@route("GET", "/api/projects/([^/]+)/keywords")
+def keyword_map(_, slug):
+    return keywords.view(slug)
+
+
+def _list(params: dict, name: str) -> list:
+    if not isinstance(params.get(name), list):
+        raise ws.WorkspaceError("فهرستی فرستاده نشده است.")
+    return params[name]
+
+
+KEYWORD_ACTIONS = {
+    "research": lambda s, p: keywords.research(s, str(p.get("seed") or ""), str(p.get("kind") or ""), bool(p.get("force"))),
+    "add": lambda s, p: keywords.add(s, _list(p, "items")),
+    "remove": lambda s, p: keywords.remove(s, _list(p, "keys")),
+    "move": lambda s, p: keywords.move(s, _list(p, "keys"), str(p.get("cluster") or "")),
+    "gsc": lambda s, p: keywords.from_gsc(s),
+    "volumes": lambda s, p: keywords.fill_volumes(s),
+    "import": lambda s, p: keywords.import_text(s, str(p.get("text") or "")),
+    "sitemap": lambda s, p: keywords.read_sitemap(s, str(p.get("url") or "")),
+    "cluster": lambda s, p: keywords.edit_cluster(s, str(p.get("id") or ""), p),
+}
+
+
+@route("POST", "/api/projects/([^/]+)/keywords/([a-z]+)")
+def keyword_action(params, slug, action):
+    if action not in KEYWORD_ACTIONS:
+        raise ws.WorkspaceError("این کار شناخته نشد.")
+    return KEYWORD_ACTIONS[action](slug, params)
 
 
 @route("POST", "/api/projects")

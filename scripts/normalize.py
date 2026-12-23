@@ -21,13 +21,13 @@ POSITION_DROP = 1.0
 IMPRESSION_DROP = -20.0
 CTR_DROP = -20.0
 
-_CHARS = str.maketrans({"ي": "ی", "ى": "ی", "ك": "ک", "ة": "ه", "ۀ": "ه", "أ": "ا", "إ": "ا", "ؤ": "و",
+CHARS = str.maketrans({"ي": "ی", "ى": "ی", "ك": "ک", "ة": "ه", "ۀ": "ه", "أ": "ا", "إ": "ا", "آ": "ا", "ؤ": "و",
                         **{c: str(i % 10) for i, c in enumerate("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩")}})
 
 
 def query_key(text: str) -> str:
     """کلید یکسان برای املاهای مختلف یک عبارت: ی/ک عربی، ارقام، اعراب، نیم‌فاصله و فاصله."""
-    text = unicodedata.normalize("NFKC", text).translate(_CHARS).lower()
+    text = unicodedata.normalize("NFKC", text).translate(CHARS).lower()
     text = "".join(c for c in text if not ("\u064b" <= c <= "\u065f" or c in "\u0640\u200c\u200d\u200e\u200f"))
     return re.sub(r"\s+", "", text)
 

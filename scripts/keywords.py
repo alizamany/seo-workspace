@@ -1,0 +1,471 @@
+"""بانک کلمات هر پروژه: تحقیق در سئو سیگنال، کوئری‌های سرچ کنسول، ورود دستی، و فهرست صفحه‌های سایت."""
+from __future__ import annotations
+
+import csv
+import gzip
+import io
+import ipaddress
+import json
+import re
+import socket
+import threading
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urljoin, urlsplit
+
+import clusters
+import fetch
+import mcp_client
+import normalize as nz
+import workspace as ws
+
+RESEARCH = {"similar": "عبارت‌های مشابه", "topical": "هم‌موضوع و مرتبط", "questions": "پرسش‌ها", "starting_with": "شروع با عبارت",
+            "ending_with": "پایان با عبارت", "competitor": "کلمات یک رقیب (دامنه)"}
+CACHE_DAYS = 30          # نتیجهٔ تحقیق سهمیه مصرف می‌کند و ماهانه عوض می‌شود
+MAX_KEYWORDS = 3000
+MAX_GSC = 1500
+MAX_PAGES = 5000
+MAX_DOWNLOAD = 15 * 1024 * 1024
+VOLUME_BATCH = 200
+HEADERS = {
+    "keyword": ("keyword", "keywords", "query", "top queries", "primary_keyword", "عبارت", "کلمه", "کلمه کلیدی", "suchbegriff", "häufigste suchanfragen"),
+    "volume": ("volume", "search volume", "search_volume", "avg. monthly searches", "suchvolumen", "حجم", "حجم جستجو", "حجم جست‌وجو"),
+    "cluster": ("cluster", "خوشه"), "section": ("section", "page_type", "نوع صفحه"), "target_url": ("target_url", "صفحه هدف", "صفحهٔ هدف"),
+}
+_lock = threading.RLock()
+
+
+# ---------- ذخیره ----------
+
+def load(slug: str) -> dict:
+    path = ws.project_dir(slug) / "keywords.json"
+    data = json.loads(path.read_text("utf-8")) if path.exists() else {}
+    return {"keywords": {}, "clusters": {}, "pages": [], "gsc_range": None, "quota": None, **data}
+
+
+def _save(slug: str, store: dict) -> None:
+    ws.write_text(ws.project_dir(slug) / "keywords.json", json.dumps(store, ensure_ascii=False, indent=1) + "\n")
+
+
+def tidy(text) -> str:
+    text = re.sub(r"\s+", " ", str(text or "")).replace("ي", "ی").replace("ك", "ک")
+    return text.strip(" \t\"'،,")[:120]
+
+
+def _put(store: dict, keyword: str, source: str, volume: int | None = None, competition=None) -> str:
+    """افزودن یا ادغام با املاهای دیگر همان عبارت. حجم املاها جمع نمی‌شود، چون ابزارها گاهی خودشان یکی‌شان کرده‌اند."""
+    keyword = tidy(keyword)
+    key = nz.query_key(keyword)
+    if not key:
+        return ""
+    item = store["keywords"].get(key)
+    if item is None:
+        if len(store["keywords"]) >= MAX_KEYWORDS:
+            raise ws.WorkspaceError(f"سقف بانک کلمات {MAX_KEYWORDS} عبارت است. اول عبارت‌های بی‌ربط را حذف کنید.")
+        item = store["keywords"][key] = {"keyword": keyword, "variants": [], "volume": None, "competition": None, "sources": []}
+    if keyword not in item["variants"]:
+        item["variants"].append(keyword)
+    better = (keyword.count("آ"), keyword.count("\u200c")) > (item["keyword"].count("آ"), item["keyword"].count("\u200c"))
+    if better:
+        item["keyword"] = keyword
+    if volume is not None:
+        item["volume"] = max(volume, item["volume"] or 0)
+    if isinstance(competition, str) and competition:
+        item["competition"] = competition
+    if source not in item["sources"]:
+        item["sources"].append(source)
+    return key
+
+
+def add(slug: str, items: list, source: str = "seosignal") -> dict:
+    with _lock:
+        store = load(slug)
+        before = len(store["keywords"])
+        for item in items:
+            if isinstance(item, dict):
+                _put(store, item.get("keyword"), source, _int(item.get("volume")), item.get("competition"))
+        _save(slug, store)
+        return {"added": len(store["keywords"]) - before, "total": len(store["keywords"])}
+
+
+def remove(slug: str, keys: list) -> dict:
+    with _lock:
+        store = load(slug)
+        gone = [k for k in keys if store["keywords"].pop(str(k), None)]
+        _save(slug, store)
+        return {"removed": len(gone)}
+
+
+def move(slug: str, keys: list, cluster: str) -> dict:
+    """بردن عبارت‌ها به یک خوشهٔ دستی؛ نام خالی یعنی برگشت به خوشه‌بندی خودکار."""
+    with _lock:
+        store = load(slug)
+        for key in keys:
+            if key in store["keywords"]:
+                store["keywords"][key]["cluster"] = tidy(cluster)
+        _save(slug, store)
+        return {"ok": True}
+
+
+def _own_url(project: dict, url: str) -> bool:
+    parts, base = urlsplit(url), _domain(project)
+    host = (parts.hostname or "").lower()
+    return parts.scheme in ("http", "https") and (host == base or host.endswith("." + base))
+
+
+def _domain(project: dict) -> str:
+    site = project["site_url"]
+    host = site[10:] if site.startswith("sc-domain:") else urlsplit(site).hostname or ""
+    return host.lower().removeprefix("www.")
+
+
+def _edit(project: dict, record: dict, changes: dict) -> None:
+    for name, allowed in (("section", clusters.SECTIONS), ("work_type", clusters.WORK_TYPES), ("status", clusters.STATUSES)):
+        if name in changes:
+            if changes[name] and changes[name] not in allowed:
+                raise ws.WorkspaceError(f"مقدار «{changes[name]}» برای این ستون معتبر نیست.")
+            record[name] = changes[name]
+    if "priority" in changes:
+        record["priority"] = min(max(_int(changes["priority"]) or 2, 1), 3)
+    if "target_url" in changes:
+        url = str(changes["target_url"] or "").strip()
+        if url and not url.startswith("/") and not _own_url(project, url):
+            raise ws.WorkspaceError("صفحهٔ هدف باید آدرس کاملی از همین سایت باشد، یا برای صفحهٔ تازه مسیری که با / شروع می‌شود.")
+        record["target_url"] = url
+    for name in [n for n, v in record.items() if v in ("", None)]:
+        del record[name]
+
+
+def _record(project: dict, store: dict, cid: str) -> dict:
+    item = next((c for c in clusters.build(project, store)["clusters"] if c["id"] == cid), None)
+    if not item:
+        raise ws.WorkspaceError("این خوشه دیگر وجود ندارد؛ صفحه را تازه کنید.")
+    # ویرایشی که زیر شناسهٔ قبلی مانده به شناسهٔ فعلی منتقل می‌شود
+    return store["clusters"].setdefault(cid, store["clusters"].pop(item["record"], {}))
+
+
+def edit_cluster(slug: str, cid: str, changes: dict) -> dict:
+    with _lock:
+        store, project = load(slug), ws.load_project(slug)
+        _edit(project, _record(project, store, cid), changes)
+        _save(slug, store)
+        return {"ok": True}
+
+
+def mark_brief(slug: str, cid: str) -> None:
+    with _lock:
+        store = load(slug)
+        record = _record(ws.load_project(slug), store, cid)
+        record["brief_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        if record.get("status") != "منتشرشده":
+            record["status"] = "بریف آماده"
+        _save(slug, store)
+
+
+def _int(value) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    text = str(value).translate(nz.CHARS).strip()
+    return int(re.sub(r"\D", "", text)) if re.fullmatch(r"\d+|\d{1,3}([.,٬ ]\d{3})+", text) else None
+
+
+# ---------- سئو سیگنال ----------
+
+def _signal(tool: str, args: dict) -> tuple[dict, dict]:
+    reply = mcp_client.call(tool, args, "seosignal")
+    if not reply.get("ok", True) or not isinstance(reply.get("data"), dict):
+        raise ws.WorkspaceError("سئو سیگنال داده‌ای برنگرداند.")
+    meta = reply.get("meta") or {}
+    quota = {"daily": (meta.get("daily") or {}).get("remaining"), "plan_limit": meta.get("plan_limit"), "plan_usage": meta.get("plan_usage"), "report": meta.get("report")}
+    return reply["data"], quota
+
+
+def research(slug: str, seed: str, kind: str, force: bool = False) -> dict:
+    seed = tidy(seed)
+    if not seed:
+        raise ws.WorkspaceError("عبارت یا دامنه را بنویسید.")
+    if kind not in RESEARCH:
+        raise ws.WorkspaceError("نوع تحقیق ناشناخته است.")
+    if kind == "competitor":
+        tool, args = "site_analyzer", {"url": seed, "search_type": "domain", "count": 300}
+    else:
+        tool, args = "keyword_research", {"keyword": seed, "search_type": kind, "count": 300}
+    path = ws.project_dir(slug) / "research" / f"{ws.args_key(tool, args)}.json"
+    saved = json.loads(path.read_text("utf-8")) if path.exists() else None
+    fresh = saved and datetime.fromisoformat(saved["at"]) > datetime.now(timezone.utc) - timedelta(days=CACHE_DAYS)
+    quota = None
+    if force or not fresh:
+        data, quota = _signal(tool, args)
+        rows: dict[str, dict] = {}
+        for name in ("keyword_list", "intent_keywords", "related_keywords", "keywords", "top_keywords"):
+            for r in data.get(name) or []:
+                word = tidy(r.get("word"))
+                if word:
+                    level = r.get("competition") if isinstance(r.get("competition"), str) else None
+                    rows.setdefault(word, {"keyword": word, "volume": _int(r.get("search_volume")), "competition": level, "rank": r.get("rank"), "page": r.get("page")})
+        chart = data.get("chart") or {}
+        saved = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "seed": seed, "kind": kind,
+                 "rows": sorted(rows.values(), key=lambda r: -(r["volume"] or 0)),
+                 "trend": [list(p) for p in zip(chart.get("labels") or [], chart.get("data") or [])],
+                 "rivals": (data.get("domain_ctr") or {}).get("domain") or []}
+        ws.write_text(path, json.dumps(saved, ensure_ascii=False))
+        with _lock:
+            store = load(slug)
+            store["quota"] = quota
+            _save(slug, store)
+    project, have = ws.load_project(slug), load(slug)["keywords"]
+    brands = [nz.query_key(b) for b in project["brand_terms"]]
+    rows = [{**r, "intent": clusters.analyse(r["keyword"], brands)["intent"], "added": nz.query_key(r["keyword"]) in have} for r in saved["rows"]]
+    return {**saved, "rows": rows, "from_cache": not (force or not fresh), "quota": quota or load(slug)["quota"]}
+
+
+def history(slug: str) -> list[dict]:
+    out = []
+    for path in (ws.project_dir(slug) / "research").glob("*.json"):
+        data = json.loads(path.read_text("utf-8"))
+        out.append({"seed": data["seed"], "kind": data["kind"], "at": data["at"], "count": len(data["rows"])})
+    return sorted(out, key=lambda r: r["at"], reverse=True)[:20]
+
+
+def _needs_volume(store: dict) -> list[str]:
+    pending = [k for k, v in store["keywords"].items() if v["volume"] is None and not v.get("volume_checked")]
+    return sorted(pending, key=lambda k: -(store["keywords"][k].get("impressions") or 0))
+
+
+def fill_volumes(slug: str) -> dict:
+    """حجم پرنمایش‌ترین عبارت‌های بدون حجم. هر عبارت یک واحد از سهمیهٔ پلن کم می‌کند."""
+    store = load(slug)
+    keys = _needs_volume(store)[:VOLUME_BATCH]
+    if not keys:
+        return {"filled": 0, "asked": 0, "left": 0}
+    data, quota = _signal("keyword_research_bulk", {"keywords": [store["keywords"][k]["keyword"] for k in keys]})
+    found = {nz.query_key(r["word"]): r for r in data.get("keyword_list") or [] if r.get("word")}
+    with _lock:
+        store = load(slug)
+        filled = 0
+        for key in keys:
+            item, row = store["keywords"].get(key), found.get(key)
+            if item is None:
+                continue
+            item["volume_checked"] = True
+            if row and _int(row.get("search_volume")) is not None:
+                _put(store, item["keyword"], "seosignal", _int(row["search_volume"]), row.get("competition"))
+                filled += 1
+        store["quota"] = quota
+        _save(slug, store)
+        return {"filled": filled, "asked": len(keys), "left": len(_needs_volume(store))}
+
+
+# ---------- سرچ کنسول ----------
+
+def from_gsc(slug: str, days: int = 90) -> dict:
+    """همهٔ جفت‌های عبارت+صفحه از CSV کامل MarketMetrik؛ اگر CSV نیامد، ۲۰۰ ردیف اول."""
+    project = ws.load_project(slug)
+    if project.get("sample"):
+        raise ws.WorkspaceError("پروژهٔ نمونه به سرچ کنسول وصل نیست.")
+    tool, args = fetch.build_job(project, "query_page", fetch.periods(days))
+    data = mcp_client.call(tool, args)
+    if data.get("site_url") != project["site_url"]:
+        raise ws.WorkspaceError("پاسخ MCP متعلق به این Property نبود و ذخیره نشد.")
+    rows, warning = data.get("top_rows", []), ""
+    if data.get("csv") and data.get("row_count", 0) > len(rows):
+        try:
+            rows = [{"query": r["query"], "page": r["page"], "clicks": int(float(r["clicks"])), "impressions": int(float(r["impressions"])), "position": float(r["position"])}
+                    for r in csv.DictReader(io.StringIO(mcp_client.download(data["csv"], MAX_DOWNLOAD).decode("utf-8-sig")))]
+        except (ws.WorkspaceError, KeyError, ValueError):
+            warning = f"فایل کامل گرفته نشد و فقط {len(rows)} ردیف پرنمایش وارد شد."
+    return {**load_gsc(slug, rows, data["range"]), "warning": warning}
+
+
+def load_gsc(slug: str, rows: list[dict], span: list) -> dict:
+    project = ws.load_project(slug)
+    grouped: dict[str, dict] = {}
+    for row in rows:
+        item = grouped.setdefault(nz.query_key(row["query"]), {"names": {}, "pages": {}})
+        item["names"][row["query"]] = item["names"].get(row["query"], 0) + row["impressions"]
+        page = item["pages"].setdefault(nz.strip_fragment(row["page"]), {"clicks": 0, "impressions": 0, "_pos": 0.0})
+        page["clicks"] += row["clicks"]
+        page["impressions"] += row["impressions"]
+        page["_pos"] += (row["position"] or 0) * row["impressions"]
+    ranked = sorted(((sum(i["names"].values()), k, i) for k, i in grouped.items() if k), key=lambda t: (-t[0], t[1]))
+    with _lock:
+        store = load(slug)
+        before = len(store["keywords"])
+        for item in store["keywords"].values():
+            for name in ("clicks", "impressions", "position", "pages"):
+                item.pop(name, None)
+        used = 0
+        for total, key, item in ranked:
+            # عبارت‌هایی که از قبل در بانک هستند با هر تعداد نمایش به‌روز می‌شوند
+            if key not in store["keywords"] and (total < project["min_impressions"] or used >= MAX_GSC or len(store["keywords"]) >= MAX_KEYWORDS):
+                continue
+            for name in sorted(item["names"], key=lambda n: -item["names"][n])[:6]:
+                _put(store, name, "gsc")
+            used += 1
+            pages = [{"page": u, "clicks": p["clicks"], "impressions": p["impressions"], "position": round(p["_pos"] / p["impressions"], 1) if p["impressions"] else None}
+                     for u, p in item["pages"].items()]
+            pages.sort(key=lambda p: -p["impressions"])
+            store["keywords"][key].update(clicks=sum(p["clicks"] for p in pages), impressions=total, pages=pages[:5],
+                                          position=round(sum((p["position"] or 0) * p["impressions"] for p in pages) / total, 1) if total else None)
+        store["gsc_range"] = span
+        _save(slug, store)
+        return {"used": used, "added": len(store["keywords"]) - before, "rows": len(rows)}
+
+
+# ---------- ورود دستی ----------
+
+def _cells(line: str, delimiter: str) -> list[str]:
+    if delimiter == "|":
+        return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+    return [c.strip() for c in next(csv.reader([line], delimiter=delimiter), [])]
+
+
+def import_text(slug: str, text: str) -> dict:
+    """فهرست ساده، CSV یا TSV ابزارها، جدول Markdown مدل زبانی، یا فهرست URLهای سایت."""
+    project = ws.load_project(slug)
+    lines = [line for line in text.lstrip("\ufeff").splitlines() if line.strip() and not line.strip().startswith("```")]
+    if not lines:
+        raise ws.WorkspaceError("متنی برای وارد کردن نیست.")
+    if all(re.match(r"\s*https?://\S+\s*$", line) for line in lines):
+        return {"pages": add_pages(slug, [line.strip() for line in lines]), "added": 0, "clustered": 0}
+    columns, delimiter, start = {}, ",", 0
+    for index, line in enumerate(lines[:60]):
+        for candidate in ("|", "\t", ";", ","):
+            names = [c.strip("\"* ").lower() for c in _cells(line, candidate)]
+            found = {field: names.index(n) for field, aliases in HEADERS.items() for n in aliases if n in names}
+            if "keyword" in found:
+                columns, delimiter, start = found, candidate, index + 1
+                break
+        if columns:
+            break
+    entries = []
+    if columns:
+        for line in lines[start:]:
+            cells = _cells(line, delimiter)
+            if delimiter == "|" and ("|" not in line or re.fullmatch(r"[\s|:-]+", line)):
+                continue
+            entries.append({f: cells[i] for f, i in columns.items() if i < len(cells)})
+    else:
+        entries = [{"keyword": re.sub(r"^\s*([-*•]|\d+[.)])\s+", "", line)} for line in lines]
+        if any(len(e["keyword"].split()) > 12 for e in entries):
+            raise ws.WorkspaceError("متن شبیه فهرست عبارت نیست. در هر سطر یک عبارت بنویسید یا جدولی با ستون keyword بگذارید.")
+    with _lock:
+        store = load(slug)
+        before, moved = len(store["keywords"]), 0
+        for entry in entries:
+            key = _put(store, entry.get("keyword"), "import", _int(entry.get("volume")))
+            name = tidy(entry.get("cluster"))
+            if not key or not name:
+                continue
+            store["keywords"][key]["cluster"] = name
+            moved += 1
+            record, changes = store["clusters"].setdefault(f"m:{name}", {}), {}
+            if entry.get("section") in clusters.SECTIONS:
+                changes["section"] = entry["section"]
+            url = entry.get("target_url", "").strip("`<> ")
+            if url.startswith("/") or (url and _own_url(project, url)):
+                changes["target_url"] = url
+            _edit(project, record, changes)
+        _save(slug, store)
+        return {"added": len(store["keywords"]) - before, "clustered": moved, "pages": 0}
+
+
+# ---------- صفحه‌های سایت ----------
+
+def add_pages(slug: str, urls: list[str]) -> int:
+    project = ws.load_project(slug)
+    with _lock:
+        store = load(slug)
+        merged = list(dict.fromkeys(store["pages"] + [nz.strip_fragment(u) for u in urls if _own_url(project, u)]))[:MAX_PAGES]
+        added = len(merged) - len(store["pages"])
+        store["pages"] = merged
+        _save(slug, store)
+        return added
+
+
+def _check_public(project: dict, url: str) -> None:
+    """فقط دامنهٔ خود پروژه و فقط آدرس عمومی؛ تا سرور به شبکهٔ داخلی VPS درخواست نزند."""
+    if not _own_url(project, url):
+        raise ws.WorkspaceError("نقشهٔ سایت باید روی دامنهٔ همین پروژه باشد.")
+    try:
+        found = {info[4][0] for info in socket.getaddrinfo(urlsplit(url).hostname, 443)}
+    except OSError:
+        raise ws.WorkspaceError("دامنهٔ سایت پیدا نشد.") from None
+    if not all(ipaddress.ip_address(ip).is_global for ip in found):
+        raise ws.WorkspaceError("این دامنه به شبکهٔ داخلی اشاره می‌کند و خوانده نشد.")
+
+
+def _get(project: dict, url: str) -> bytes:
+    class Guard(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            _check_public(project, newurl)
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+    _check_public(project, url)
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; seo-workspace/2.0)"})
+    with urllib.request.build_opener(Guard).open(request, timeout=20) as response:
+        body = response.read(MAX_DOWNLOAD)
+    if body[:2] == b"\x1f\x8b":
+        body = gzip.GzipFile(fileobj=io.BytesIO(body)).read(MAX_DOWNLOAD)
+    return body
+
+
+def read_sitemap(slug: str, url: str = "") -> dict:
+    project = ws.load_project(slug)
+    base = f"https://{_domain(project)}/" if project["site_url"].startswith("sc-domain:") else project["site_url"]
+    queue = [url.strip()] if url.strip() else [urljoin(base, n) for n in ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml")]
+    guessing, seen, pages, failed, last = not url.strip(), set(), [], 0, ""
+    while queue and len(seen) < 40 and len(pages) < MAX_PAGES:
+        current = queue.pop(0)
+        if current in seen:
+            continue
+        seen.add(current)
+        try:
+            body = _get(project, current).decode("utf-8", "replace")
+        except (urllib.error.URLError, OSError, EOFError) as exc:
+            last = f"کد {exc.code}" if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
+            failed += 1
+            continue
+        found = [re.sub(r"<!\[CDATA\[|\]\]>", "", u).replace("&amp;", "&").strip() for u in re.findall(r"<loc>(.*?)</loc>", body, re.S)]
+        if found and guessing:
+            queue, guessing = [], False
+        if "<sitemapindex" in body:
+            queue += found
+        else:
+            pages += [u for u in found if not re.search(r"\.(jpe?g|png|webp|gif|svg|pdf|mp4)$", u, re.I)]
+    if not pages:
+        raise ws.WorkspaceError(f"در نقشهٔ سایت صفحه‌ای پیدا نشد{f' ({last})' if last else ''}. آدرس دقیق را بنویسید یا فهرست URLها را در بخش ورود دستی بچسبانید.")
+    return {"found": len(pages), "added": add_pages(slug, pages), "failed": 0 if guessing else failed}
+
+
+# ---------- نما ----------
+
+def view(slug: str) -> dict:
+    project, store = ws.load_project(slug), load(slug)
+    return {**clusters.build(project, store), "count": len(store["keywords"]), "needs_volume": len(_needs_volume(store)), "volume_batch": VOLUME_BATCH,
+            "pages_known": len(store["pages"]), "gsc_range": store["gsc_range"], "quota": store["quota"], "history": history(slug), "kinds": RESEARCH,
+            "options": {"section": clusters.SECTIONS, "work_type": clusters.WORK_TYPES, "status": clusters.STATUSES}}
+
+
+def workflow(slug: str) -> list[dict]:
+    """مرحله‌های شروع پروژه، از روی چیزی که واقعاً ذخیره شده است."""
+    store, project = load(slug), ws.load_project(slug)
+    items = [c for c in clusters.build(project, store)["clusters"] if c["bucket"] != "brand"]
+    empty = sum("[خالی]" in line for line in ws.read_doc(slug, "context.md").splitlines())
+    snaps, total = ws.list_snapshots(slug), len(store["keywords"])
+    volumes = sum(k["volume"] is not None for k in store["keywords"].values())
+    approved = sum(c["status"] != clusters.STATUSES[0] for c in items)
+    briefs = sum(bool(c["brief_at"]) for c in items)
+
+    def step(sid, title, why, tab, done, state):
+        return {"id": sid, "title": title, "why": why, "tab": tab, "done": bool(done), "state": state}
+    return [
+        step("context", "شناخت پروژه", "مدل کسب‌وکار، بازار، صفحه‌های پولساز و خط قرمزها", "docs", not empty, f"{empty} مورد خالی مانده" if empty else "کامل"),
+        step("gsc", "وضعیت فعلی در سرچ کنسول", "مقایسهٔ دوره‌ای، افت‌ها و فرصت‌ها", "data", snaps, f"{len(snaps)} اسنپ‌شات" if snaps else "هنوز داده‌ای نیست"),
+        step("keywords", "تحقیق کلمات کلیدی", "عبارت بذر، عبارت‌های مرتبط، کلمات رقیب و کوئری‌های سایت", "keywords", total, f"{total} عبارت، {volumes} با حجم" if total else "بانک کلمات خالی است"),
+        step("pages", "فهرست صفحه‌های سایت", "تا برای صفحه‌ای که هست، صفحهٔ تکراری پیشنهاد نشود", "map", store["pages"], f"{len(store['pages'])} صفحه" if store["pages"] else "نقشهٔ سایت خوانده نشده"),
+        step("map", "خوشه‌بندی و کیورد مپ", "هر نیت فقط یک صفحهٔ هدف", "map", items and approved == len(items), f"{approved} از {len(items)} خوشه تأیید شده" if items else "پس از افزودن کلمات ساخته می‌شود"),
+        step("brief", "بریف صفحه‌ها", "بریف دسته‌بندی یا بلاگ از روی هر خوشه", "map", items and briefs == len(items), f"{briefs} از {len(items)} بریف ساخته شده" if items else "پس از کیورد مپ"),
+    ]
