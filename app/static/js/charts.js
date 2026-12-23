@@ -24,18 +24,18 @@ export function trend(current, previous, metric, mark) {
   const path = (rows) => rows.map((r, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(r[metric]).toFixed(1)}`).join('');
   const svg = SVG('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'روند روزانه' });
   for (const part of [0, 0.5, 1]) {
-    svg.append(SVG('line', { x1: L, x2: W - R, y1: y(top * part), y2: y(top * part), stroke: '#d3dae6' }),
+    svg.append(SVG('line', { x1: L, x2: W - R, y1: y(top * part), y2: y(top * part), stroke: '#e3e0d6' }),
       SVG('text', { x: L - 8, y: y(top * part) + 4, 'text-anchor': 'end' }, num(top * part)));
   }
   const labels = current.length ? current : previous;
   for (let i = 0; i < labels.length; i += Math.ceil(labels.length / 6)) svg.append(SVG('text', { x: x(i), y: H - 6, 'text-anchor': 'middle', direction: 'rtl' }, day(labels[i].date)));
-  svg.append(SVG('path', { d: path(previous), fill: 'none', stroke: '#8d99ae', 'stroke-width': 2 }),
-    SVG('path', { d: path(current), fill: 'none', stroke: '#2446a6', 'stroke-width': 2.5, 'stroke-linejoin': 'round' }));
+  svg.append(SVG('path', { d: path(previous), fill: 'none', stroke: '#b5b1a3', 'stroke-width': 2 }),
+    SVG('path', { d: path(current), fill: 'none', stroke: '#5f5b16', 'stroke-width': 2.5, 'stroke-linejoin': 'round' }));
   if (mark && mark.date > current[0]?.date && mark.date <= current.at(-1).date) {
     const at = x((new Date(mark.date) - new Date(current[0].date)) / (new Date(current.at(-1).date) - new Date(current[0].date)) * (count - 1));
-    svg.append(SVG('line', { x1: at, x2: at, y1: T, y2: H - B, stroke: '#ffd84d', 'stroke-width': 4 }), SVG('text', { x: at + 8, y: T + 10, class: 'lab', 'text-anchor': 'end', direction: 'rtl' }, mark.label));
+    svg.append(SVG('line', { x1: at, x2: at, y1: T, y2: H - B, stroke: '#d3cc7c', 'stroke-width': 4 }), SVG('text', { x: at + 8, y: T + 10, class: 'lab', 'text-anchor': 'end', direction: 'rtl' }, mark.label));
   }
-  const cross = SVG('line', { y1: T, y2: H - B, stroke: '#17202e', 'stroke-dasharray': '3 3', visibility: 'hidden' });
+  const cross = SVG('line', { y1: T, y2: H - B, stroke: '#1d1c16', 'stroke-dasharray': '3 3', visibility: 'hidden' });
   svg.append(cross, SVG('rect', {
     x: L, y: 0, width: W - L - R, height: H - B, fill: 'transparent',
     onpointermove: (event) => {
@@ -58,14 +58,14 @@ export function rankMap(rows, onPick) {
   const x = (p) => W - R - ((p - 1) * (W - L - R)) / (deepest - 1);
   const y = (v) => H - B - ((Math.log10(Math.max(1, v)) - low) * (H - T - B)) / (high - low || 1);
   const svg = SVG('svg', { viewBox: `0 0 ${W} ${H}`, role: 'group', 'aria-label': 'عبارت‌ها بر اساس جایگاه و نمایش' });
-  svg.append(SVG('rect', { x: x(10.5), y: T, width: x(1) - x(10.5) + 12, height: H - T - B, fill: '#e4eafa' }));
+  svg.append(SVG('rect', { x: x(10.5), y: T, width: x(1) - x(10.5) + 12, height: H - T - B, fill: '#f3f1dc' }));
   for (const p of [1, 5, 10, 15, 20]) svg.append(SVG('text', { x: x(p), y: H - 10, 'text-anchor': 'middle' }, num(p)));
   for (const v of [30, 100, 300, 1000, 3000, 10000, 30000, 100000]) {
     if (Math.log10(v) > low && Math.log10(v) < high) {
-      svg.append(SVG('line', { x1: L, x2: W - R + 12, y1: y(v), y2: y(v), stroke: '#d3dae6' }), SVG('text', { x: W - R + 18, y: y(v) + 4 }, num(v)));
+      svg.append(SVG('line', { x1: L, x2: W - R + 12, y1: y(v), y2: y(v), stroke: '#e3e0d6' }), SVG('text', { x: W - R + 18, y: y(v) + 4 }, num(v)));
     }
   }
-  svg.append(SVG('line', { x1: x(10.5), x2: x(10.5), y1: 4, y2: H - B, stroke: '#ffd84d', 'stroke-width': 5 }),
+  svg.append(SVG('line', { x1: x(10.5), x2: x(10.5), y1: 4, y2: H - B, stroke: '#d3cc7c', 'stroke-width': 5 }),
     SVG('text', { x: x(10.5) + 10, y: 16, class: 'lab' }, 'صفحهٔ اول'), SVG('text', { x: x(10.5) - 10, y: 16, 'text-anchor': 'end', class: 'lab' }, 'صفحهٔ دوم'));
   // نقطه‌ها هم جا می‌گیرند تا برچسبی روی آن‌ها نیفتد
   const placed = rows.slice(0, 15).map((r) => ({ l: x(r.position) - 6, r: x(r.position) + 6, t: y(r.impressions) - 6, b: y(r.impressions) + 6 }));
@@ -84,7 +84,7 @@ export function rankMap(rows, onPick) {
     }
     const pick = () => { hideTip(); onPick(row); };
     svg.append(SVG('circle', {
-      cx, cy, r: 5.5, fill: '#2446a6', stroke: '#fff', 'stroke-width': 2, class: 'dot', tabindex: 0, role: 'button',
+      cx, cy, r: 5.5, fill: '#5f5b16', stroke: '#fff', 'stroke-width': 2, class: 'dot', tabindex: 0, role: 'button',
       'aria-label': `${row.query}، جایگاه ${num(row.position)}، ${num(row.impressions)} نمایش. ساخت بریف`,
       onclick: pick, onkeydown: (e) => { if (e.key === 'Enter') pick(); },
       onpointermove: (e) => showTip(e, row.query, `جایگاه ${num(row.position)}، ${num(row.impressions)} نمایش، ${num(row.clicks)} کلیک`), onpointerleave: hideTip,

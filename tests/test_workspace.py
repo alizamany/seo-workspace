@@ -30,6 +30,7 @@ import pack_context as pc  # noqa: E402
 import render_html  # noqa: E402
 import review  # noqa: E402
 import server  # noqa: E402
+import tracker  # noqa: E402
 import workspace as ws  # noqa: E402
 
 SITE = "sc-domain:test.com"
@@ -148,6 +149,26 @@ class Intake(unittest.TestCase):
         for blocked in (lambda: kw.from_gsc("test"), lambda: fetch.fetch("test", "daily", fetch.periods(28))):
             with self.assertRaises(ws.WorkspaceError):
                 blocked()
+
+    def test_seo_signal_projects_are_suggested(self):
+        self.make()
+        listed = [{"id": "1", "name": "الف", "site_url": "https://www.test.com/", "keywords": 2, "targets": [{"country": "irn"}]},
+                  {"id": "2", "name": "ب", "site_url": "sc-domain:other.com", "keywords": 9, "targets": []}]
+        replies = {"ranktracker_projects": listed, "ranktracker_latest": {"items": []},
+                   "ranktracker_project": {"keywords": [{"keyword": "کفش کوه"}, {"keyword": "كفش كوه"}, {"keyword": "چادر"}]}}
+        original, mcp_client.call = mcp_client.call, lambda tool, args, server="marketmetrik": {"ok": True, "data": replies[tool]}
+        tracker._cache.clear()
+        try:
+            found = tracker.suggest("test")
+            self.assertEqual([[p["id"] for p in found[k]] for k in ("mine", "others")], [["1"], ["2"]])
+            self.assertEqual([s["host"] for s in tracker.sites()], ["other.com"])
+            self.assertEqual(tracker.add_all("test", ["1", "999"])["added"], 2)
+            self.assertTrue(all(r["added"] for r in tracker.rows("test", "1")))
+            with self.assertRaises(ws.WorkspaceError):
+                tracker.add_all("test", ["999"])
+        finally:
+            mcp_client.call = original
+            tracker._cache.clear()
 
     def test_review_finds_ranking_drop(self):
         self.make(mode="optimize")

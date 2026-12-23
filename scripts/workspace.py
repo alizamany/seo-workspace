@@ -157,16 +157,22 @@ def _clean_settings(data: dict) -> dict:
             "mode": mode, "gsc": gsc, "work_started": started, **{k: [str(v) for v in data.get(k) or []] for k in ("seeds", "competitors")}}
 
 
-def create_project(data: dict) -> dict:
+def check_new(data: dict) -> tuple[str, dict]:
+    """همهٔ بررسی‌های پیش از ساخت، بدون نوشتن چیزی."""
     slug = str(data.get("slug", "")).strip()
     if not SLUG_RE.match(slug):
         raise WorkspaceError("شناسهٔ پوشه فقط حروف کوچک انگلیسی، عدد و خط تیره می‌پذیرد؛ مثل my-client.")
     if slug in ("new", "connections"):
         raise WorkspaceError("این نام برای خود برنامه رزرو شده است.")
     settings = _clean_settings(data)
-    path = PROJECTS / slug
-    if path.exists():
+    if (PROJECTS / slug).exists():
         raise WorkspaceError(f"پوشهٔ «{slug}» از قبل وجود دارد.")
+    return slug, settings
+
+
+def create_project(data: dict) -> dict:
+    slug, settings = check_new(data)
+    path = PROJECTS / slug
     (path / "snapshots").mkdir(parents=True)
     for name in EDITABLE:
         text = (TEMPLATES / name).read_text("utf-8")

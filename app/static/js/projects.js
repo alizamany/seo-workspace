@@ -27,14 +27,20 @@ export function settingsForm(state, values, { create }) {
     input.site_url.placeholder = has ? 'sc-domain:example.com' : 'example.com';
     if (siteList) siteList.hidden = !has;
   };
+  // نام پوشه از دامنه پیشنهاد می‌شود تا وقتی کاربر خودش چیزی ننوشته است
+  let typed = false;
+  const guess = () => { if (create && !typed) input.slug.value = input.site_url.value.toLowerCase().replace(/^(sc-domain:|https?:\/\/)/, '').replace(/^www\./, '').split('/')[0].replace(/\.[^.]*$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); };
+  input.slug.addEventListener('input', () => { typed = true; });
+  input.site_url.addEventListener('input', guess);
   input.gsc.addEventListener('change', access);
   access();
   const node = el('div', { cls: 'form' },
-    el('div', { cls: 'pair' }, field('نام پروژه', input.name), create && field('نام پوشه (انگلیسی)', input.slug)),
     field('سرچ کنسول این سایت را دارید؟', input.gsc), siteField, sites, siteList,
-    !create && el('div', { cls: 'pair' }, field('مسیر پروژه', input.mode), field('تاریخ شروع کار سئو', input.work_started)),     el('div', { cls: 'pair' }, field('زبان خروجی محتوا', input.language), field('فقط این کشورها (اختیاری)', input.country)),
-    el('div', { cls: 'pair' }, field('نام‌های برند برای حذف از فرصت‌ها', input.brand_terms), field('حداقل نمایش', input.min_impressions)));
-  return { node, mode: (mode) => { input.gsc.value = mode === 'new' ? 'no' : 'yes'; access(); }, read: () => Object.fromEntries(Object.entries(input).map(([k, i]) => [k, i.value])) };
+    el('div', { cls: 'pair' }, field('نام پروژه', input.name), create && field('نام پوشه (انگلیسی)', input.slug)),
+    !create && el('div', { cls: 'pair' }, field('مسیر پروژه', input.mode), field('تاریخ شروع کار سئو', input.work_started)),     field('زبان خروجی محتوا', input.language),
+    el('details', { open: !create }, el('summary', {}, 'تنظیمات بیشتر'), el('div', { cls: 'form', style: 'margin-top:.7rem' }, field('نام‌های برند برای حذف از فرصت‌ها', input.brand_terms),
+      el('div', { cls: 'pair' }, field('فقط این کشورها (اختیاری)', input.country), field('حداقل نمایش', input.min_impressions)))));
+  return { node, mode: (mode) => { input.gsc.value = mode === 'new' ? 'no' : 'yes'; access(); }, fill: (site) => { Object.assign(input.site_url, { value: site.site_url }); input.country.value = site.country; input.name.value ||= site.host; guess(); }, read: () => Object.fromEntries(Object.entries(input).map(([k, i]) => [k, i.value])) };
 }
 
 export async function docs({ root, project, state, reload }) {

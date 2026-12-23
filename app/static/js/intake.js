@@ -25,22 +25,42 @@ function questionForm(state) {
 
 const report = (result) => { if (result.skipped_pages?.length) toast(`${num(result.skipped_pages.length)} آدرس پذیرفته نشد: ${result.skipped_pages.join('، ')}`); };
 
+const BUSINESS = ['business_model', 'market', 'products', 'goal', 'audience', 'advantages'];
+
+/** ساخت پروژه، یک گام در هر صفحه. چیزی تا گام آخر ذخیره نمی‌شود. */
 export function newProject({ root, state, reload }) {
-  const form = settingsForm(state, {}, { create: true }), questions = questionForm(state), rest = el('div');
-  let mode = '';
-  const draw = () => {
-    root.replaceChildren(el('div', { cls: 'narrow' }, el('h1', {}, 'پروژهٔ تازه'), el('p', { style: 'margin:.3rem 0 1rem' }, 'این پروژه در چه وضعیتی است؟ پرسش‌ها و مرحله‌ها بر همین اساس عوض می‌شوند.'),
-      cards(state, mode, (picked) => { mode = picked; form.mode(picked); draw(); }), rest));
-    if (!mode) return;
-    rest.replaceChildren(el('section', { cls: 'panel' }, el('h2', { style: 'margin-bottom:.7rem' }, 'مشخصات'), form.node),
-      el('section', { cls: 'panel form' }, el('div', {}, el('h2', {}, mode === 'new' ? 'از کارفرما چه می‌دانید؟' : 'تا امروز چه شده است؟'),
-        el('p', { cls: 'muted small' }, 'هر پرسشی را که جوابش را نمی‌دانید خالی بگذارید و بعداً از «شروع پروژه» کامل کنید.')), questions.fields(mode)),
-      el('button', { cls: 'btn main', onclick: busy(async () => {
-        const project = await api('POST', '/api/projects', { ...form.read(), mode, answers: questions.read() });
+  const form = settingsForm(state, {}, { create: true });
+  const about = questionForm(state), status = questionForm(state), ideas = el('div');
+  let mode = '', step = 0;
+  const pickKeys = (business) => state.questions.map((q) => q.key).filter((k) => BUSINESS.includes(k) === business);
+  if (state.signal) {
+    api('GET', '/api/tracker').then(({ sites }) => {
+      if (sites.length) ideas.replaceChildren(el('p', { cls: 'small muted' }, 'از سایت‌های شما در سئو سیگنال:'), el('div', { cls: 'pills', style: 'margin:.4rem 0 1.2rem' }, sites.map((s) => el('button', { cls: 'pick', onclick: () => form.fill(s) }, el('bdi', {}, s.host), el('span', {}, `${num(s.keywords)} کلمه`)))));
+    }).catch(() => {});
+  }
+  const steps = [
+    { title: 'این پروژه در چه وضعیتی است؟', help: 'پرسش‌ها و مرحله‌های بعدی با این جواب عوض می‌شوند.', body: () => cards(state, mode, (picked) => { mode = picked; form.mode(picked); step = 1; draw(); }) },
+    { title: 'کدام سایت؟', body: () => [ideas, form.node], next: () => api('POST', '/api/projects/check', { ...form.read(), mode }) },
+    { title: 'از کسب‌وکار بگویید', help: 'هرچه را نمی‌دانید خالی بگذارید؛ بعداً از «شروع پروژه» کامل می‌شود.', body: () => el('div', { cls: 'form' }, about.fields(mode, pickKeys(true))) },
+    { get title() { return mode === 'new' ? 'کارفرما چه داده است؟' : 'تا امروز چه شده است؟'; }, help: 'این جواب‌ها در بریف‌ها و گزارش‌ها استفاده می‌شوند.', body: () => el('div', { cls: 'form' }, status.fields(mode, pickKeys(false))),
+      next: async () => {
+        const project = await api('POST', '/api/projects', { ...form.read(), mode, answers: { ...about.read(), ...status.read() } });
         await reload();
         go(project.slug, 'start');
         report(project);
-      }) }, 'ساخت پروژه و دیدن مرحله‌ها'));
+        return true;
+      } },
+  ];
+  const draw = () => {
+    const now = steps[step], last = step === steps.length - 1;
+    root.replaceChildren(el('div', { cls: 'wizard' },
+      el('div', { cls: 'dots', role: 'img', 'aria-label': `گام ${num(step + 1)} از ${num(steps.length)}` }, steps.map((_, n) => el('i', { cls: n <= step ? 'on' : null }))),
+      el('h1', { tabindex: -1 }, now.title), now.help && el('p', { cls: 'muted' }, now.help),
+      el('div', { cls: step ? 'panel' : 'plain' }, now.body()),
+      step > 0 && el('div', { cls: 'row spread' }, el('button', { cls: 'btn', onclick: () => { step -= 1; draw(); } }, 'قبلی'),
+        el('button', { cls: 'btn main', onclick: busy(async () => { if (await now.next?.() === true) return; step += 1; draw(); }) }, last ? 'ساخت پروژه' : 'بعدی'))));
+    scrollTo(0, 0);
+    if (step) root.querySelector('h1').focus();
   };
   draw();
 }

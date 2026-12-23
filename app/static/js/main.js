@@ -1,4 +1,4 @@
-import { api, el, go } from './core.js';
+import { SVG, api, el, go } from './core.js';
 import { dashboard } from './dashboard.js';
 import { data } from './data.js';
 import { keywords } from './keywords.js';
@@ -22,12 +22,22 @@ const parse = () => {
   return { slug, tab: TABS[tab] ? tab : 'start', params: Object.fromEntries(new URLSearchParams(query)) };
 };
 
+// آیکن‌های خطی ۲۰×۲۰ هر بخش
+const ICONS = { start: 'M4 10l4 4 8-9', intake: 'M4 5h12M4 10h12M4 15h7', dashboard: 'M4 16V9m4 7V4m4 12v-5m4 5V7', review: 'M9 4a5 5 0 1 0 0 10A5 5 0 0 0 9 4zm3.6 8.6L17 17', keywords: 'M4 7h12M4 13h12M8 3L6 17M14 3l-2 14', map: 'M3 4h5v4H3zM12 3h5v4h-5zM12 13h5v4h-5zM8 6h4M10 6v9h2', playbooks: 'M4 4h5a1 1 0 0 1 1 1v11a2 2 0 0 0-2-1H4zM16 4h-5a1 1 0 0 0-1 1v11a2 2 0 0 1 2-1h4z', pack: 'M10 3l6 3v8l-6 3-6-3V6zM4 6l6 3 6-3M10 9v8', docs: 'M6 3h6l3 3v11H6zM8.500 10h4M8.500 13h4', data: 'M4 6c0-3 12-3 12 0s-12 3-12 0v8c0 3 12 3 12 0V6', new: 'M10 4v12M4 10h12', connections: 'M8 12l4-4M7 9l-2 2a2.800 2.800 0 0 0 4 4l2-2M13 11l2-2a2.800 2.800 0 0 0-4-4L9 7' };
+const icon = (name) => SVG('svg', { viewBox: '0 0 20 20', class: 'icon', 'aria-hidden': 'true' }, SVG('path', { d: ICONS[name] }));
+const sections = (project, tab, params) => Object.entries(TABS).filter(([key, [, , show]]) => !show || show(project) || key === tab)
+  .map(([key, [title]]) => el('a', { href: `#/${project.slug}/${key}${params.view ? `?${new URLSearchParams({ view: params.view })}` : ''}`, 'aria-current': key === tab ? 'page' : null }, icon(key), title));
+
 function drawSide() {
-  const { slug } = parse();
-  side.replaceChildren(el('div', { cls: 'brand' }, 'SEO Workspace'),
-    el('nav', {}, state.projects.map((p) => el('a', { href: `#/${p.slug}/${home(p)}`, 'aria-current': p.slug === slug ? 'page' : null }, p.name, el('small', {}, p.site_url.replace('sc-domain:', ''))))),
-    el('button', { cls: 'new', onclick: () => { location.hash = '#/new'; } }, 'پروژهٔ تازه'),
-    el('a', { cls: 'conn', href: '#/connections', 'aria-current': slug === 'connections' ? 'page' : null }, 'اتصال‌ها', el('small', {}, `سرچ کنسول: ${state.mcp ? 'تنظیم شده' : 'وصل نیست'}`), el('small', {}, `سئو سیگنال: ${state.signal ? 'تنظیم شده' : 'وصل نیست'}`)));
+  const { slug, tab, params } = parse();
+  const link = (key, title, ...more) => el('a', { cls: 'act', href: `#/${key}`, 'aria-current': slug === key ? 'page' : null }, icon(key), el('span', {}, title, ...more));
+  const menu = el('button', { cls: 'btn menu', 'aria-expanded': 'false', onclick: () => menu.setAttribute('aria-expanded', String(side.classList.toggle('open'))) }, 'پروژه‌ها');
+  side.classList.remove('open');
+  side.replaceChildren(el('div', { cls: 'brand' }, 'SEO Workspace', menu), el('div', { cls: 'drawer' }, link('new', 'پروژهٔ تازه'),
+    el('nav', { 'aria-label': 'پروژه‌ها' }, el('h2', {}, 'پروژه‌ها'), state.projects.map((p) => [
+      el('a', { cls: 'proj', href: `#/${p.slug}/${home(p)}`, 'aria-current': p.slug === slug ? 'true' : null }, p.name, el('small', {}, p.site_url.replace(/^(sc-domain:|https?:\/\/)/, '').replace(/\/$/, ''))),
+      p.slug === slug && el('div', { cls: 'sections' }, sections(p, tab, params))])),
+    link('connections', 'اتصال‌ها', el('small', {}, el('i', { cls: state.mcp ? 'ok' : null }), `سرچ کنسول ${state.mcp ? 'تنظیم شده' : 'وصل نیست'}`), el('small', {}, el('i', { cls: state.signal ? 'ok' : null }), `سئو سیگنال ${state.signal ? 'تنظیم شده' : 'وصل نیست'}`))));
 }
 
 async function render() {
@@ -39,6 +49,7 @@ async function render() {
   }
   drawSide();
   const root = el('div');
+  main.classList.toggle('calm', ['new', 'connections'].includes(slug) || tab === 'start');
   if (slug === 'new' || slug === 'connections') {
     main.replaceChildren(root);
     document.title = 'SEO Workspace';
@@ -46,13 +57,12 @@ async function render() {
   }
   const project = state.projects.find((p) => p.slug === slug);
   const view = params.view ? { view: params.view } : {};
-  const link = (key) => `#/${slug}/${key}${view.view ? `?${new URLSearchParams(view)}` : ''}`;
   document.title = `${project.name} | SEO Workspace`;
   root.append(el('p', { cls: 'muted' }, 'در حال خواندن داده‌ها'));
   main.replaceChildren(
-    el('div', { cls: 'head' }, el('div', {}, el('h1', {}, project.name), el('div', { cls: 'site' }, project.site_url)),
+    el('div', { cls: 'head' }, el('div', {}, el('div', { cls: 'site' }, project.name), el('h1', {}, TABS[tab][0])),
       tab !== 'pack' && el('button', { cls: 'btn pack', onclick: () => go(slug, 'pack', view) }, 'Build Context Pack')),
-    el('nav', { cls: 'tabs', 'aria-label': 'بخش‌های پروژه' }, Object.entries(TABS).filter(([key, [, , show]]) => !show || show(project) || key === tab).map(([key, [title]]) => el('a', { href: link(key), 'aria-current': key === tab ? 'page' : null }, title))), root);
+    el('nav', { cls: 'tabs', 'aria-label': 'بخش‌های پروژه' }, sections(project, tab, params)), root);
   try {
     await TABS[tab][1]({ root, project, state, params, reload });
   } catch (error) {

@@ -1,6 +1,6 @@
-import { ago, api, busy, csv, el, field, go, num, range, table, toast } from './core.js';
+import { ago, api, busy, csv, el, field, go, num, pageLink, range, signed, table, toast } from './core.js';
 
-const SOURCES = { gsc: 'سرچ کنسول', seosignal: 'سئو سیگنال', import: 'ورود دستی', sample: 'ساختگی' };
+const SOURCES = { gsc: 'سرچ کنسول', seosignal: 'سئو سیگنال', tracker: 'پایش سئو سیگنال', import: 'ورود دستی', sample: 'ساختگی' };
 export const act = (slug, action, body) => api('POST', `/api/projects/${slug}/keywords/${action}`, body);
 
 /** جدول انتخابی با سقف نمایش؛ انتخاب با کلید هر ردیف نگه داشته می‌شود. */
@@ -75,6 +75,42 @@ export async function keywords({ root, project, state }) {
       }) }, `${h.seed} (${data.kinds[h.kind]})`))), results]
       : el('div', { cls: 'notice' }, 'سئو سیگنال وصل نیست. ', el('a', { href: '#/connections' }, 'اتصال سئو سیگنال'), ' یا از ورود دستی پایین صفحه استفاده کنید.'));
 
+  // ---------- پروژه‌های پایش در سئو سیگنال ----------
+  const trackerBox = el('section', { cls: 'panel' });
+  const tracker = async (force = false) => {
+    const head = (extra) => el('header', {}, el('div', {}, el('h2', {}, 'پروژه‌های شما در سئو سیگنال'), el('p', { cls: 'muted small' }, 'کلمه‌هایی که در «پایش حضور در گوگل» دنبال می‌کنید. خواندنشان سهمیه مصرف نمی‌کند.')), extra);
+    const refresh = el('button', { cls: 'link small', onclick: busy(() => tracker(true)) }, 'تازه کردن فهرست');
+    let found;
+    try { found = await api('GET', `/api/projects/${slug}/tracker${force ? '?force=1' : ''}`); } catch (error) {
+      return trackerBox.replaceChildren(head(refresh), el('p', { cls: 'down' }, error.message));
+    }
+    const list = el('div'), host = project.site_url.replace(/^(sc-domain:|https?:\/\/)/, '').replace(/\/$/, '');
+    const show = async (p, button) => {
+      const { rows } = await api('GET', `/api/projects/${slug}/tracker/${p.id}`);
+      const chosen = new Set(rows.filter((r) => !r.added).map((r) => r.keyword)), count = el('span', { cls: 'small' });
+      const tell = () => { count.textContent = `${num(chosen.size)} انتخاب‌شده`; };
+      trackerBox.querySelectorAll('.pick').forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
+      list.replaceChildren(el('div', { cls: 'row', style: 'margin:1rem 0 .5rem' }, el('h3', {}, p.name), count, el('button', { cls: 'btn main', onclick: busy(async () => {
+        if (!chosen.size) throw new Error('اول عبارت‌ها را انتخاب کنید.');
+        const r = await act(slug, 'add', { source: 'tracker', items: rows.filter((x) => chosen.has(x.keyword)) });
+        toast(`${num(r.added)} عبارت تازه اضافه شد.`);
+        await bank(); await show(p, button);
+      }) }, 'افزودن به بانک کلمات')),
+      p.host !== host.replace(/^www\./, '').split('/')[0] && el('p', { cls: 'notice' }, 'این کلمه‌ها برای سایت دیگری پایش می‌شوند؛ جایگاه‌ها هم مربوط به همان سایت است.') || '',
+      picker([{ title: 'عبارت', cell: (r) => [r.keyword, r.added && el('span', { cls: 'tag', style: 'margin-inline-start:.4rem' }, 'در بانک')] }, { title: 'جایگاه', n: 1, cell: (r) => num(r.position) }, { title: 'تغییر', n: 1, cell: (r) => el('bdi', { cls: r.change > 0 ? 'up' : r.change < 0 ? 'down' : null }, signed(r.change)) },
+        { title: 'نمایش', n: 1, cell: (r) => num(r.impressions) }, { title: 'صفحه', cell: (r) => (r.page ? pageLink(r.page, r.page) : '–') }], rows, (r) => r.keyword, chosen, tell, 50));
+      tell();
+    };
+    const pills = (items, withHost) => el('div', { cls: 'pills' }, items.map((p) => el('button', { cls: 'pick', 'aria-pressed': 'false', onclick: busy((e) => show(p, e.currentTarget)) }, el('strong', {}, p.name), el('span', {}, `${num(p.keywords)} کلمه`), withHost && el('bdi', {}, p.host))));
+    trackerBox.replaceChildren(head(el('div', { cls: 'row' }, refresh, found.mine.length > 1 && el('button', { cls: 'btn', onclick: busy(async () => {
+      const r = await act(slug, 'tracker', { ids: found.mine.map((p) => p.id) });
+      toast(`${num(r.added)} عبارت تازه از ${num(found.mine.length)} پروژه اضافه شد.`);
+      list.replaceChildren(); await bank();
+    }) }, 'افزودن همهٔ کلمات این سایت'))),
+    found.mine.length ? pills(found.mine) : el('p', { cls: 'muted' }, 'برای دامنهٔ این پروژه چیزی در سئو سیگنال پایش نمی‌شود.'),
+    found.others.length ? el('details', { style: 'margin-top:.8rem' }, el('summary', {}, `پروژه‌های سایت‌های دیگر (${num(found.others.length)})`), pills(found.others, true)) : '', list);
+  };
+
   // ---------- منابع دیگر ----------
   const paste = el('textarea', { rows: 5, 'aria-label': 'فهرست عبارت‌ها', placeholder: 'هر سطر یک عبارت، یا جدول CSV با ستون‌های keyword و volume' });
   const sources = el('div', { cls: 'two' },
@@ -127,5 +163,8 @@ export async function keywords({ root, project, state }) {
       el('button', { cls: 'btn', onclick: busy(async () => { need(); if (!confirm(`${num(chosen.size)} عبارت از بانک حذف شود؟`)) return; await act(slug, 'remove', { keys: [...chosen] }); await bank(); }) }, 'حذف')), list);
   };
   await bank();
-  root.replaceChildren(researchPanel, sources, bankBox);
+  const tracked = state.signal && !project.sample;
+  if (tracked) trackerBox.append(el('p', { cls: 'muted' }, 'در حال خواندن پروژه‌های سئو سیگنال'));
+  root.replaceChildren(researchPanel, tracked ? trackerBox : '', sources, bankBox);
+  if (tracked) tracker();
 }

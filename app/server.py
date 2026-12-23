@@ -31,6 +31,7 @@ import mcp_client  # noqa: E402
 import normalize  # noqa: E402
 import pack_context  # noqa: E402
 import review  # noqa: E402
+import tracker  # noqa: E402
 import workspace as ws  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -126,7 +127,7 @@ def _list(params: dict, name: str) -> list:
 
 KEYWORD_ACTIONS = {
     "research": lambda s, p: keywords.research(s, str(p.get("seed") or ""), str(p.get("kind") or ""), bool(p.get("force"))),
-    "add": lambda s, p: keywords.add(s, _list(p, "items")),
+    "add": lambda s, p: keywords.add(s, _list(p, "items"), "tracker" if p.get("source") == "tracker" else "seosignal"),
     "remove": lambda s, p: keywords.remove(s, _list(p, "keys")),
     "move": lambda s, p: keywords.move(s, _list(p, "keys"), str(p.get("cluster") or "")),
     "gsc": lambda s, p: keywords.from_gsc(s),
@@ -135,6 +136,7 @@ KEYWORD_ACTIONS = {
     "sitemap": lambda s, p: keywords.read_sitemap(s, str(p.get("url") or "")),
     "pagesgsc": lambda s, p: keywords.pages_from_gsc(s),
     "pagestext": lambda s, p: keywords.pages_from_text(s, str(p.get("text") or "")),
+    "tracker": lambda s, p: tracker.add_all(s, _list(p, "ids")),
     "cluster": lambda s, p: keywords.edit_cluster(s, str(p.get("id") or ""), p),
 }
 
@@ -144,6 +146,27 @@ def keyword_action(params, slug, action):
     if action not in KEYWORD_ACTIONS:
         raise ws.WorkspaceError("این کار شناخته نشد.")
     return KEYWORD_ACTIONS[action](slug, params)
+
+
+@route("GET", "/api/tracker")
+def tracked_sites(_):
+    return {"sites": tracker.sites() if mcp_client.configured("seosignal") else []}
+
+
+@route("GET", "/api/projects/([^/]+)/tracker")
+def tracked(params, slug):
+    return tracker.suggest(slug, bool(params.get("force")))
+
+
+@route("GET", "/api/projects/([^/]+)/tracker/([0-9]+)")
+def tracked_rows(_, slug, project_id):
+    return {"rows": tracker.rows(slug, project_id)}
+
+
+@route("POST", "/api/projects/check")
+def check(params):
+    ws.check_new(params)
+    return {"ok": True}
 
 
 @route("POST", "/api/projects")

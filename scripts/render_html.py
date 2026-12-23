@@ -4,11 +4,11 @@ from __future__ import annotations
 import html
 import re
 
-STYLE = """body{font:16px/1.9 Vazirmatn,Tahoma,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1.25rem;color:#17202e}
+STYLE = """body{font:16px/1.9 Vazirmatn,Tahoma,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1.25rem;color:#1d1c16}
 h1{font-size:1.6rem}h2{font-size:1.2rem;margin-top:2.2rem}h3{font-size:1rem}
 .table{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.88rem}
-th,td{border-bottom:1px solid #d5dbe5;padding:.4rem .6rem;text-align:start;vertical-align:top}th{background:#eef1f6}
-code{direction:ltr;unicode-bidi:isolate;font-family:inherit;overflow-wrap:anywhere;color:#2446a6}
+th,td{border-bottom:1px solid #e3e0d6;padding:.4rem .6rem;text-align:start;vertical-align:top}th{background:#f5f3ed}
+code{direction:ltr;unicode-bidi:isolate;font-family:inherit;overflow-wrap:anywhere;color:#5f5b16}
 @media print{body{margin:0;max-width:none}tr{break-inside:avoid}}"""
 
 
