@@ -1,5 +1,6 @@
 import { api, busy, digits, el, go, num, toast } from './core.js';
 import { enter } from './flow.js';
+import { agentCard, apiCards } from './models.js';
 
 export async function start({ root, project, state }) {
   const { mode, steps, plan } = await api('GET', `/api/projects/${project.slug}/workflow`);
@@ -11,7 +12,7 @@ export async function start({ root, project, state }) {
   const resume = mode === 'new' && next && el('section', { cls: 'panel spot' }, el('div', {}, el('p', { cls: 'muted small' }, `مرحلهٔ ${num(at + 1)} از ${num(steps.length)}`), el('h2', {}, next.title), el('p', {}, next.how), next.started && el('p', { cls: 'muted small' }, digits(next.state))),
     el('button', { cls: 'btn main', onclick: () => enter(project.slug, next) }, next.started || at ? 'ادامهٔ کار' : 'شروع'));
   const hello = el('section', { cls: 'hello' }, el('h2', {}, `برای ${project.name} چه کار کنیم؟`),
-    el('div', { cls: 'composer' }, task, el('div', { cls: 'row spread' }, el('span', { cls: 'muted small' }, 'با داده‌های پروژه بسته می‌شود تا در Claude یا Gemini بگذارید.'), el('button', { cls: 'btn main', onclick: send }, 'ساخت بسته'))),
+    el('div', { cls: 'composer' }, task, el('div', { cls: 'row spread' }, el('span', { cls: 'muted small' }, 'با داده‌های پروژه بسته می‌شود تا با Claude، GPT، Gemini یا Antigravity اجرا کنید.'), el('button', { cls: 'btn main', onclick: send }, 'ساخت بسته'))),
     el('div', { cls: 'pills' }, books.map((b) => el('button', { cls: 'pick', title: b.description, onclick: () => go(project.slug, 'pack', { playbook: b.id }) }, b.title))));
   const list = el('ol', { cls: 'steps' }, steps.map((s) => el('li', { cls: s.done ? 'done' : s === next ? 'next' : null },
     el('div', {}, el('strong', {}, s.title), el('p', { cls: 'muted small' }, s.how)),
@@ -30,11 +31,12 @@ const SERVERS = {
 };
 
 export async function connections({ root, state, reload }) {
-  const { result: login } = await api('GET', '/api/login-result').catch(() => ({}));
+  const admin = state.user.role === 'admin';
+  const [{ result: login }, cards, agent] = await Promise.all([admin ? api('GET', '/api/login-result').catch(() => ({})) : {}, admin && apiCards(reload), agentCard(reload)]);
   root.replaceChildren(el('h1', { style: 'margin-bottom:.4rem' }, 'اتصال‌ها'),
-    el('p', { cls: 'muted', style: 'margin-bottom:1rem' }, 'اتصال پیش از ذخیره آزمایش می‌شود. آدرس و کلید فقط روی همین سرور می‌مانند و دیگر در صفحه نمایش داده نمی‌شوند.'),
+    el('p', { cls: 'muted', style: 'margin-bottom:1rem' }, admin ? 'اتصال پیش از ذخیره آزمایش می‌شود. آدرس و کلید فقط روی همین سرور می‌مانند و دیگر در صفحه نمایش داده نمی‌شوند.' : 'سرچ کنسول، سئو سیگنال و کلیدهای API را مدیر وصل می‌کند.'),
     login && el('div', { cls: `notice${login.ok ? '' : ' bad'}`, role: 'status' }, login.ok ? `وارد شدید و اتصال «${SERVERS[login.server].title}» آزمایش و ذخیره شد.` : login.message) || '',
-    el('div', { cls: 'two cards' }, Object.entries(SERVERS).map(([id, s]) => {
+    admin && el('h2', { cls: 'part-title' }, 'داده‌های سئو') || '', admin && el('div', { cls: 'two cards' }, Object.entries(SERVERS).map(([id, s]) => {
       const url = el('input', { type: s.url ? 'url' : 'password', dir: 'ltr', autocomplete: 'off', placeholder: 'https://…', value: s.url || '' });
       const header = el('input', { type: 'password', dir: 'ltr', autocomplete: 'off', placeholder: s.sample });
       const known = state.logins.includes(id);
@@ -56,5 +58,8 @@ export async function connections({ root, state, reload }) {
         el('label', {}, el('span', {}, 'آدرس MCP'), url), s.label && el('label', {}, el('span', {}, s.label), header), status,
         el('div', { cls: 'row' }, el('button', { cls: 'btn main', onclick: connect(false) }, s.action || 'آزمایش و ذخیره'),
           known && !s.action && el('button', { cls: 'btn', onclick: connect(true) }, 'ورود دوباره')));
-    })));
+    })) || '',
+    el('h2', { cls: 'part-title', id: 'models' }, 'مدل‌ها'),
+    el('p', { cls: 'muted', style: 'margin-bottom:1rem' }, 'بدون هیچ‌کدام هم کار می‌کند: متن آماده را کپی و با اشتراک خودتان در Claude، ChatGPT یا Gemini اجرا می‌کنید.', admin && ' با کلید API، جواب همین‌جا ساخته می‌شود؛ فقط وقتی خودتان دکمه را بزنید. همکارها هم با همین کلید اجرا می‌کنند.'),
+    cards || '', el('div', { cls: 'agent' }, agent));
 }

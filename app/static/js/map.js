@@ -1,6 +1,7 @@
 import { api, busy, csv, digits, el, field, go, num, table, toast } from './core.js';
 import { openBrief } from './flow.js';
 import { act } from './keywords.js';
+import { chooser } from './models.js';
 
 const ISSUES = { cannibalization: 'هم‌خوری', intent_mismatch: 'نوع صفحهٔ نامناسب', homepage_targeting: 'صفحهٔ اصلی رتبه دارد', shared_url: 'صفحهٔ مشترک', no_data: 'بدون داده', same_results: 'نتایج مشترک' };
 const PRIORITY = { 3: 'بالا', 2: 'متوسط', 1: 'کم' };
@@ -149,7 +150,7 @@ export async function map({ root, project, state, params }) {
   const tidyUp = open > 0 && clusters.length > 3 && el('section', { cls: 'panel tidy' }, el('h2', {}, 'پیش از تأیید، خوشه‌ها را مرتب کنید'),
     el('p', { cls: 'muted small' }, `${num(total)} عبارت در ${num(clusters.length)} خوشه است و ${num(single)} خوشه فقط یک عبارت دارد. ابزار ${['واژه‌ها', seen && 'صفحه‌های سرچ کنسول', joined && 'صفحه‌های رقبا'].filter(Boolean).join(' و ')} را مقایسه می‌کند، ولی معنی را نمی‌فهمد.`),
     el('div', { cls: 'two' },
-      el('div', {}, el('h3', {}, 'با Claude (پیشنهاد ما)'), el('p', { cls: 'small' }, 'هم‌معنی‌ها را یکی می‌کند و بی‌ربط‌ها را کنار می‌گذارد. جدول جوابش را که برگردانید، همین کیورد مپ اصلاح می‌شود.'), el('button', { cls: 'btn pack', onclick: review }, 'بازبینی با Claude')),
+      el('div', {}, el('h3', {}, 'با مدل زبانی (پیشنهاد ما)'), el('p', { cls: 'small' }, 'هم‌معنی‌ها را یکی می‌کند و بی‌ربط‌ها را کنار می‌گذارد. جدول جوابش را که برگردانید، همین کیورد مپ اصلاح می‌شود.'), chooser('بازبینی', review)),
       el('div', {}, el('h3', {}, 'دستی'), el('p', { cls: 'small' }, 'در جدول پایین چند خوشه را تیک بزنید و «یکی کردن» یا «حذف از بانک» را بزنید. برای دیدن یا جدا کردن عبارت‌ها روی نام خوشه بزنید.'))));
   const junk = data.junk.length > 0 && el('section', { cls: 'notice' }, el('p', {}, el('strong', {}, `${num(data.junk.length)} عبارت بی‌ربط کنار گذاشته شد: `), data.junk.slice(0, 12).map((k) => k.keyword).join('، '), data.junk.length > 12 && ` و ${num(data.junk.length - 12)} مورد دیگر`),
     el('div', { cls: 'row', style: 'margin-top:.5rem' }, el('button', { cls: 'btn', onclick: busy(async () => { const r = await act(slug, 'remove', { keys: data.junk.map((k) => k.key) }); toast(`${num(r.removed)} عبارت حذف شد.`); await again(); }) }, 'حذف از بانک'),
@@ -158,6 +159,6 @@ export async function map({ root, project, state, params }) {
     el('header', {}, el('div', {}, el('h2', {}, 'کیورد مپ'), el('p', { cls: 'muted small' }, `${num(clusters.length)} خوشه، ${num(fresh)} صفحهٔ تازهٔ پیشنهادی${issues.length ? `، ${num(issues.length)} تصمیم باز` : ''}.`)),
       el('div', { cls: 'row' }, el('button', { cls: 'link small', onclick: () => csv('keyword-map', MAP_CSV, visible()) }, 'خروجی keyword-map.csv'),
         issues.length > 0 && el('button', { cls: 'link small', onclick: () => csv('map-issues', issueCsv, issues) }, 'خروجی map-issues.csv'),
-        !tidyUp && el('button', { cls: 'btn pack', onclick: review }, 'بازبینی با Claude'), approve)),
+        !tidyUp && el('button', { cls: 'btn pack', onclick: review }, 'بازبینی با مدل'), approve)),
     el('div', { cls: 'row inline', style: 'margin-bottom:.7rem' }, text, section, works && work, status, order), tools, box), pages);
 }

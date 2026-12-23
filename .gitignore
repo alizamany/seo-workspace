@@ -9,3 +9,4 @@ projects/*
 .connections.json*
 .users.json*
 .sessions.json*
+.models.json*

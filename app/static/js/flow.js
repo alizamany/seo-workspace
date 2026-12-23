@@ -57,7 +57,7 @@ export async function guide({ project, tab, params }) {
     head.replaceChildren(
       el('nav', { 'aria-label': 'مرحله‌های پروژه' }, el('ol', { cls: 'rail' }, steps.map((s) => el('li', { cls: [s.done && 'done', s === now && 'now'].filter(Boolean).join(' ') || null },
         el('a', { href: link(...place(slug, s)), title: s.title, 'aria-label': `${s.title}${s.done ? '، انجام شد' : ''}`, 'aria-current': s === now ? 'step' : null }, el('span', {}, s.short)))))),
-      el('div', { cls: 'site' }, `${project.name}، مرحلهٔ ${num(at + 1)} از ${num(steps.length)}`), el('h1', {}, flow.brief ? `بریف «${flow.brief.name}»` : now.title), el('p', { cls: 'how' }, flow.brief ? 'متن آماده را به Claude یا Gemini بدهید و جوابش را همین‌جا ذخیره کنید؛ بعد سراغ بریف بعدی بروید.' : now.how),
+      el('div', { cls: 'site' }, `${project.name}، مرحلهٔ ${num(at + 1)} از ${num(steps.length)}`), el('h1', {}, flow.brief ? `بریف «${flow.brief.name}»` : now.title), el('p', { cls: 'how' }, flow.brief ? 'مدل را انتخاب کنید، بریف را بسازید و جواب را همین‌جا ذخیره کنید؛ بعد سراغ بریف بعدی بروید.' : now.how),
       needed ? el('div', { cls: 'notice' }, 'این مرحله از بانک کلمات ساخته می‌شود و بانک هنوز خالی است. ', el('button', { cls: 'link', onclick: () => enter(slug, needed) }, `رفتن به ${needed.title}`)) : '');
 
     const move = async () => {

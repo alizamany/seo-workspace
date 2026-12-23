@@ -24,17 +24,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import fetch  # noqa: E402
 import actions  # noqa: E402
+import agent  # noqa: E402
 import answers  # noqa: E402
 import auto  # noqa: E402
 import intake  # noqa: E402
 import keywords  # noqa: E402
 import mcp_client  # noqa: E402
+import models  # noqa: E402
 import oauth  # noqa: E402
 import normalize  # noqa: E402
 import pack_context  # noqa: E402
 import review  # noqa: E402
 import reportage  # noqa: E402
+import runs  # noqa: E402
 import structure  # noqa: E402
+import tasks  # noqa: E402
 import tracker  # noqa: E402
 import users  # noqa: E402
 import workspace as ws  # noqa: E402
@@ -85,7 +89,8 @@ def state(_):
     return {"user": REQUEST.user, "projects": mine(ws.list_projects()), "playbooks": books, "sections": pack_context.SECTIONS,
             "default_sections": pack_context.DEFAULT_SECTIONS, "jobs": fetch.JOBS, "keyword_jobs": fetch.KEYWORD_JOBS,
             "mcp": mcp_client.configured(), "signal": mcp_client.configured("seosignal"), "triboon": mcp_client.configured("triboon"), "logins": [k for k, v in ws.connections().items() if v.get("grant")], "languages": ws.LANGUAGES,
-            "gsc_sections": sorted(pack_context.GSC_ONLY), "scoped_sections": pack_context.SCOPED_SECTIONS, "modes": ws.MODES, "questions": intake.questions()}
+            "gsc_sections": sorted(pack_context.GSC_ONLY), "scoped_sections": pack_context.SCOPED_SECTIONS, "modes": ws.MODES, "questions": intake.questions(),
+            "models": models.connected(), "agent": bool(users.keys(REQUEST.user["username"]))}
 
 
 @route("GET", "/api/sites", "admin")
@@ -99,6 +104,32 @@ def connect(params, server):
         return {"sites": mcp_client.connect(server, str(params.get("url") or ""), str(params.get("header") or ""))}
     except mcp_client.LoginNeeded as need:
         return {"login": oauth.begin(server, need.url, need.challenge, f"{REQUEST.base}/oauth/callback")}
+
+
+@route("GET", "/api/models", "admin")
+def model_list(_):
+    return models.listing()
+
+
+@route("POST", "/api/models/(claude|openai|gemini)", "admin")
+def model_change(params, provider):
+    if params.get("off"):
+        return models.disconnect(provider)
+    if params.get("model"):
+        return models.choose(provider, str(params["model"]))
+    return models.connect(provider, str(params.get("key") or ""))
+
+
+@route("GET", "/api/keys")
+def key_list(_):
+    """کلیدهای خود کاربر برای وصل شدن Antigravity به /mcp."""
+    return {"url": f"{REQUEST.base}/mcp", "keys": users.keys(REQUEST.user["username"])}
+
+
+@route("POST", "/api/keys/(add|drop)")
+def key_change(params, action):
+    name = REQUEST.user["username"]
+    return {"token": users.add_key(name)} if action == "add" else users.drop_key(name, str(params.get("id") or ""))
 
 
 @route("GET", "/api/login-result", "admin")
@@ -334,10 +365,21 @@ def kept_answers(params, slug):
 def keep_answer(params, slug, action):
     if action == "remove":
         return answers.remove(slug, str(params.get("id") or ""))
-    kept = answers.add(slug, *(str(params.get(k) or "") for k in ("playbook", "subject", "text")))
-    if params.get("cluster") and params.get("playbook") in pack_context.BRIEFS:
-        keywords.mark_brief(slug, str(params["cluster"]))
-    return kept
+    return tasks.keep(slug, *(str(params.get(k) or "") for k in ("playbook", "subject", "text", "cluster")))
+
+
+@route("GET", "/api/projects/([^/]+)/runs")
+def run_list(params, slug):
+    return {"runs": runs.view(slug, str(params.get("playbook") or ""))}
+
+
+@route("POST", "/api/projects/([^/]+)/runs/(start|stop|drop|imported)")
+def run_change(params, slug, action):
+    """start بسته را با API مدل اجرا می‌کند و هزینه دارد؛ فقط با کلیک کاربر صدا زده می‌شود."""
+    if action != "start":
+        return runs.change(slug, action, str(params.get("id") or ""))
+    text = pack_context.build_pack(slug, params)["markdown"]
+    return runs.start(slug, str(params.get("provider") or ""), text, *(str(params.get(k) or "") for k in ("playbook", "subject", "cluster")))
 
 
 @route("GET", "/api/projects/([^/]+)/tracker")
@@ -450,6 +492,8 @@ class Handler(BaseHTTPRequestHandler):
             if not self.trusted(method):
                 return self.reply(403, {"error": "درخواست از خارج از برنامه رد شد."})
             self.extra = {}
+            if parts.path == "/mcp":
+                return self.agent(method)
             REQUEST.base, REQUEST.token, REQUEST.ip, REQUEST.set_session = self.base(), self.token(), self.address(), self.set_session
             user = REQUEST.user = users.who(REQUEST.token) if getattr(self.server, "login", False) else users.LOCAL
             query = {k: v[0] for k, v in parse_qs(parts.query).items()} if method == "GET" else {}
@@ -484,6 +528,21 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Host") not in hosts | public or (origin and origin not in origins):
             return False
         return method == "GET" or self.headers.get("Content-Type", "").startswith("application/json")
+
+    def agent(self, method: str) -> None:
+        """MCP برای برنامه‌ها، فقط با کلید؛ کوکی مرورگر اینجا پذیرفته نمی‌شود."""
+        kind, _, token = (self.headers.get("Authorization") or "").partition(" ")
+        user = users.who_key(token.strip(), getattr(self.server, "login", False)) if kind.lower() == "bearer" and token else None
+        if not user:
+            self.extra["WWW-Authenticate"] = "Bearer"
+            return self.reply(401, {"error": "کلید اتصال درست نیست یا باطل شده است."})
+        if users.RANK[user["role"]] < users.RANK["editor"]:
+            return self.reply(403, {"error": "نقش شما اجازهٔ این کار را ندارد."})
+        if method != "POST":
+            self.extra["Allow"] = "POST"
+            return self.reply(405, {"error": "فقط POST."})
+        answer = agent.handle(self.body(), user)
+        return self.reply(200, answer) if answer else self.send(202, b"", MIME[".txt"])
 
     def refusal(self, user: dict | None, role: str, slug: str, path: str) -> tuple | None:
         if not user:

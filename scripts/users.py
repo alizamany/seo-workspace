@@ -22,6 +22,7 @@ RANK = {"viewer": 0, "editor": 1, "admin": 2}
 MIN_PASSWORD = 10
 SESSION_DAYS = 30
 INVITE_DAYS, RESET_DAYS = 7, 1
+KEY_DAYS, MAX_KEYS = 90, 10  # کلید برنامه‌ها بعد از ۹۰ روز بی‌استفاده باطل می‌شود
 MAX_FAILS, FAIL_WINDOW = 10, 900
 LOCAL = {"username": "", "name": "", "role": "admin", "projects": ["*"], "must_change": False}  # اجرای لوکال بدون ورود
 _lock = threading.RLock()
@@ -208,6 +209,9 @@ def change(username: str, given: dict, token: str = "") -> dict:
         for link in data["links"].values():
             if link.get("user") == username:
                 link["user"] = fresh
+        for key in data.get("keys", {}).values():
+            if key["user"] == username:
+                key["user"] = fresh
         _save(data)
         sessions = _sessions()
         for session in sessions.values():
@@ -217,6 +221,55 @@ def change(username: str, given: dict, token: str = "") -> dict:
         if secret:
             _close_sessions(fresh, keep=token)
         return public(fresh, user)
+
+
+# ---------- کلید برنامه‌ها (Antigravity) ----------
+
+def _live(data: dict) -> dict:
+    return {k: v for k, v in data.get("keys", {}).items() if (v["used"] or v["at"]) > time.time() - KEY_DAYS * 86400}
+
+
+def keys(username: str) -> list[dict]:
+    return [{"id": k[:16], "at": v["at"], "used": v["used"]} for k, v in _live(_users()).items() if v["user"] == username]
+
+
+def add_key(username: str) -> str:
+    """کلید فقط همین یک بار برگردانده می‌شود و فقط هش آن می‌ماند."""
+    token = "sw_" + secrets.token_urlsafe(32)
+    with _lock:
+        data = _users()
+        data["keys"] = _live(data)
+        if sum(v["user"] == username for v in data["keys"].values()) >= MAX_KEYS:
+            raise ws.WorkspaceError("تعداد کلیدها زیاد است؛ یکی از قبلی‌ها را باطل کنید.")
+        data["keys"][_digest(token)] = {"user": username, "at": time.time(), "used": 0}
+        _save(data)
+    return token
+
+
+def drop_key(username: str, key: str) -> dict:
+    with _lock:
+        data = _users()
+        data["keys"] = {k: v for k, v in data.get("keys", {}).items() if not (v["user"] == username and len(key) == 16 and k.startswith(key))}
+        _save(data)
+        return {"ok": True}
+
+
+def who_key(token: str, login: bool) -> dict | None:
+    """صاحب کلید با نقش و پروژه‌های همین حالا؛ حذف یا محدود کردن کاربر فوراً روی کلیدش هم اثر دارد."""
+    digest, data = _digest(token), _users()
+    entry = _live(data).get(digest)
+    if not entry:
+        return None
+    user = data["users"].get(entry["user"]) if login else LOCAL
+    if not user or user.get("must_change"):
+        return None
+    if time.time() - entry["used"] > 3600:
+        with _lock:
+            data = _users()
+            if digest in data.get("keys", {}):
+                data["keys"][digest]["used"] = time.time()
+                _save(data)
+    return public(entry["user"], user)
 
 
 # ---------- مدیریت کاربران ----------
@@ -284,6 +337,7 @@ def use_link(token: str, given: dict) -> str:
             data["users"][username] = {"name": str(given.get("name") or "").strip()[:80], **secret, "role": link["role"], "projects": link["projects"], "created": int(time.time())}
         elif username in data["users"]:
             data["users"][username].update(secret, must_change=False)
+            data["keys"] = {k: v for k, v in data.get("keys", {}).items() if v["user"] != username}  # شاید حساب لو رفته باشد
             _close_sessions(username)
         else:
             raise Denied("این حساب دیگر وجود ندارد.")
@@ -310,6 +364,7 @@ def remove(username: str) -> dict:
             raise ws.WorkspaceError("این کاربر پیدا نشد.")
         _keep_admin(data)
         data["links"] = {k: v for k, v in data["links"].items() if v.get("user") != username}
+        data["keys"] = {k: v for k, v in data.get("keys", {}).items() if v["user"] != username}
         _save(data)
         _close_sessions(username)
         return {"ok": True}

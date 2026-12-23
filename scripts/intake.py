@@ -173,7 +173,7 @@ def workflow(slug: str) -> dict:
     if project["mode"] == "new":
         steps = [
             context,
-            step("seeds", "عبارت‌های بذر", "پیدا کردن عبارت‌های بذر", "Claude یا Gemini از روی اطلاعات کارفرما فهرست اولیهٔ کلمات را می‌سازد؛ جوابش را همین‌جا وارد کنید.", "pack",
+            step("seeds", "عبارت‌های بذر", "پیدا کردن عبارت‌های بذر", "مدل زبانی از روی اطلاعات کارفرما فهرست اولیهٔ کلمات را می‌سازد؛ جدولش را همین‌جا وارد کنید.", "pack",
                  total or made("seed-ideas"), total, f"{total} عبارت در بانک کلمات" if total else "جواب مدل ذخیره شده" if made("seed-ideas") else "هنوز عبارتی وارد نشده", "seed-ideas"),
             step("keywords", "تحقیق کلمه", "تحقیق کلمات کلیدی", "برای عبارت‌های بذر جست‌وجو کنید و عبارت‌های مناسب را به بانک اضافه کنید؛ برای بقیه حجم بگیرید.", "keywords",
                  total and (searches or volumes), total, counted + (f"، {searches} جست‌وجو" if searches else "")),

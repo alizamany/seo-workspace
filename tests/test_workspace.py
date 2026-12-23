@@ -24,6 +24,7 @@ os.environ["SEO_WORKSPACE_ROOT"] = str(TMP)
 sys.path[:0] = [str(REPO / "scripts"), str(REPO / "app")]
 
 import actions  # noqa: E402
+import agent  # noqa: E402
 import answers  # noqa: E402
 import auto  # noqa: E402
 import clusters  # noqa: E402
@@ -31,6 +32,7 @@ import fetch  # noqa: E402
 import intake  # noqa: E402
 import keywords as kw  # noqa: E402
 import mcp_client  # noqa: E402
+import models  # noqa: E402
 import normalize as nz  # noqa: E402
 import oauth  # noqa: E402
 import onpage  # noqa: E402
@@ -39,6 +41,7 @@ import render_html  # noqa: E402
 import reportage  # noqa: E402
 import structure  # noqa: E402
 import review  # noqa: E402
+import runs  # noqa: E402
 import server  # noqa: E402
 import tracker  # noqa: E402
 import users  # noqa: E402
@@ -1131,6 +1134,266 @@ class Actions(unittest.TestCase):
         data = {"daily": {"current": days(20, 10)}, "totals": {"current": {"clicks": 700}, "previous": {"clicks": 1000}}, "pages": {"losers": []}, "project": {"site_url": SITE}}
         self.assertEqual(len(auto.alerts(data)), 2)
         self.assertEqual(auto.alerts({**data, "daily": {"current": days(2, 0)}, "totals": {"current": {"clicks": 7}, "previous": {"clicks": 20}}}), [])
+
+
+class FakeModels(BaseHTTPRequestHandler):
+    """هر سه API با همان شکل پاسخ واقعی؛ answer متن جواب و how نوع پایان را تعیین می‌کند."""
+    answer, how, seen = "", "ok", []
+    KEY = "test-key-0000000000"
+
+    def do_GET(self):
+        if self.KEY not in (self.headers.get("x-api-key"), self.headers.get("x-goog-api-key"), (self.headers.get("Authorization") or "")[7:]):
+            return self.out(401, json.dumps({"error": {"message": f"Incorrect API key provided: {self.KEY}"}}))
+        lists = {"/claude": {"data": [{"id": "claude-opus-5-6", "display_name": "Claude Opus 5.6", "max_tokens": 128000}, {"id": "claude-haiku-4-5", "display_name": "Claude Haiku 4.5", "max_tokens": 32000}]},
+                 "/openai": {"data": [{"id": i, "created": n} for n, i in enumerate(("gpt-6-luna", "gpt-6.3-astra", "gpt-5-2025-08-07", "gpt-image-2", "text-embedding-3-small", "gpt-7-new"))]},
+                 "/gemini": {"models": [{"name": f"models/{i}", "displayName": i, "outputTokenLimit": 65536, "supportedGenerationMethods": m} for i, m in (
+                     ("gemini-3.8-flash", ["generateContent"]), ("gemini-flash-latest", ["generateContent"]), ("gemini-embedding-2", ["embedContent"]), ("gemini-3.8-flash-tts", ["generateContent"]))]}}
+        return self.out(200, json.dumps(lists["/" + self.path.split("/")[1]]))
+
+    def do_POST(self):
+        body, name = json.loads(self.rfile.read(int(self.headers["Content-Length"]))), self.path.split("/")[1]
+        self.seen.append((name, self.path, body, dict(self.headers)))
+        how, half = self.how, len(self.answer) // 2
+        parts = [self.answer[:half], self.answer[half:]] if how == "ok" else [self.answer[:half]]
+        if how == "quota":
+            return self.out(429, json.dumps({"error": {"code": "insufficient_quota", "message": "You exceeded your current quota, please check your plan and billing details."}}))
+        if name == "claude":
+            events = [{"type": "message_start", "message": {"usage": {"input_tokens": 90, "cache_read_input_tokens": 10}}}, {"type": "ping"}, {"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "پنهان"}},
+                      *({"type": "content_block_delta", "delta": {"type": "text_delta", "text": t}} for t in parts)]
+            end = {"ok": "end_turn", "cut": "max_tokens", "refused": "refusal"}.get(how)
+            events += [{"type": "message_delta", "delta": {"stop_reason": end}, "usage": {"output_tokens": 50}}, {"type": "message_stop"}] if end else []
+        elif name == "openai":
+            events = [{"type": "response.created", "response": {}}, *({"type": "response.output_text.delta", "delta": t} for t in parts)]
+            events += {"ok": [{"type": "response.completed", "response": {"usage": {"input_tokens": 100, "output_tokens": 50}}}], "cut": [{"type": "response.incomplete", "response": {"incomplete_details": {"reason": "max_output_tokens"}, "usage": None}}],
+                       "refused": [{"type": "response.refusal.delta", "delta": "no"}, {"type": "response.completed", "response": {}}]}.get(how, [])
+        else:
+            events = [{"candidates": [{"content": {"parts": [{"text": "پنهان", "thought": True}, {"text": t}]}}]} for t in parts]
+            events += {"refused": [{"promptFeedback": {"blockReason": "SAFETY"}}]}.get(how) or [{"candidates": [{"finishReason": {"ok": "STOP", "cut": "MAX_TOKENS"}[how]}], "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 40, "thoughtsTokenCount": 10}}] if how != "drop" else []
+        return self.out(200, "".join(f"data: {json.dumps(e, ensure_ascii=False)}\r\n\r\n" for e in events), "text/event-stream")
+
+    def out(self, status, text, mime="application/json"):
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.end_headers()
+        self.wfile.write(text.encode())
+
+    def log_message(self, *_):
+        pass
+
+
+class Models(unittest.TestCase):
+    TABLE = "## منو\n\nمتن\n\n| keyword | page_title | section | target_url | parent_url | wave |\n|---|---|---|---|---|---|\n| چادر کوه | چادر | دسته | /tent/ | / | 1 |\n| کیسه خواب | کیسه خواب | دسته | /sleeping-bag/ | / | 2 |"
+
+    def setUp(self):
+        shutil.rmtree(TMP / "projects/fresh", ignore_errors=True)
+        ws.create_project({"slug": "fresh", "name": "تازه", "site_url": "https://fresh.example/", "language": "fa", "mode": "new", "gsc": "no"})
+        kw.import_text("fresh", "keyword,volume\nچادر کوه,900\nکیسه خواب,700")
+        self.fake, base = serve(FakeModels)
+        saved = {p: s["base"] for p, s in models.PROVIDERS.items()}
+        for p, s in models.PROVIDERS.items():
+            s["base"] = f"{base}/{p}"
+        FakeModels.answer, FakeModels.how, FakeModels.seen = self.TABLE, "ok", []
+
+        def clean():
+            self.fake.shutdown()
+            self.fake.server_close()
+            for p, b in saved.items():
+                models.PROVIDERS[p]["base"] = b
+            (TMP / ".models.json").unlink(missing_ok=True)
+            runs._runs.clear()
+            shutil.rmtree(TMP / "projects/fresh", ignore_errors=True)
+        self.addCleanup(clean)
+
+    def finish(self, run):
+        for _ in range(200):
+            now = next(r for r in runs.view("fresh", run["playbook"]) if r["id"] == run["id"])
+            if now["status"] != "running":
+                return now
+            threading.Event().wait(0.02)
+        raise AssertionError("اجرا تمام نشد")
+
+    def test_keys_are_checked_first_and_never_shown(self):
+        with self.assertRaisesRegex(ws.WorkspaceError, "درست نیست") as wrong:
+            models.connect("openai", "wrong-key-0000000000")
+        self.assertNotIn(FakeModels.KEY, str(wrong.exception))
+        for bad in ("", "short", "with space 000000000", "line\nbreak-000000000"):
+            with self.assertRaises(ws.WorkspaceError):
+                models.connect("claude", bad)
+        self.assertEqual(models.connected(), {})
+        for provider in models.PROVIDERS:
+            models.connect(provider, f" {FakeModels.KEY} ")
+        found = models.listing()
+        self.assertEqual({p: [m["id"] for m in f["models"]] for p, f in found.items()},
+                         {"claude": ["claude-opus-5-6", "claude-haiku-4-5"], "openai": ["gpt-7-new", "gpt-6.3-astra", "gpt-6-luna"], "gemini": ["gemini-flash-latest", "gemini-3.8-flash"]})
+        self.assertEqual({p: f["model"] for p, f in found.items()}, {"claude": "claude-opus-5-6", "openai": "gpt-6.3-astra", "gemini": "gemini-flash-latest"})
+        self.assertNotIn(FakeModels.KEY, json.dumps([found, models.connected()]))
+        self.assertEqual((TMP / ".models.json").stat().st_mode & 0o777, 0o600)
+        models.choose("openai", "gpt-6-luna")
+        models.connect("openai", FakeModels.KEY)  # کلید تازه مدل انتخاب‌شده را عوض نمی‌کند
+        self.assertEqual(models.connected()["openai"]["model"], "gpt-6-luna")
+        with self.assertRaises(ws.WorkspaceError):
+            models.choose("openai", "gpt-image-2")
+        models.disconnect("openai")
+        self.assertNotIn("openai", models.connected())
+
+    def test_every_provider_answers_and_the_answer_is_kept(self):
+        for provider in models.PROVIDERS:
+            models.connect(provider, FakeModels.KEY)
+            done = self.finish(runs.start("fresh", provider, "متن بسته", "site-structure", ""))
+            self.assertEqual((done["status"], done["usage"], done["chars"]), ("done", [100, 50], len(self.TABLE)), provider)
+            self.assertEqual(answers.load("fresh")[0]["text"], self.TABLE)
+            self.assertEqual(answers.load("fresh")[0]["id"], done["answer"])
+        self.assertFalse(structure.load("fresh")["imported_at"])  # جدول فقط با کلیک کاربر وارد می‌شود
+        claude, openai, gemini = FakeModels.seen
+        self.assertEqual((claude[2]["max_tokens"], claude[2]["fallbacks"], claude[3]["Anthropic-Beta"]), (64000, "default", "server-side-fallback-2026-07-01"))
+        self.assertEqual((openai[2]["store"], openai[2]["input"], openai[1]), (False, "متن بسته", "/openai/responses"))
+        self.assertEqual((gemini[1], gemini[2]["generationConfig"]), ("/gemini/models/gemini-flash-latest:streamGenerateContent?alt=sse", {"maxOutputTokens": 65536}))
+        models.choose("claude", "claude-haiku-4-5")
+        self.finish(runs.start("fresh", "claude", "متن", "site-structure", ""))
+        self.assertEqual(("fallbacks" in FakeModels.seen[-1][2], FakeModels.seen[-1][2]["max_tokens"]), (False, 32000))
+
+    def test_incomplete_answers_are_shown_but_not_saved(self):
+        for provider in models.PROVIDERS:
+            models.connect(provider, FakeModels.KEY)
+            for how, status, word in (("cut", "cut", "سقف طول"), ("drop", "cut", "قطع شد"), ("refused", "failed", "جواب نداد"), ("quota", "failed", "اعتبار")):
+                FakeModels.how = how
+                done = self.finish(runs.start("fresh", provider, "متن", "site-structure", ""))
+                self.assertEqual((done["status"], bool(done["text"])), (status, status == "cut"), (provider, how))
+                self.assertIn(word, done["message"])
+        self.assertEqual(answers.load("fresh"), [])
+
+    def test_a_second_click_does_not_pay_twice(self):
+        models.connect("openai", FakeModels.KEY)
+        gate, ask = threading.Event(), models.ask
+        models.ask = lambda *a: (gate.wait(5), (yield from ask(*a)))
+        try:
+            first = runs.start("fresh", "openai", "متن", "site-structure", "")
+            self.assertEqual(runs.start("fresh", "openai", "متن", "site-structure", "")["id"], first["id"])
+            others = [runs.start("fresh", "openai", "متن", "brief", s) for s in ("الف", "ب")]
+            with self.assertRaises(ws.WorkspaceError):
+                runs.start("fresh", "openai", "متن", "brief", "پ")
+            runs.change("fresh", "stop", others[0]["id"])
+            with self.assertRaises(ws.WorkspaceError):
+                runs.change("sample-site", "stop", first["id"])
+        finally:
+            gate.set()
+        self.assertEqual([self.finish(r)["status"] for r in (first, *others)], ["done", "stopped", "done"])
+        models.ask = ask
+        self.assertEqual(len(FakeModels.seen), 3)
+
+    def test_region_and_unknown_errors_are_explained(self):
+        explain = lambda s, e, p="openai": models._problem(p, s, json.dumps(e).encode(), "secret-key-1")  # noqa: E731
+        self.assertIn("از کشوری", explain(403, {"error": {"code": "unsupported_country_region_territory", "message": "Country, region, or territory not supported"}}))
+        self.assertIn("از کشوری", explain(400, [{"error": {"message": "User location is not supported for the API use."}}], "gemini"))
+        self.assertIn("سقف درخواست", explain(429, {"error": {"status": "RESOURCE_EXHAUSTED", "message": "You exceeded your current quota, please check your plan and billing details."}}, "gemini"))
+        text = explain(400, {"error": {"message": "Bad field for secret-key-1"}})
+        self.assertIn("Bad field", text)
+        self.assertNotIn("secret-key-1", text)
+        self.assertIn("الان جواب نمی‌دهد", models._problem("claude", 529, b"<html>"))
+
+    def test_routes_run_a_pack_and_guard_roles(self):
+        shutil.rmtree(TMP / "projects/other", ignore_errors=True)
+        ws.create_project({"slug": "other", "name": "دیگر", "site_url": "https://other.example/", "language": "fa", "mode": "new", "gsc": "no"})
+        self.addCleanup(shutil.rmtree, TMP / "projects/other", True)
+        self.addCleanup(lambda: [(TMP / n).unlink(missing_ok=True) for n in (".users.json", ".sessions.json")])
+        for n in (".users.json", ".sessions.json"):
+            (TMP / n).unlink(missing_ok=True)
+        users.ensure_first("server-password-1")
+        users.change("admin", {"username": "boss", "password": "my-own-password-9"})
+        ed = users.use_link(users.invite("editor", ["fresh"]), {"username": "edi", "password": "my-own-password-8"})
+        view = users.use_link(users.invite("viewer", ["fresh"]), {"username": "vio", "password": "my-own-password-7"})
+        admin = users.login("boss", "my-own-password-9")
+        httpd, url = serve(server.Handler)
+        httpd.login = True
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+
+        def call(method, path, body=None, cookie="", bearer="", **headers):
+            request = urllib.request.Request(url + path, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json", **({"Cookie": f"sid={cookie}"} if cookie else {}), **({"Authorization": f"Bearer {bearer}"} if bearer else {}), **headers}, method=method)
+            try:
+                with urllib.request.urlopen(request) as response:
+                    return response.status, json.loads(response.read() or b"null")
+            except urllib.error.HTTPError as exc:
+                with exc:
+                    return exc.code, json.loads(exc.read() or b"null")
+
+        # ---- کلید API فقط با مدیر
+        for who in (ed, view, ""):
+            self.assertIn(call("POST", "/api/models/openai", {"key": FakeModels.KEY}, who)[0], (401, 403))
+            self.assertIn(call("GET", "/api/models", None, who)[0], (401, 403))
+        self.assertEqual(call("POST", "/api/models/openai", {"key": FakeModels.KEY}, admin)[1]["model"], "gpt-6.3-astra")
+        status, state = call("GET", "/api/state", None, ed)
+        self.assertEqual(state["models"], {"openai": {"model": "gpt-6.3-astra", "name": "gpt-6.3-astra"}})
+        self.assertNotIn(FakeModels.KEY, json.dumps(state))
+        start = {"provider": "openai", "playbook": "site-structure", "subject": ""}
+        self.assertEqual([call("POST", f"/api/projects/{s}/runs/start", start, c)[0] for s, c in (("fresh", view), ("other", ed))], [403, 403])
+        self.assertEqual(call("POST", "/api/projects/fresh/runs/start", {**start, "provider": "gemini"}, ed)[0], 400)
+        status, run = call("POST", "/api/projects/fresh/runs/start", start, ed)
+        self.assertEqual((status, self.finish(run)["status"]), (200, "done"))
+        self.assertIn("کیورد مپ", FakeModels.seen[-1][2]["input"])
+        self.assertEqual(call("GET", "/api/projects/fresh/runs?playbook=site-structure", None, ed)[1]["runs"][0]["id"], run["id"])
+
+        # ---- MCP برای Antigravity
+        rpc = lambda method, params=None, **k: call("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}, **k)  # noqa: E731
+        self.assertEqual([rpc("tools/list", **k)[0] for k in ({}, {"cookie": admin}, {"bearer": "sw_wrong"})], [401, 401, 401])
+        self.assertEqual(call("POST", "/api/keys/add", {}, view)[0], 403)
+        key = call("POST", "/api/keys/add", {}, ed)[1]["token"]
+        self.assertNotIn(key, (TMP / ".users.json").read_text("utf-8"))
+        self.assertEqual(rpc("initialize", {"protocolVersion": "2025-06-18"}, bearer=key)[1]["result"]["protocolVersion"], "2025-06-18")
+        self.assertEqual(rpc("initialize", {"protocolVersion": "2099-01-01"}, bearer=key)[1]["result"]["protocolVersion"], agent.VERSIONS[0])
+        self.assertEqual(call("POST", "/mcp", {"jsonrpc": "2.0", "method": "notifications/initialized"}, bearer=key), (202, None))
+        self.assertEqual(call("GET", "/mcp", bearer=key)[0], 405)
+        self.assertEqual(rpc("tools/list", bearer=key, Origin="https://evil.example")[0], 403)
+        self.assertEqual(call("GET", "/api/state", bearer=key)[0], 401)  # کلید فقط برای /mcp است
+        self.assertEqual({t["name"] for t in rpc("tools/list", bearer=key)[1]["result"]["tools"]}, set(agent.CALLS))
+        self.assertEqual(rpc("resources/list", bearer=key)[1]["error"]["code"], -32601)
+
+        def tool(name, **args):
+            result = rpc("tools/call", {"name": name, "arguments": args}, bearer=key)[1]["result"]
+            return result["isError"], result["content"][0]["text"]
+        self.assertEqual([p["project"] for p in json.loads(tool("list_projects")[1])], ["fresh"])
+        self.assertTrue(tool("project_status", project="other")[0])
+        self.assertTrue(tool("project_status", project="../fresh")[0])
+        found = json.loads(tool("project_status", project="fresh")[1])
+        self.assertIn("site-structure", [t["task"] for t in found["tasks"]])
+        self.assertNotIn("reportage-media", [t["task"] for t in found["tasks"]])
+        failed, text = tool("get_task", project="fresh", task="site-structure")
+        self.assertFalse(failed)
+        self.assertIn('save_answer with project="fresh", task="site-structure"', text)
+        self.assertIn("چادر کوه", text)
+        self.assertTrue(tool("get_task", project="fresh", task="category-brief")[0])  # خوشه لازم است
+        self.assertTrue(tool("save_answer", project="fresh", task="site-structure", text="بدون جدول")[0])
+        before = len(answers.load("fresh"))
+        failed, text = tool("save_answer", project="fresh", task="site-structure", text=self.TABLE)
+        self.assertFalse(failed, text)
+        plan = structure.view("fresh")
+        self.assertEqual((plan["imported"], plan["approved"], len(answers.load("fresh"))), (True, False, before + 1))
+        self.assertIn("/tent/", [r["key"] for r in plan["rows"]])
+        page = found["pages"][0]
+        self.assertFalse(tool("save_answer", project="fresh", task="category-brief", cluster=page["cluster"], text="# بریف")[0])
+        self.assertTrue(next(b for b in intake.briefs("fresh") if b["id"] == page["cluster"])["ready"])
+        self.assertEqual(answers.load("fresh")[0]["subject"], page["name"])
+
+        # ---- تغییر دسترسی، تغییر نام و باطل کردن فوراً اثر می‌کند
+        users.set_access("edi", "viewer", ["fresh"])
+        self.assertEqual(rpc("tools/list", bearer=key)[0], 403)
+        users.set_access("edi", "editor", ["other"])
+        self.assertEqual([p["project"] for p in json.loads(tool("list_projects")[1])], ["other"])
+        users.change("edi", {"username": "edit", "current": "my-own-password-8"})
+        self.assertEqual(rpc("ping", bearer=key)[0], 200)
+        mine = call("GET", "/api/keys", None, ed)[1]
+        self.assertEqual((len(mine["keys"]), mine["url"].endswith("/mcp"), bool(mine["keys"][0]["used"])), (1, True, True))
+        self.assertEqual(call("GET", "/api/keys", None, admin)[1]["keys"], [])
+        call("POST", "/api/keys/drop", {"id": mine["keys"][0]["id"]}, admin)  # کلید کس دیگری را نمی‌بندد
+        self.assertEqual(rpc("ping", bearer=key)[0], 200)
+        call("POST", "/api/keys/drop", {"id": mine["keys"][0]["id"]}, ed)
+        self.assertEqual(rpc("ping", bearer=key)[0], 401)
+        key = users.add_key("edit")
+        users.use_link(users.reset("edit"), {"password": "a-new-password-5"})
+        self.assertEqual(rpc("ping", bearer=key)[0], 401)
+        key = users.add_key("edit")
+        users.remove("edit")
+        self.assertEqual(rpc("ping", bearer=key)[0], 401)
 
 
 class OnPage(unittest.TestCase):

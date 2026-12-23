@@ -159,7 +159,7 @@ export async function keywords({ root, project, state, params }) {
         await again();
       }) }, 'گرفتن از سرچ کنسول')) : el('a', { href: '#/connections' }, 'اتصال MarketMetrik')),
     el('section', { cls: 'panel form' }, el('h2', {}, 'ورود دستی'),
-      el('p', { cls: 'muted small' }, 'برای بازار آلمان و اتریش، خروجی Keyword Planner، Ahrefs یا Semrush را بچسبانید. جدول بازبینی‌شدهٔ Claude یا Gemini هم اینجا وارد می‌شود.'), paste,
+      el('p', { cls: 'muted small' }, 'برای بازار آلمان و اتریش، خروجی Keyword Planner، Ahrefs یا Semrush را بچسبانید. جدولی که مدل برگردانده هم اینجا وارد می‌شود.'), paste,
       el('div', {}, el('button', { cls: 'btn main', onclick: busy(async () => {
         const r = await act(slug, 'import', { text: paste.value });
         toast(r.placed ? `جای ${num(r.placed)} خوشه در ساختار سایت عوض شد.` : r.pages ? `${num(r.pages)} صفحه اضافه شد.` : `${num(r.added)} عبارت تازه، ${num(r.clustered)} تغییر خوشه.`);

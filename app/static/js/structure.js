@@ -1,4 +1,5 @@
 import { ago, api, busy, csv, el, field, go, num, toast } from './core.js';
+import { chooser } from './models.js';
 
 const WAVES = [1, 2, 3];
 const wave = (n) => `موج ${num(n)}`;
@@ -109,8 +110,9 @@ export async function structure({ root, project, state, params }) {
 
   const begin = !data.started && el('section', { cls: 'panel tidy' }, el('h2', {}, 'ساختار را چطور بسازیم؟'),
     el('p', { cls: 'muted small' }, `درخت پایین پیشنهاد خود ابزار از روی ${num(data.clusters)} خوشهٔ کیورد مپ است: دسته‌های اصلی در موج ۱، زیردسته‌ها در موج ۲ و مقاله‌ها در موج ۳.`),
+    data.clusters < 15 && el('p', { cls: 'small few' }, `کیورد مپ فقط ${num(data.clusters)} خوشه دارد و ساختار هر سایتی از روی آن کوچک درمی‌آید. پیش از ساختن، عبارت‌های بیشتری اضافه کنید: `, el('button', { cls: 'link', onclick: () => go(slug, 'keywords', { step: 'keywords' }) }, 'تحقیق کلمه'), ' یا ', el('button', { cls: 'link', onclick: () => go(slug, 'keywords', { step: 'rivals' }) }, 'کلمات رقبا')),
     el('div', { cls: 'two' },
-      el('div', {}, el('h3', {}, 'با Claude (پیشنهاد ما)'), el('p', { cls: 'small' }, 'دسته‌بندی و آدرس‌ها را با شناخت کسب‌وکار می‌چیند و منو، لینک داخلی و چک‌لیست فنی هم می‌دهد. جوابش را که برگردانید، همین درخت ساخته می‌شود.'), el('button', { cls: 'btn pack', onclick: ask }, 'ساختن با Claude')),
+      el('div', {}, el('h3', {}, 'با مدل زبانی (پیشنهاد ما)'), el('p', { cls: 'small' }, 'دسته‌بندی و آدرس‌ها را با شناخت کسب‌وکار می‌چیند و منو، لینک داخلی و چک‌لیست فنی هم می‌دهد. جوابش را که برگردانید، همین درخت ساخته می‌شود.'), chooser('ساختن', ask)),
       el('div', {}, el('h3', {}, 'دستی'), el('p', { cls: 'small' }, 'از درخت پایین شروع کنید: روی نام هر صفحه بزنید و نام، آدرس یا والدش را عوض کنید. آخر کار «تأیید ساختار» را بزنید.'))));
   const waiting = !data.approved || issues.some((i) => i.type === 'missing');
   const count = (n) => rows.filter((r) => r.wave === n).length;
@@ -123,7 +125,7 @@ export async function structure({ root, project, state, params }) {
     el('ul', { cls: 'decide' }, data.skipped.map((c) => el('li', {}, el('p', {}, c.name, c.volume ? el('span', { cls: 'muted small' }, ` حجم ${num(c.volume)}`) : ''), el('div', { cls: 'row' }, el('button', { cls: 'link', onclick: does(() => act('skip', { ids: [c.id], on: false }), `«${c.name}» به ساختار برگشت.`) }, 'برگرداندن به ساختار'))))));
   root.replaceChildren(begin || '', open || '', el('section', { cls: 'panel' },
     el('header', {}, el('div', {}, el('h2', {}, 'درخت سایت'), el('p', { cls: 'muted small' }, `${num(rows.length)} صفحه: ${WAVES.map((n) => `${num(count(n))} در ${wave(n)}`).join('، ')}.${waiting ? '' : ' این ساختار تأیید شده است.'}`)),
-      el('div', { cls: 'row' }, el('button', { cls: 'link small', onclick: () => csv(`${slug}-site-structure`, SITE_CSV(byKey), rows) }, 'خروجی CSV'), !begin && el('button', { cls: 'btn', onclick: ask }, 'بازبینی با Claude'),
+      el('div', { cls: 'row' }, el('button', { cls: 'link small', onclick: () => csv(`${slug}-site-structure`, SITE_CSV(byKey), rows) }, 'خروجی CSV'), !begin && el('button', { cls: 'btn', onclick: ask }, 'بازبینی با مدل'),
         waiting && el('button', { cls: 'btn main', onclick: does(() => act('approve'), (r) => `ساختار با ${num(r.pages)} صفحه تأیید شد.`) }, 'تأیید ساختار'))),
     el('div', { cls: 'row inline', style: 'margin-bottom:.7rem' }, text, only, fold), box, more), put || '', answer || '');
 }

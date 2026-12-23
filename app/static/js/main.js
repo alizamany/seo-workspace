@@ -21,7 +21,7 @@ const gsc = (p) => p.gsc;
 const TABS = { start: ['شروع پروژه', start], intake: ['پرسش‌ها', intake, () => false], dashboard: ['داشبورد', dashboard, gsc], actions: ['اقدام‌ها', actions, gsc], review: ['بررسی صفحه‌ها', review, gsc], keywords: ['کلمات کلیدی', keywords], map: ['کیورد مپ', map], structure: ['ساختار سایت', structure, (p) => p.mode === 'new'], briefs: ['بریف‌ها', briefs, (p) => p.mode === 'new'], launch: ['راه‌اندازی', launch, () => false], reportage: ['رپورتاژ', reportage], playbooks: ['پلی‌بوک‌ها', playbooks], pack: ['بستهٔ زمینه', pack], docs: ['زمینه و قوانین', docs], data: ['داده‌ها', data, gsc] };
 // نقش «فقط دیدن» همین سه بخش را دارد؛ سرور هم جداگانه همین را اجرا می‌کند
 const VIEWER = ['dashboard', 'actions', 'review'];
-const PAGES = { home: [overview, 'viewer'], new: [newProject, 'admin'], connections: [connections, 'admin'], users: [users, 'admin'], account: [account, 'viewer'] };
+const PAGES = { home: [overview, 'viewer'], new: [newProject, 'admin'], connections: [connections, 'editor'], users: [users, 'admin'], account: [account, 'viewer'] };
 const RANK = { viewer: 0, editor: 1, admin: 2 };
 const allowed = (role) => RANK[state.user.role] >= RANK[role];
 const main = document.getElementById('main'), side = document.getElementById('side');
@@ -51,7 +51,7 @@ const sections = (project, tab, params) => Object.entries(TABS).filter(([key, [,
   .map(([key, [title]]) => el('a', { href: `#/${project.slug}/${key}${params.view ? `?${new URLSearchParams({ view: params.view })}` : ''}`, 'aria-current': key === tab ? 'page' : null }, icon(key), title));
 
 const links = () => {
-  const [on, off] = [true, false].map((yes) => [['سرچ کنسول', state.mcp], ['سئو سیگنال', state.signal], ['تریبون', state.triboon]].filter(([, ok]) => Boolean(ok) === yes).map(([title]) => title).join('، '));
+  const [on, off] = [true, false].map((yes) => [['سرچ کنسول', state.mcp], ['سئو سیگنال', state.signal], ['تریبون', state.triboon], ...[['GPT', state.models.openai], ['Gemini', state.models.gemini], ['Claude API', state.models.claude], ['Antigravity', state.agent]].filter(([, ok]) => ok)].filter(([, ok]) => Boolean(ok) === yes).map(([title]) => title).join('، '));
   return [on && el('small', {}, el('i', { cls: 'ok' }), `وصل: ${on}`), off && el('small', {}, el('i'), `وصل نیست: ${off}`)];
 };
 
@@ -66,7 +66,7 @@ function drawSide() {
     el('nav', { 'aria-label': 'پروژه‌ها' }, el('h2', {}, 'پروژه‌ها'), state.projects.map((p) => [
       el('a', { cls: 'proj', href: `#/${p.slug}/${home(p)}`, 'aria-current': p.slug === slug ? 'true' : null }, p.name, el('small', {}, p.site_url.replace(/^(sc-domain:|https?:\/\/)/, '').replace(/\/$/, ''))),
       p.slug === slug && el('div', { cls: 'sections' }, sections(p, tab, params))])),
-    widthPicker(), allowed('admin') && link('connections', 'اتصال‌ها', ...links()),
+    widthPicker(), allowed('editor') && link('connections', 'اتصال‌ها', ...links()),
     state.user.username && [allowed('admin') && link('users', 'کاربران'), el('div', { cls: 'me' }, link('account', state.user.name),
       el('button', { cls: 'link small', onclick: async () => { await api('POST', '/api/logout').catch(() => {}); gate(); } }, 'خروج'))]));
 }
