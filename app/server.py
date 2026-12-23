@@ -254,6 +254,7 @@ KEYWORD_ACTIONS = {
     "pagestext": lambda s, p: keywords.pages_from_text(s, str(p.get("text") or "")),
     "tracker": lambda s, p: tracker.add_all(s, [i for i in _list(p, "ids") if own_tracker(s, str(i))]),
     "approve": lambda s, p: keywords.approve(s, _list(p, "ids")),
+    "merge": lambda s, p: keywords.merge(s, _list(p, "ids"), str(p.get("name") or "")),
     "cluster": lambda s, p: keywords.edit_cluster(s, str(p.get("id") or ""), p),
 }
 

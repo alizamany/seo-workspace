@@ -13,7 +13,7 @@ import threading
 import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit
 
 import clusters
 import fetch
@@ -47,6 +47,26 @@ def load(slug: str) -> dict:
     path = ws.project_dir(slug) / "keywords.json"
     data = json.loads(path.read_text("utf-8")) if path.exists() else {}
     return {"keywords": {}, "clusters": {}, "pages": [], "gsc_range": None, "quota": None, **data}
+
+
+def evidence(slug: str) -> dict:
+    """شاهد خوشه‌بندی از تحقیق‌های ذخیره‌شده، بدون مصرف سهمیه: صفحهٔ رقبا و تعداد نتیجهٔ مشترک گوگل."""
+    rival: dict[str, dict] = {}
+    results: dict[str, dict] = {}
+    for item in _researched(slug):
+        seed = nz.query_key(item["seed"])
+        for row in item["rows"]:
+            key, page = nz.query_key(row["keyword"]), unquote(urlsplit(str(row.get("page") or "")).path).strip("/").lower()
+            if item["kind"] == "competitor" and page and row.get("rank") and row["rank"] <= clusters.RIVAL_RANK and clusters.page_section(f"/{page}/") != "صفحه اصلی":
+                found = rival.setdefault(key, {})
+                found[item["seed"]] = min(found.get(item["seed"], (99, "")), (row["rank"], f"/{page}/"))
+            elif item["kind"] == "topical" and row.get("similarity") and key != seed:
+                results.setdefault(key, {})[seed] = results.setdefault(seed, {})[key] = row["similarity"]
+    return {"rival": rival, "results": results}
+
+
+def build(project: dict, store: dict) -> dict:
+    return clusters.build(project, store, evidence(project["slug"]))
 
 
 def _save(slug: str, store: dict) -> None:
@@ -149,7 +169,7 @@ def _edit(project: dict, record: dict, changes: dict) -> None:
 
 
 def _record(project: dict, store: dict, cid: str) -> dict:
-    item = next((c for c in clusters.build(project, store)["clusters"] if c["id"] == cid), None)
+    item = next((c for c in build(project, store)["clusters"] if c["id"] == cid), None)
     if not item:
         raise ws.WorkspaceError("این خوشه دیگر وجود ندارد؛ صفحه را تازه کنید.")
     # ویرایشی که زیر شناسهٔ قبلی مانده به شناسهٔ فعلی منتقل می‌شود
@@ -168,12 +188,37 @@ def approve(slug: str, ids: list) -> dict:
     """تأیید یکجای خوشه‌هایی که هنوز پیشنهادی‌اند؛ وضعیت‌های جلوتر عوض نمی‌شوند."""
     with _lock:
         store, wanted, count = load(slug), set(map(str, ids)), 0
-        for item in clusters.build(ws.load_project(slug), store)["clusters"]:
+        for item in build(ws.load_project(slug), store)["clusters"]:
             if item["id"] in wanted and item["status"] == clusters.STATUSES[0]:
                 store["clusters"].setdefault(item["id"], store["clusters"].pop(item["record"], {}))["status"] = clusters.STATUSES[1]
                 count += 1
         _save(slug, store)
         return {"approved": count}
+
+
+def merge(slug: str, ids: list, name: str = "") -> dict:
+    """یکی کردن چند خوشه در یک خوشهٔ دستی. وضعیت و صفحهٔ جلوترین خوشه می‌ماند."""
+    with _lock:
+        store, project, wanted = load(slug), ws.load_project(slug), set(map(str, ids))
+        everything = build(project, store)["clusters"]
+        picked = [c for c in everything if c["id"] in wanted]
+        if len(picked) < 2:
+            raise ws.WorkspaceError("دست‌کم دو خوشه را انتخاب کنید.")
+        if any(c["bucket"] == "brand" for c in picked):
+            raise ws.WorkspaceError("خوشهٔ برند با خوشه‌های دیگر یکی نمی‌شود.")
+        name = tidy(name) or max(picked, key=lambda c: (c["volume"] or 0, c["impressions"]))["name"]
+        cid = f"m:{name}"
+        if name == clusters.JUNK or any(c["id"] == cid and cid not in wanted for c in everything):
+            raise ws.WorkspaceError(f"نام «{name}» در این کیورد مپ استفاده شده است؛ نام دیگری بنویسید.")
+        head = max(picked, key=lambda c: (clusters.STATUSES.index(c["status"]), c["volume"] or 0, c["impressions"]))
+        records = {c["id"]: store["clusters"].pop(c["record"], {}) for c in picked}
+        for item in picked:
+            for keyword in item["keywords"]:
+                store["keywords"][keyword["key"]]["cluster"] = name
+        if records[head["id"]]:
+            store["clusters"][cid] = records[head["id"]]
+        _save(slug, store)
+        return {"name": name, "merged": len(picked)}
 
 
 def mark_brief(slug: str, cid: str) -> None:
@@ -237,7 +282,7 @@ def research(slug: str, seed: str, kind: str, force: bool = False) -> dict:
                 word = tidy(r.get("word"))
                 if word:
                     level = r.get("competition") if isinstance(r.get("competition"), str) else None
-                    rows.setdefault(word, {"keyword": word, "volume": _int(r.get("search_volume")), "competition": level, "rank": r.get("rank"), "page": r.get("page")})
+                    rows.setdefault(word, {"keyword": word, "volume": _int(r.get("search_volume")), "competition": level, "rank": r.get("rank"), "page": r.get("page"), "similarity": r.get("similarity")})
         chart = data.get("chart") or {}
         saved = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "seed": seed, "kind": kind,
                  "rows": sorted(rows.values(), key=lambda r: -(r["volume"] or 0)),
@@ -284,7 +329,7 @@ def rivals(project: dict, found: list[dict]) -> list[dict]:
 
 
 def _needs_volume(store: dict) -> list[str]:
-    pending = [k for k, v in store["keywords"].items() if v["volume"] is None and not v.get("volume_checked")]
+    pending = [k for k, v in store["keywords"].items() if v["volume"] is None and not v.get("volume_checked") and v.get("cluster") != clusters.JUNK]
     return sorted(pending, key=lambda k: -(store["keywords"][k].get("impressions") or 0))
 
 
@@ -415,7 +460,7 @@ def import_text(slug: str, text: str) -> dict:
         store = load(slug)
         before, moved, planned = len(store["keywords"]), 0, {}
         for entry in entries:
-            name, changes = tidy(entry.get("cluster")), {}
+            name, changes = tidy((entry.get("cluster") or "").strip(" `*«»")), {}
             if entry.get("section") in clusters.SECTIONS:
                 changes["section"] = entry["section"]
             url = entry.get("target_url", "").strip("`<> ")
@@ -432,7 +477,7 @@ def import_text(slug: str, text: str) -> dict:
             moved += 1
             _edit(project, store["clusters"].setdefault(f"m:{name}", {}), changes)
         placed = 0
-        for item in clusters.build(project, store)["clusters"] if planned else []:
+        for item in build(project, store)["clusters"] if planned else []:
             changes = next((planned[k["key"]] for k in item["keywords"] if k["key"] in planned), None)
             if changes:
                 _edit(project, store["clusters"].setdefault(item["id"], store["clusters"].pop(item["record"], {})), changes)
@@ -544,7 +589,7 @@ def read_sitemap(slug: str, url: str = "") -> dict:
 
 def view(slug: str) -> dict:
     project, store, found = ws.load_project(slug), load(slug), _researched(slug)
-    return {**clusters.build(project, store), "count": len(store["keywords"]), "needs_volume": len(_needs_volume(store)), "volume_batch": VOLUME_BATCH,
+    return {**build(project, store), "count": len(store["keywords"]), "needs_volume": len(_needs_volume(store)), "volume_batch": VOLUME_BATCH,
             "pages_known": len(store["pages"]), "gsc_range": store["gsc_range"], "quota": store["quota"], "history": history(slug, found), "rivals": rivals(project, found), "kinds": RESEARCH,
             "options": {"section": clusters.SECTIONS, "work_type": clusters.WORK_TYPES, "status": clusters.STATUSES}}
 

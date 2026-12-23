@@ -1,6 +1,7 @@
 """خوشه‌بندی کلمات و ساخت کیورد مپ. همهٔ تصمیم‌ها پیشنهاد است و کاربر می‌تواند هرکدام را عوض کند.
 
-شواهد به ترتیب قوت: صفحهٔ مشترک در سرچ کنسول، سپس واژه‌های مشترک. SERP بررسی نمی‌شود.
+شواهد به ترتیب قوت: صفحهٔ مشترک در سرچ کنسول، نتایج مشترک گوگل یا صفحهٔ مشترک رقبا (از تحقیق‌های ذخیره‌شده)، سپس واژه‌های مشترک.
+SERP زنده بررسی نمی‌شود.
 نیت‌های متفاوت هرگز خودکار یکی نمی‌شوند. مقدارها با ستون‌های اسکیل kw-url-mapping یکی است.
 """
 from __future__ import annotations
@@ -18,6 +19,10 @@ WORK_TYPES = ("بدون اقدام", "بهینه‌سازی سریع", "به‌�
 STATUSES = ("پیشنهادی", "تأییدشده", "بریف آماده", "منتشرشده")
 SECOND_PAGE_SHARE = 20   # درصد نمایش صفحهٔ دوم که کاندید هم‌خوری است
 MERGE_POSITION = 20      # صفحه‌ای پایین‌تر از این، شاهد ادغام نیست
+KEYWORD_FIELDS = ("key", "keyword", "variants", "volume", "competition", "clicks", "impressions", "position", "sources", "joined")
+SAME_RESULTS = 4         # از ۱۰ نتیجهٔ گوگل؛ از این تعداد به بالا یک صفحه معمولاً جواب هر دو عبارت است
+RIVAL_RANK = 10          # صفحهٔ رقیب پایین‌تر از این، شاهد نیست
+JUNK = "حذف شود"          # خوشه‌ای که بازبینی مدل، عبارت‌های بی‌ربط را در آن می‌گذارد
 MERGE_PAGE_SHARE = 50    # صفحه‌ای که دست‌کم این سهم از هر دو گروه را دارد، شاهد یکی بودن آن‌هاست
 
 
@@ -37,7 +42,7 @@ def words(text: str) -> frozenset:
     return frozenset(t for chunk in text.split() for t in tokenize(chunk))
 
 
-STOP = words("و در از به با برای را که این آن یک ای ی است the a an of for to in on and der die das ein eine einen im am für mit und von zu den dem auf")
+STOP = words("و در از به با برای را که این آن یک ای ی است شده the a an of for to in on and der die das ein eine einen im am für mit und von zu den dem auf")
 MODIFIERS = (  # ترتیب مهم است: اولین گروهی که دیده شود نیت را تعیین می‌کند
     ("how", words("چیست چیه چگونه چطور چطوری چرا نحوه روش طرز آموزش راهنما راهنمای علت آیا تفاوت فرق معنی معنای مزایا معایب کاربرد فواید مضرات "
                   "was ist wie warum wozu anleitung unterschied vorteile nachteile bedeutung ratgeber tipps "
@@ -50,6 +55,8 @@ MODIFIERS = (  # ترتیب مهم است: اولین گروهی که دیده �
     ("buy", words("خرید فروش سفارش فروشگاه اینترنتی آنلاین عمده نمایندگی kaufen bestellen shop onlineshop online buy order store sale")),
     ("type", words("انواع مدل")),
 )
+# «قیمت روز X» و «قیمت هر تن X» همان «قیمت X» است؛ این واژه‌ها فقط کنار قیمت بی‌اثرند
+PRICE_TIME = words("روز امروز لحظه لحظه‌ای هر تن کیلو کیلویی کیلوگرم جدید aktuell aktuelle aktueller heute pro tonne kg today current per ton")
 CITY = MODIFIERS[1][1] - words("nähe near nearby")
 BUCKET = {"how": "info", "local": "local", "best": "best", "price": "deal", "buy": "deal", "type": "deal", "": "deal"}
 INTENT = {"how": "اطلاعاتی", "local": "محلی", "best": "تجاری", "price": "تراکنشی", "buy": "تراکنشی", "type": "تجاری", "": "تجاری", "brand": "ناوبری"}
@@ -64,6 +71,8 @@ def analyse(keyword: str, brand_keys: list[str] = ()) -> dict:
     tokens = tokenize(keyword)
     modifier = next((name for name, vocabulary in MODIFIERS if vocabulary & set(tokens)), "")
     drop = STOP.union(*(v for _, v in MODIFIERS)) - CITY
+    if modifier == "price":
+        drop |= PRICE_TIME | {t for t in tokens if re.fullmatch(r"1[34]\d\d|20\d\d", t)}
     core = frozenset(t for t in tokens if t not in drop) or frozenset(tokens)
     return {"modifier": modifier, "bucket": BUCKET[modifier], "intent": INTENT[modifier], "core": core}
 
@@ -107,9 +116,70 @@ def _cid(row: dict, bucket: str = "") -> str:
 def _follow_page(row: dict) -> dict:
     """عبارتی که نشانهٔ خرید ندارد («تلگرام ویندوز») و گوگل برایش مقالهٔ بلاگ نشان می‌دهد، اطلاعاتی است."""
     top = _pages([row])[:1]
-    if row["modifier"] in ("", "type") and top and top[0]["share"] >= MERGE_PAGE_SHARE and page_section(top[0]["page"]) == "بلاگ":
+    if top:
+        article = top[0]["share"] >= MERGE_PAGE_SHARE and page_section(top[0]["page"]) == "بلاگ"
+    else:
+        shown = [page_section(page) for _, page in row.get("rival", {}).values()]
+        article = shown.count("بلاگ") > len(shown) / 2
+    if row["modifier"] in ("", "type") and article:
         return {**row, "bucket": "info", "intent": INTENT["how"], "first_cid": _cid(row)}
     return {**row, "first_cid": _cid(row)}
+
+
+def _settled(store: dict, cid: str, members: list[dict]) -> bool:
+    """خوشه‌ای که کاربر تأیید کرده یا برایش صفحه یا بریف دارد، با شاهد تازه در خوشهٔ دیگری گم نمی‌شود."""
+    records = [store["clusters"].get(c, {}) for c in {cid, *(m["first_cid"] for m in members)}]
+    return any(r.get("status", STATUSES[0]) != STATUSES[0] or r.get("target_url") or r.get("brief_at") for r in records)
+
+
+def _rival_pages(members: list[dict]) -> dict[str, tuple]:
+    """بهترین صفحهٔ هر رقیب برای این گروه: {دامنه: (رتبه، صفحه)}"""
+    best: dict[str, tuple] = {}
+    for member in members:
+        for host, found in member.get("rival", {}).items():
+            best[host] = min(best.get(host, found), found)
+    return best
+
+
+def _join(groups: dict[str, list[dict]], store: dict, results: dict) -> list[tuple]:
+    """ادغام گروه‌های هم‌نیت با شاهد بیرونی. هر گروه فقط با عضوهای اولیهٔ مقصد سنجیده می‌شود تا ادغام زنجیره‌ای نشود.
+    خروجی: گروه‌هایی با نیت متفاوت که گوگل برایشان همان صفحه‌ها را نشان می‌دهد؛ این‌ها فقط گزارش می‌شوند."""
+    pages, keys = {c: _rival_pages(m) for c, m in groups.items()}, {c: [m["key"] for m in members] for c, members in groups.items()}
+    fixed = {c for c in groups if c.startswith("m:") or _settled(store, c, groups[c])}
+    owner, roots, holders, twins = {k: c for c, ks in keys.items() for k in ks}, set(), {}, []
+    # دو گروهی که خود سایت همین حالا با دو صفحهٔ متفاوت برایشان رتبه دارد، دو صفحه می‌مانند
+    own = {c: next((p["page"] for p in _pages(m) if (p["position"] or 99) <= MERGE_POSITION), None) for c, m in groups.items()}
+    size = {c: (sum(m.get("volume") or 0 for m in members), sum(m.get("impressions") or 0 for m in members)) for c, members in groups.items()}
+    for cid in sorted(groups, key=lambda c: (c not in fixed, -size[c][0], -size[c][1], c)):
+        members = groups[cid]
+        if members[0]["bucket"] == "brand":
+            continue
+        common: dict[str, int] = {}
+        for key in keys[cid]:
+            for other, count in results.get(key, {}).items():
+                if count >= SAME_RESULTS and owner.get(other) in roots:
+                    common[owner[other]] = max(common.get(owner[other], 0), count)
+        found = [(2, count, root, f"{count} نتیجهٔ مشترک از ۱۰ نتیجهٔ گوگل") for root, count in common.items()]
+        for root in {r for host, (_, page) in pages[cid].items() for r in holders.get((host, page), ())} - set(common):
+            shared = [host for host in pages[cid] if host in pages[root] and pages[cid][host][1] == pages[root][host][1]]
+            apart = sum(host in pages[root] for host in pages[cid]) - len(shared)
+            first = max(pages[c][shared[0]][0] for c in (cid, root))
+            # یک رقیب به‌تنهایی فقط وقتی شاهد است که برای هر دو بالای نتایج باشد و عبارت‌ها واژهٔ مشترک داشته باشند
+            if len(shared) > apart and (len(shared) > 1 or (first <= RIVAL_RANK // 2 and members[0]["core"] & groups[root][0]["core"])):
+                found.append((1, len(shared), root, f"صفحهٔ مشترک در {'، '.join(sorted(shared)[:3])}"))
+        same = [f for f in found if groups[f[2]][0]["bucket"] == members[0]["bucket"] and (f[0] == 2 or members[0]["bucket"] != "local")
+                and not (own[cid] and own[f[2]] and own[cid] != own[f[2]]) and not (f[2] in fixed and size[cid] > size[f[2]])]
+        if same and cid not in fixed:
+            _, _, root, why = max(same, key=lambda f: (f[0], f[1], f[2]))
+            groups[root] += [{**row, "joined": why} for row in groups.pop(cid)]
+            continue
+        # نیت متفاوت، یا خوشهٔ تأییدشده‌ای که عبارت بزرگ‌تری نامش را عوض می‌کرد: تصمیم با کاربر است. خوشهٔ دستی خودش تصمیم اوست
+        twins += [(cid, root, why) for _, _, root, why in found if not (cid.startswith("m:") or root.startswith("m:"))
+                  and (groups[root][0]["bucket"] != members[0]["bucket"] or (root in fixed and size[cid] > size[root]))]
+        roots.add(cid)
+        for host, (_, page) in pages[cid].items():
+            holders.setdefault((host, page), []).append(cid)
+    return twins
 
 
 def _group(rows: list[dict]) -> dict[str, list[dict]]:
@@ -152,14 +222,21 @@ def _slug(project: dict, primary: str, section: str, known: list[str]) -> str:
     return "/" + (unquote(folder) + "/" if folder else "") + text + "/"
 
 
-def build(project: dict, store: dict) -> dict:
-    """کیورد مپ کامل: هر ردیف یک خوشه = یک صفحهٔ هدف."""
+def build(project: dict, store: dict, evidence: dict | None = None) -> dict:
+    """کیورد مپ کامل: هر ردیف یک خوشه = یک صفحهٔ هدف.
+
+    evidence: rival = {عبارت: {دامنه: (رتبه، صفحه)}} و results = {عبارت: {عبارت دیگر: تعداد نتیجهٔ مشترک گوگل}}
+    """
+    evidence = evidence or {}
     brands = [nz.query_key(b) for b in project["brand_terms"]]
-    rows = [{**k, "key": key, **analyse(k["keyword"], brands)} for key, k in store["keywords"].items()]
+    rows = [{**k, "key": key, "rival": evidence.get("rival", {}).get(key, {}), **analyse(k["keyword"], brands)} for key, k in store["keywords"].items()]
+    junk = [{k: r.get(k) for k in KEYWORD_FIELDS} for r in rows if r.get("cluster") == JUNK]
+    rows = [r for r in rows if r.get("cluster") != JUNK]
     known = sorted(set(store["pages"]) | {p["page"] for r in rows for p in r.get("pages", [])})
     page_words = {u: frozenset(tokenize(re.sub(r"[-/+.]", " ", unquote(urlsplit(u).path)))) for u in known}
     clusters = []
     groups = _group(rows)
+    twins = _join(groups, store, evidence.get("results", {}))
     for cid, members in groups.items():
         members.sort(key=_value, reverse=True)
         (record, edits), bucket, pages = _edits(store, cid, members, groups), members[0]["bucket"], _pages(members)
@@ -168,19 +245,24 @@ def build(project: dict, store: dict) -> dict:
             "id": cid, "record": record, "name": edits.get("name") or (cid[2:] if cid.startswith("m:") else "برند" if bucket == "brand" else members[0]["keyword"]),
             "primary": members[0]["keyword"], "bucket": bucket, "core": members[0]["core"], "modifier": members[0]["modifier"],
             "intent": "تراکنشی" if bucket == "deal" and "تراکنشی" in intents else members[0]["intent"],
-            "keywords": [{k: m.get(k) for k in ("key", "keyword", "variants", "volume", "competition", "clicks", "impressions", "position", "sources")} for m in members],
+            "keywords": [{k: m.get(k) for k in KEYWORD_FIELDS} for m in members],
             "volume": sum(m.get("volume") or 0 for m in members) if any(m.get("volume") is not None for m in members) else None,
             "clicks": sum(m.get("clicks") or 0 for m in members), "impressions": sum(m.get("impressions") or 0 for m in members),
-            "pages": pages[:5], "merged": any(m.get("merged_by_page") for m in members), "edits": edits,
+            "pages": pages[:5], "merged": any(m.get("merged_by_page") for m in members), "joined": any(m.get("joined") for m in members), "edits": edits,
             "priority": edits.get("priority", 2), "status": edits.get("status", STATUSES[0]), "brief_at": edits.get("brief_at")})
     clusters.sort(key=lambda c: (-c["priority"], -c["impressions"], -(c["volume"] or 0), c["name"]))
     _topics(clusters)
     issues = _targets(project, clusters, known, page_words)
+    named = {c["id"]: c for c in clusters}
+    for cid, root, why in twins:
+        issues.append({"type": "same_results", "cluster": cid, "keywords": named[cid]["primary"], "urls": [], "evidence": f"با خوشهٔ «{named[root]['name']}»: {why}",
+                       "recommendation": "پیش از ساخت دو صفحه نتایج گوگل را ببینید؛ شاید یک صفحه جواب هر دو را بدهد."})
+        named[cid]["issues"].append("same_results")
     for index, item in enumerate(clusters, 1):
         item["map_id"] = f"M-{index:03d}"
         item["funnel"] = FUNNEL[item["intent"]]
         del item["core"], item["edits"]
-    return {"clusters": clusters, "issues": issues}
+    return {"clusters": clusters, "issues": issues, "junk": junk}
 
 
 def _topics(clusters: list[dict]) -> None:
@@ -253,7 +335,10 @@ def _targets(project: dict, clusters: list[dict], known: list[str], page_words: 
         rivals = [p for p in pages if p["share"] >= SECOND_PAGE_SHARE]
         if len(rivals) > 1 and bucket != "brand":
             issue("cannibalization", item, "، ".join(f"{p['share']}٪ در جایگاه {p['position']}" for p in rivals), "یک صفحه را هدف کنید و بقیه را ادغام یا متمایز کنید.", [p["page"] for p in rivals])
-        if len(item["keywords"]) > 1 and not item["merged"] and not top:
+        if item["joined"]:
+            notes.append("بعضی عبارت‌ها چون در نتایج گوگل صفحهٔ مشترک دارند یکی شده‌اند؛ دلیل هرکدام در جدول آمده است")
+            confidence = max(confidence, 3)
+        elif len(item["keywords"]) > 1 and not item["merged"] and not top and not item["id"].startswith("m:"):
             notes.append("گروه‌بندی فقط با واژه‌ها (فرض)؛ با SERP بررسی شود")
         if item["volume"] is None and not item["impressions"]:
             issue("no_data", item, "نه حجم جست‌وجو دارد و نه نمایش", "پیش از تولید محتوا حجم را بگیرید.")

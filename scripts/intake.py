@@ -125,13 +125,13 @@ def _briefs(items: list[dict]) -> list[dict]:
 
 
 def briefs(slug: str) -> list[dict]:
-    return _briefs([c for c in clusters.build(ws.load_project(slug), kw.load(slug))["clusters"] if c["bucket"] != "brand"])
+    return _briefs([c for c in kw.build(ws.load_project(slug), kw.load(slug))["clusters"] if c["bucket"] != "brand"])
 
 
 def workflow(slug: str) -> dict:
     """مرحله‌های مسیر پروژه، از روی چیزی که واقعاً ذخیره شده است."""
     store, project = kw.load(slug), ws.load_project(slug)
-    items = [c for c in clusters.build(project, store)["clusters"] if c["bucket"] != "brand"]
+    items = [c for c in kw.build(project, store)["clusters"] if c["bucket"] != "brand"]
     pending = [k for k in open_questions(slug) if (project["mode"] or "optimize") in QUESTIONS[k][2]]
     snaps, total = ws.list_snapshots(slug), len(store["keywords"])
     volumes = sum(k["volume"] is not None for k in store["keywords"].values())
@@ -157,7 +157,7 @@ def workflow(slug: str) -> dict:
     counted = f"{total} عبارت در بانک، {volumes} با حجم" if total else "بانک کلمات خالی است"
     context = step("context", "پرسش‌ها", "پرسش‌های شروع", "به پرسش‌های بی‌جواب پاسخ دهید؛ جواب‌ها در همهٔ بریف‌ها و گزارش‌ها استفاده می‌شوند.", "intake",
                    not ESSENTIAL & set(pending), len(pending) < len(QUESTIONS), f"{len(pending)} پرسش بی‌جواب" if pending else "همهٔ پرسش‌ها جواب دارند")
-    keyword_map = step("map", "کیورد مپ", "خوشه‌بندی و کیورد مپ", "هر خوشه یک صفحه می‌شود. خوشه‌ها را مرور کنید، اشتباه‌ها را خودتان یا با Claude اصلاح کنید و بعد تأیید کنید.", "map",
+    keyword_map = step("map", "کیورد مپ", "خوشه‌بندی و کیورد مپ", "هر خوشه یک صفحه می‌شود. عبارت‌هایی را که یک صفحه جوابشان را می‌دهد یکی کنید، بی‌ربط‌ها را حذف کنید و بعد تأیید کنید.", "map",
                        items and approved == len(items), approved, f"{approved} از {len(items)} خوشه تأیید شده" if items else "بانک کلمات هنوز خالی است", needs=words)
     brief = step("brief", "بریف‌ها", "بریف صفحه‌ها", "از خوشهٔ اول شروع کنید؛ بعد از ذخیرهٔ هر بریف، خوشهٔ بعدی پیشنهاد می‌شود.", "briefs",
                  wanted and ready == len(wanted), ready, f"{ready} از {len(wanted)} بریف ساخته شده" if items else "بانک کلمات هنوز خالی است", needs=words)

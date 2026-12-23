@@ -111,7 +111,7 @@ class Pack:
         self.query = str(options.get("query") or "").strip()
         self.url = str(options.get("url") or "").strip()
         self.notes = str(options.get("notes") or "").strip()
-        self.map = kw.clusters.build(self.project, kw.load(slug))
+        self.map = kw.build(self.project, kw.load(slug))
         self.cluster = None
         if options.get("cluster"):
             self.cluster = next((c for c in self.map["clusters"] if c["id"] == options["cluster"]), None)
@@ -341,7 +341,7 @@ class Pack:
             ["شناسه", "خوشه", "عبارت‌ها", "موضوع", "نیت", "نوع صفحه", "صفحهٔ هدف", "وضعیت URL", "نوع کار", "حجم", "نمایش", "جایگاه", "اولویت", "اطمینان"],
             [[c["map_id"], c["name"], "، ".join(k["keyword"] for k in c["keywords"][:12]) + (f" و {len(c['keywords']) - 12} عبارت دیگر" if len(c["keywords"]) > 12 else ""),
               c["topic"], c["intent"], c["section"], self.page(c["target_url"]), c["url_status"], c["work_type"], num(c["volume"]), num(c["impressions"]),
-              num(c["position"]), num(c["priority"]), num(c["confidence"])] for c in items]), max(self.limit, 80)) if rows else None
+              num(c["position"]), num(c["priority"]), num(c["confidence"])] for c in items]), 400 if self.book and self.book["id"] == "map-review" else max(self.limit, 80)) if rows else None
 
     def map_issues(self):
         rows = self.map["issues"]

@@ -202,6 +202,89 @@ class Intake(unittest.TestCase):
                            ("سایر (12%)", ""), ("شرکت نمونه", ""), ("3.5", ""), (None, "")):
             self.assertEqual(kw.host_of(text), host)
 
+    def looked(self, kind, seed, rows):
+        """یک تحقیق ذخیره‌شده، بدون صدا زدن سئو سیگنال."""
+        folder = ws.project_dir("test") / "research"
+        folder.mkdir(exist_ok=True)
+        (folder / f"{len(list(folder.iterdir()))}.json").write_text(json.dumps({"at": "2026-12-20T00:00:00+00:00", "seed": seed, "kind": kind, "rivals": [], "trend": [], "rows": rows}), "utf-8")
+
+    def groups(self):
+        return {c["name"]: [k["keyword"] for k in c["keywords"][1:]] for c in kw.view("test")["clusters"]}
+
+    def test_price_time_words_do_not_make_a_page(self):
+        self.make(mode="new", gsc="no")
+        kw.import_text("test", "keyword,volume\nکفش کوه,900\nقیمت روز کفش کوه,90\nقیمت امروز کفش کوه,80\nقیمت هر تن کفش کوه,70\nقیمت کفش کوه ۱۴۰۵,60\nبرنامه روز کوه,50")
+        self.assertEqual({k: len(v) for k, v in self.groups().items()}, {"کفش کوه": 4, "برنامه روز کوه": 0})
+
+    def test_rival_pages_join_clusters(self):
+        self.make(mode="new", gsc="no")
+        kw.import_text("test", "keyword,volume\nکفش کوه,900\nپوتین کوه,500\nکفش کوه بچگانه,300\nکوله کوه,200\nچراغ پیشانی,150\nکفش کوه چیست,100\nهدلامپ,90")
+        page = lambda word, rank, path: {"keyword": word, "volume": 1, "rank": rank, "page": path}
+        self.looked("competitor", "a.com", [page("کفش کوه", 2, "/shoes/"), page("پوتین کوه", 4, "/shoes/"), page("کفش کوه بچگانه", 9, "/shoes/"), page("کوله کوه", 3, "/"), page("چراغ پیشانی", 5, "/lamp"),
+                                            page("کفش کوه چیست", 1, "/shoes/"), page("هدلامپ", 8, "/lamp/")])
+        # یک رقیب: فقط وقتی هر دو بالای نتایج‌اند و واژهٔ مشترک دارند؛ صفحهٔ اصلی شاهد نیست
+        self.assertEqual(self.groups(), {"کفش کوه": ["پوتین کوه"], "کفش کوه بچگانه": [], "کوله کوه": [], "چراغ پیشانی": [], "کفش کوه چیست": [], "هدلامپ": []})
+        self.looked("competitor", "b.com", [page("چراغ پیشانی", 7, "/headlamp"), page("هدلامپ", 9, "https://b.com/headlamp/?x=1"), page("کفش کوه", 1, "/s/"), page("کفش کوه چیست", 3, "/s/"), page("کفش کوه بچگانه", 3, "/kids/")])
+        self.assertEqual(self.groups()["چراغ پیشانی"], ["هدلامپ"])
+        view = kw.view("test")
+        self.assertEqual([(i["type"], i["keywords"]) for i in view["issues"]], [("same_results", "کفش کوه چیست")])
+        self.assertIn("a.com", next(k for c in view["clusters"] for k in c["keywords"] if k["keyword"] == "هدلامپ")["joined"])
+        # رقیب سوم دو صفحهٔ جدا دارد، ولی هنوز دو به یک یکی‌اند؛ با رقیب چهارم برابر می‌شوند و جدا می‌مانند
+        for host, count in (("c.com", 1), ("d.com", 0)):
+            self.looked("competitor", host, [page("چراغ پیشانی", 1, "/one/"), page("هدلامپ", 1, "/two/")])
+            self.assertEqual(len(self.groups()["چراغ پیشانی"]), count)
+
+    def test_shared_results_join_but_settled_clusters_stay(self):
+        self.make(mode="new", gsc="no")
+        kw.import_text("test", "keyword,volume\nکفش کوه,900\nپوتین طبیعت گردی,500\nبوت زمستانی,300")
+        near = [{"keyword": "پوتین طبیعت گردی", "similarity": 6}, {"keyword": "بوت زمستانی", "similarity": 3}, {"keyword": "کفش کوه", "similarity": 10}]
+        kw.approve("test", [next(c["id"] for c in kw.view("test")["clusters"] if c["name"] == "پوتین طبیعت گردی")])
+        self.looked("topical", "کفش كوه", near)
+        self.assertEqual(len(self.groups()), 3)
+        self.assertEqual([i["type"] for i in kw.view("test")["issues"] if i["type"] != "no_data"], ["same_results"])
+        store = kw.load("test")
+        store["clusters"] = {}
+        kw._save("test", store)
+        self.assertEqual(self.groups(), {"کفش کوه": ["پوتین طبیعت گردی"], "بوت زمستانی": []})
+
+    def test_own_pages_outweigh_rivals(self):
+        rows = {k: {"keyword": k, "variants": [k], "volume": 10, "sources": [], "pages": [{"page": f"https://test.com/{n}/", "impressions": 50, "clicks": 1, "position": 8}]} for n, k in (("a", "کفش کوه"), ("b", "پوتین کوه"))}
+        project = {"brand_terms": [], "language": "fa", "slug": "test"}
+        near = {"results": {"کفش کوه": {"پوتین کوه": 9}, "پوتین کوه": {"کفش کوه": 9}}}
+        self.assertEqual(len(kw.clusters.build(project, {"keywords": rows, "clusters": {}, "pages": []}, near)["clusters"]), 2)
+        for row in rows.values():
+            row["pages"] = []
+        self.assertEqual(len(kw.clusters.build(project, {"keywords": rows, "clusters": {}, "pages": []}, near)["clusters"]), 1)
+
+    def test_unrelated_keywords_leave_the_map(self):
+        self.make(mode="new", gsc="no")
+        kw.import_text("test", "کفش کوه\nکفش عروس\nکفش مجلسی")
+        kw.import_text("test", "| keyword | cluster | section | target_url |\n|---|---|---|---|\n| کفش عروس | `حذف شود` | سایر | |\n| کفش مجلسی | حذف شود | | |")
+        view = kw.view("test")
+        self.assertEqual(([c["name"] for c in view["clusters"]], sorted(k["keyword"] for k in view["junk"])), (["کفش کوه"], ["کفش عروس", "کفش مجلسی"]))
+        self.assertEqual((view["count"], view["needs_volume"]), (3, 1))
+        kw.approve("test", [c["id"] for c in view["clusters"]])
+        self.assertEqual((self.steps()["map"]["done"], [b["name"] for b in intake.briefs("test")]), (True, ["کفش کوه"]))
+        kw.move("test", [k["key"] for k in view["junk"]], "")
+        self.assertEqual(len(kw.view("test")["clusters"]), 3)
+
+    def test_merging_clusters_keeps_the_decided_one(self):
+        self.make(mode="new", gsc="no")
+        kw.import_text("test", "keyword,volume\nکفش کوه,900\nپوتین کوه,500\nچادر,100")
+        ids = {c["name"]: c["id"] for c in kw.view("test")["clusters"]}
+        kw.edit_cluster("test", ids["پوتین کوه"], {"status": "تأییدشده", "target_url": "/boots/"})
+        with self.assertRaises(ws.WorkspaceError):
+            kw.merge("test", [ids["چادر"]])
+        with self.assertRaises(ws.WorkspaceError):
+            kw.merge("test", list(ids.values()), "حذف شود")
+        self.assertEqual(kw.merge("test", [ids["کفش کوه"], ids["پوتین کوه"]]), {"name": "کفش کوه", "merged": 2})
+        item = next(c for c in kw.view("test")["clusters"] if c["name"] == "کفش کوه")
+        self.assertEqual((len(item["keywords"]), item["status"], item["target_url"]), (2, "تأییدشده", "/boots/"))
+        with self.assertRaises(ws.WorkspaceError):   # نام خوشهٔ دیگری که انتخاب نشده است
+            kw.move("test", ["چادر"], "چادر")
+            kw.import_text("test", "الف\nب")
+            kw.merge("test", [c["id"] for c in kw.view("test")["clusters"] if c["name"] in ("الف", "ب")], "چادر")
+
     def test_stage_can_be_passed_and_returns_when_done(self):
         self.make(mode="new", gsc="no")
         self.assertTrue(intake.pass_step("test", "seeds")["steps"][1]["passed"])

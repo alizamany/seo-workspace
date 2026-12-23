@@ -112,7 +112,7 @@ def suggest(slug: str, dashboard: dict | None = None) -> list[dict]:
         for f in (review.content_view(page, report) or {"findings": []})["findings"]:
             if f["level"] in ("bad", "warn"):
                 add(page["url"], "technical" if f["level"] == "bad" else "content", f["title"])
-    for c in clusters.build(project, kw.load(slug))["clusters"]:
+    for c in kw.build(project, kw.load(slug))["clusters"]:
         if c["work_type"] == "جدید" and c["status"] == clusters.STATUSES[1]:
             url = c["target_url"] if c["target_url"].startswith("http") else f"https://{kw._domain(project)}{c['target_url']}"
             add(url, "create", f"{c['section']} برای «{c['primary']}»" + (f"؛ حجم ماهانه {c['volume']}" if c["volume"] else ""), round((c["volume"] or 0) * expected(5)), c["primary"])

@@ -80,7 +80,7 @@ def targets(slug: str) -> list[dict]:
     if not out:
         store = kw.load(slug)
         out = [{"url": c["target_url"], "label": nz.display_url(c["target_url"]), "keyword": c["primary"], "position": None, "impressions": None, "volume": c["volume"],
-                "related": [k["keyword"] for k in c["keywords"][1:6]]} for c in clusters.build(project, store)["clusters"] if c["bucket"] != "brand" and c["target_url"]]
+                "related": [k["keyword"] for k in c["keywords"][1:6]]} for c in kw.build(project, store)["clusters"] if c["bucket"] != "brand" and c["target_url"]]
     return out[:12]
 
 

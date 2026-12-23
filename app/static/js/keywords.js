@@ -170,7 +170,7 @@ export async function keywords({ root, project, state, params }) {
   const bankBox = el('section', { cls: 'panel' });
   const bank = async () => {
     const fresh = await api('GET', `/api/projects/${slug}/keywords`);
-    const rows = fresh.clusters.flatMap((c) => c.keywords.map((k) => ({ ...k, cluster: c.name, intent: c.intent })))
+    const rows = [...fresh.clusters.flatMap((c) => c.keywords.map((k) => ({ ...k, cluster: c.name, intent: c.intent }))), ...fresh.junk.map((k) => ({ ...k, cluster: 'حذف شود', intent: '–' }))]
       .sort((a, b) => (b.volume || 0) - (a.volume || 0) || (b.impressions || 0) - (a.impressions || 0));
     const chosen = new Set(), filter = el('input', { placeholder: 'فیلتر عبارت یا خوشه', 'aria-label': 'فیلتر بانک کلمات' }), list = el('div'), count = el('span', { cls: 'small' });
     const names = el('datalist', { id: 'clusters' }, fresh.clusters.map((c) => el('option', { value: c.name })));

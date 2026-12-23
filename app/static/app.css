@@ -95,7 +95,9 @@ main:has(>.dock) .builder .set{max-height:calc(100vh - 10rem)}
 @media (min-width:701px){.search.rival{grid-template-columns:minmax(0,1fr) auto}}
 td:has(>.btn.tail){text-align:end}
 .row.grow input{flex:1;width:auto!important;min-width:200px}
-.map td{padding:.55rem .45rem}.map td:nth-child(3){min-width:170px;max-width:230px}
+.map td{padding:.55rem .45rem}.map .goal{min-width:170px;max-width:260px}.map .topic th{background:var(--wash);color:var(--ink);font-weight:700;padding:.45rem .7rem;text-align:start}
+.picked{position:sticky;top:.5rem;z-index:3;background:var(--wash);border:1px solid var(--marker);border-radius:10px;padding:.5rem .8rem;margin-bottom:.7rem}.picked[hidden]{display:none}.picked label{display:flex;flex-direction:row;align-items:center;gap:.5rem}.picked label span{margin:0}.picked input{width:230px}.map .topic .small{font-weight:400;margin-inline-start:.7rem}
+.tidy .two{margin-top:.9rem}.tidy .two>div>p{margin:.2rem 0 .6rem}
 .map select{padding:.2rem .3rem;font-size:.85rem;width:auto}
 .edit{padding:.4rem 0 1rem}
 
