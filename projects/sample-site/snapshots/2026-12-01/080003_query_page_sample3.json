@@ -1,0 +1,109 @@
+{
+ "meta": {
+  "kind": "query_page",
+  "tool": "gsc_query",
+  "args": {},
+  "key": "sample3",
+  "source": "sample",
+  "fetched_at": "2026-12-01T08:00:03+00:00"
+ },
+ "data": {
+  "site_url": "sc-domain:example.com",
+  "range": [
+   "2026-11-02",
+   "2026-11-29"
+  ],
+  "search_type": "web",
+  "filters": [],
+  "totals": {
+   "clicks": 1486,
+   "impressions": 47920,
+   "ctr": 3.1,
+   "position": 7.9
+  },
+  "row_count": 10,
+  "rows_capped": false,
+  "top_rows": [
+   {
+    "query": "کفش کوهنوردی مردانه",
+    "page": "https://example.com/product-category/hiking-shoes/",
+    "clicks": 151,
+    "impressions": 5200,
+    "ctr": 2.9,
+    "position": 6.1
+   },
+   {
+    "query": "خرید کفش کوهنوردی",
+    "page": "https://example.com/product-category/hiking-shoes/",
+    "clicks": 55,
+    "impressions": 2907,
+    "ctr": 1.89,
+    "position": 9.1
+   },
+   {
+    "query": "چادر کوهنوردی",
+    "page": "https://example.com/product-category/tents/",
+    "clicks": 49,
+    "impressions": 2460,
+    "ctr": 1.99,
+    "position": 4.7
+   },
+   {
+    "query": "راهنمای خرید کفش کوهنوردی",
+    "page": "https://example.com/blog/%D8%B1%D8%A7%D9%87%D9%86%D9%85%D8%A7%DB%8C-%D8%AE%D8%B1%DB%8C%D8%AF-%DA%A9%D9%81%D8%B4-%DA%A9%D9%88%D9%87%D9%86%D9%88%D8%B1%D8%AF%DB%8C/",
+    "clicks": 71,
+    "impressions": 2450,
+    "ctr": 2.9,
+    "position": 7.8
+   },
+   {
+    "query": "کوله پشتی کوهنوردی",
+    "page": "https://example.com/product-category/backpacks/",
+    "clicks": 61,
+    "impressions": 2200,
+    "ctr": 2.77,
+    "position": 6.2
+   },
+   {
+    "query": "خرید کفش کوهنوردی",
+    "page": "https://example.com/blog/%D8%B1%D8%A7%D9%87%D9%86%D9%85%D8%A7%DB%8C-%D8%AE%D8%B1%DB%8C%D8%AF-%DA%A9%D9%81%D8%B4-%DA%A9%D9%88%D9%87%D9%86%D9%88%D8%B1%D8%AF%DB%8C/",
+    "clicks": 29,
+    "impressions": 2193,
+    "ctr": 1.32,
+    "position": 10.5
+   },
+   {
+    "query": "هدلامپ",
+    "page": "https://example.com/product-category/headlamps/",
+    "clicks": 47,
+    "impressions": 1400,
+    "ctr": 3.36,
+    "position": 6.4
+   },
+   {
+    "query": "کوله‌پشتی کوهنوردی",
+    "page": "https://example.com/blog/how-to-pack-backpack/",
+    "clicks": 3,
+    "impressions": 1390,
+    "ctr": 0.22,
+    "position": 9.4
+   },
+   {
+    "query": "کیسه خواب پر",
+    "page": "https://example.com/blog/sleeping-bag-guide/",
+    "clicks": 20,
+    "impressions": 816,
+    "ctr": 2.45,
+    "position": 8.0
+   },
+   {
+    "query": "کیسه خواب پر",
+    "page": "https://example.com/product-category/sleeping-bags/",
+    "clicks": 6,
+    "impressions": 334,
+    "ctr": 1.8,
+    "position": 9.0
+   }
+  ]
+ }
+}

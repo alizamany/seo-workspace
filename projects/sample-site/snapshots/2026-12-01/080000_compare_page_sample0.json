@@ -1,0 +1,152 @@
+{
+ "meta": {
+  "kind": "compare_page",
+  "tool": "gsc_compare_periods",
+  "args": {},
+  "key": "sample0",
+  "source": "sample",
+  "fetched_at": "2026-12-01T08:00:00+00:00"
+ },
+ "data": {
+  "site_url": "sc-domain:example.com",
+  "current": [
+   "2026-11-02",
+   "2026-11-29"
+  ],
+  "previous": [
+   "2026-10-05",
+   "2026-11-01"
+  ],
+  "search_type": "web",
+  "totals_current": {
+   "clicks": 1486,
+   "impressions": 47920,
+   "ctr": 3.1,
+   "position": 7.9
+  },
+  "totals_previous": {
+   "clicks": 1612,
+   "impressions": 44310,
+   "ctr": 3.64,
+   "position": 7.4
+  },
+  "losers": [
+   {
+    "page": "https://example.com/blog/%D8%B1%D8%A7%D9%87%D9%86%D9%85%D8%A7%DB%8C-%D8%AE%D8%B1%DB%8C%D8%AF-%DA%A9%D9%81%D8%B4-%DA%A9%D9%88%D9%87%D9%86%D9%88%D8%B1%D8%AF%DB%8C/",
+    "clicks_prev": 412,
+    "clicks_cur": 236,
+    "clicks_delta": -176,
+    "impr_prev": 9800,
+    "impr_cur": 9100,
+    "pos_prev": 5.2,
+    "pos_cur": 8.4,
+    "status": "changed"
+   },
+   {
+    "page": "https://example.com/product-category/backpacks/",
+    "clicks_prev": 288,
+    "clicks_cur": 190,
+    "clicks_delta": -98,
+    "impr_prev": 7400,
+    "impr_cur": 5100,
+    "pos_prev": 6.1,
+    "pos_cur": 6.3,
+    "status": "changed"
+   },
+   {
+    "page": "https://example.com/product-category/tents/",
+    "clicks_prev": 175,
+    "clicks_cur": 121,
+    "clicks_delta": -54,
+    "impr_prev": 5200,
+    "impr_cur": 5350,
+    "pos_prev": 4.8,
+    "pos_cur": 4.9,
+    "status": "changed"
+   },
+   {
+    "page": "https://example.com/blog/sleeping-bag-guide/",
+    "clicks_prev": 96,
+    "clicks_cur": 71,
+    "clicks_delta": -25,
+    "impr_prev": 3100,
+    "impr_cur": 2900,
+    "pos_prev": 7.7,
+    "pos_cur": 8.9,
+    "status": "changed"
+   },
+   {
+    "page": "https://example.com/product-category/jackets/",
+    "clicks_prev": 84,
+    "clicks_cur": 69,
+    "clicks_delta": -15,
+    "impr_prev": 2600,
+    "impr_cur": 2450,
+    "pos_prev": 9.2,
+    "pos_cur": 9.6,
+    "status": "changed"
+   }
+  ],
+  "winners": [
+   {
+    "page": "https://example.com/product-category/hiking-shoes/",
+    "clicks_prev": 310,
+    "clicks_cur": 452,
+    "clicks_delta": 142,
+    "impr_prev": 11200,
+    "impr_cur": 14900,
+    "pos_prev": 8.8,
+    "pos_cur": 6.9,
+    "status": "changed"
+   },
+   {
+    "page": "https://example.com/blog/winter-hiking-checklist/",
+    "clicks_prev": 22,
+    "clicks_cur": 118,
+    "clicks_delta": 96,
+    "impr_prev": 900,
+    "impr_cur": 4300,
+    "pos_prev": 11.4,
+    "pos_cur": 6.2,
+    "status": "changed"
+   },
+   {
+    "page": "https://example.com/product-category/headlamps/",
+    "clicks_prev": 64,
+    "clicks_cur": 93,
+    "clicks_delta": 29,
+    "impr_prev": 2100,
+    "impr_cur": 2800,
+    "pos_prev": 7.5,
+    "pos_cur": 6.8,
+    "status": "changed"
+   }
+  ],
+  "lost": [
+   {
+    "page": "https://example.com/blog/summer-sale/",
+    "clicks_prev": 31,
+    "clicks_cur": 0,
+    "clicks_delta": -31,
+    "impr_prev": 640,
+    "impr_cur": 0,
+    "pos_prev": 8.1,
+    "pos_cur": null,
+    "status": "lost"
+   }
+  ],
+  "new": [
+   {
+    "page": "https://example.com/product-category/crampons/",
+    "clicks_prev": 0,
+    "clicks_cur": 14,
+    "clicks_delta": 14,
+    "impr_prev": 0,
+    "impr_cur": 820,
+    "pos_prev": null,
+    "pos_cur": 13.6,
+    "status": "new"
+   }
+  ]
+ }
+}

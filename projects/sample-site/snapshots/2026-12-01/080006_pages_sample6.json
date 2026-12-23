@@ -1,0 +1,113 @@
+{
+ "meta": {
+  "kind": "pages",
+  "tool": "gsc_query",
+  "args": {},
+  "key": "sample6",
+  "source": "sample",
+  "fetched_at": "2026-12-01T08:00:06+00:00"
+ },
+ "data": {
+  "site_url": "sc-domain:example.com",
+  "range": [
+   "2026-11-02",
+   "2026-11-29"
+  ],
+  "search_type": "web",
+  "filters": [],
+  "totals": {
+   "clicks": 1486,
+   "impressions": 47920,
+   "ctr": 3.1,
+   "position": 7.9
+  },
+  "row_count": 12,
+  "rows_capped": false,
+  "top_rows": [
+   {
+    "page": "https://example.com/product-category/hiking-shoes/",
+    "clicks": 452,
+    "impressions": 14900,
+    "ctr": 3.03,
+    "position": 6.9
+   },
+   {
+    "page": "https://example.com/blog/%D8%B1%D8%A7%D9%87%D9%86%D9%85%D8%A7%DB%8C-%D8%AE%D8%B1%DB%8C%D8%AF-%DA%A9%D9%81%D8%B4-%DA%A9%D9%88%D9%87%D9%86%D9%88%D8%B1%D8%AF%DB%8C/",
+    "clicks": 236,
+    "impressions": 9100,
+    "ctr": 2.59,
+    "position": 8.4
+   },
+   {
+    "page": "https://example.com/product-category/tents/",
+    "clicks": 121,
+    "impressions": 5350,
+    "ctr": 2.26,
+    "position": 4.9
+   },
+   {
+    "page": "https://example.com/product-category/backpacks/",
+    "clicks": 190,
+    "impressions": 5100,
+    "ctr": 3.73,
+    "position": 6.3
+   },
+   {
+    "page": "https://example.com/blog/winter-hiking-checklist/",
+    "clicks": 118,
+    "impressions": 4300,
+    "ctr": 2.74,
+    "position": 6.2
+   },
+   {
+    "page": "https://example.com/blog/sleeping-bag-guide/",
+    "clicks": 71,
+    "impressions": 2900,
+    "ctr": 2.45,
+    "position": 8.9
+   },
+   {
+    "page": "https://example.com/product-category/headlamps/",
+    "clicks": 93,
+    "impressions": 2800,
+    "ctr": 3.32,
+    "position": 6.8
+   },
+   {
+    "page": "https://example.com/product-category/jackets/",
+    "clicks": 69,
+    "impressions": 2450,
+    "ctr": 2.82,
+    "position": 9.6
+   },
+   {
+    "page": "https://example.com/blog/how-to-wash-tent/",
+    "clicks": 0,
+    "impressions": 1240,
+    "ctr": 0,
+    "position": 18.4
+   },
+   {
+    "page": "https://example.com/product-category/crampons/",
+    "clicks": 14,
+    "impressions": 820,
+    "ctr": 1.71,
+    "position": 13.6
+   },
+   {
+    "page": "https://example.com/product-category/climbing-ropes/",
+    "clicks": 0,
+    "impressions": 760,
+    "ctr": 0,
+    "position": 22.7
+   },
+   {
+    "page": "https://example.com/blog/damavand-route-map/",
+    "clicks": 0,
+    "impressions": 410,
+    "ctr": 0,
+    "position": 15.2
+   }
+  ]
+ }
+}

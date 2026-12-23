@@ -1,0 +1,223 @@
+"""فضای کار روی دیسک: مسیرها، تنظیمات، پروژه‌ها و اسنپ‌شات‌ها."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+CODE = Path(__file__).resolve().parent.parent
+ROOT = Path(os.environ.get("SEO_WORKSPACE_ROOT") or CODE)
+PROJECTS = ROOT / "projects"
+EXPORTS = ROOT / "exports"
+PLAYBOOKS = ROOT / "playbooks"
+TEMPLATES = ROOT / "templates"
+
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
+SITE_RE = re.compile(r"^(sc-domain:[^\s/]+|https?://\S+/)$")
+EDITABLE = ("context.md", "rules.md")
+LANGUAGES = {"fa": "فارسی", "de": "آلمانی", "en": "انگلیسی"}
+
+
+class WorkspaceError(Exception):
+    """خطای قابل نمایش به کاربر."""
+
+
+def env(name: str, default: str = "") -> str:
+    """مقدار از متغیر محیطی یا فایل .env (هر بار تازه خوانده می‌شود)."""
+    if os.environ.get(name):
+        return os.environ[name].strip()
+    path = ROOT / ".env"
+    if path.exists():
+        for line in path.read_text("utf-8-sig").splitlines():
+            key, sep, value = line.partition("=")
+            if sep and key.strip() == name:
+                return value.strip().strip("\"'") or default
+    return default
+
+
+def write_text(path: Path, text: str) -> None:
+    """نوشتن اتمیک تا قطع شدن برنامه فایل نیمه‌کاره نسازد."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+    tmp.replace(path)
+
+
+def seed() -> None:
+    """وقتی داده جدا از کد است (روی سرور)، فایل‌های پایهٔ ناموجود را کپی می‌کند و چیزی را بازنویسی نمی‌کند."""
+    if ROOT.resolve() == CODE:
+        return
+    for source in [CODE / "AGENTS.md", *(p for d in ("playbooks", "templates", "projects/sample-site") for p in (CODE / d).rglob("*"))]:
+        target = ROOT / source.relative_to(CODE)
+        if source.is_file() and not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+
+
+# ---------- پروژه‌ها ----------
+
+def project_dir(slug: str) -> Path:
+    if not SLUG_RE.match(slug or ""):
+        raise WorkspaceError("شناسهٔ پروژه فقط می‌تواند حروف کوچک انگلیسی، عدد و خط تیره داشته باشد.")
+    path = PROJECTS / slug
+    if not (path / "project.json").exists():
+        raise WorkspaceError(f"پروژه‌ای با شناسهٔ «{slug}» پیدا نشد.")
+    return path
+
+
+def load_project(slug: str) -> dict:
+    data = json.loads((project_dir(slug) / "project.json").read_text("utf-8"))
+    return {"country": "", "brand_terms": [], "language": "fa", "min_impressions": 30, **data, "slug": slug}
+
+
+def list_projects() -> list[dict]:
+    if not PROJECTS.exists():
+        return []
+    found = [load_project(p.parent.name) for p in PROJECTS.glob("*/project.json") if SLUG_RE.match(p.parent.name)]
+    return sorted(found, key=lambda p: (p.get("sample", False), p["name"]))
+
+
+def _clean_settings(data: dict) -> dict:
+    name = str(data.get("name", "")).strip()
+    site = str(data.get("site_url", "")).strip()
+    country = re.sub(r"\s", "", str(data.get("country", ""))).lower()
+    language = data.get("language", "fa")
+    if not name:
+        raise WorkspaceError("نام پروژه را بنویسید.")
+    if not SITE_RE.match(site):
+        raise WorkspaceError("آدرس Property باید دقیقاً مثل سرچ کنسول باشد: sc-domain:example.com یا https://example.com/")
+    if country and not re.match(r"^[a-z]{3}(,[a-z]{3})*$", country):
+        raise WorkspaceError("کشور را با کد سه‌حرفی بنویسید، مثل irn یا deu,aut,che.")
+    if language not in LANGUAGES:
+        raise WorkspaceError("زبان خروجی باید fa، de یا en باشد.")
+    terms = data.get("brand_terms") or []
+    if isinstance(terms, str):
+        terms = re.split(r"[,،\n]", terms)
+    try:
+        minimum = max(0, int(data.get("min_impressions") or 30))
+    except (TypeError, ValueError):
+        raise WorkspaceError("حداقل نمایش باید عدد باشد.") from None
+    return {"name": name, "site_url": site, "language": language, "country": country,
+            "brand_terms": [t.strip() for t in terms if t.strip()], "min_impressions": minimum}
+
+
+def create_project(data: dict) -> dict:
+    slug = str(data.get("slug", "")).strip()
+    if not SLUG_RE.match(slug):
+        raise WorkspaceError("شناسهٔ پوشه فقط حروف کوچک انگلیسی، عدد و خط تیره می‌پذیرد؛ مثل my-client.")
+    settings = _clean_settings(data)
+    path = PROJECTS / slug
+    if path.exists():
+        raise WorkspaceError(f"پوشهٔ «{slug}» از قبل وجود دارد.")
+    (path / "snapshots").mkdir(parents=True)
+    for name in EDITABLE:
+        text = (TEMPLATES / name).read_text("utf-8")
+        text = (text.replace("{{name}}", settings["name"]).replace("{{site_url}}", settings["site_url"])
+                .replace("{{language}}", LANGUAGES[settings["language"]])
+                .replace("{{date}}", datetime.now().strftime("%Y-%m-%d")))
+        write_text(path / name, text)
+    write_text(path / "project.json", json.dumps(settings, ensure_ascii=False, indent=2) + "\n")
+    return load_project(slug)
+
+
+def update_project(slug: str, data: dict) -> dict:
+    current = load_project(slug)
+    settings = _clean_settings({**current, **data})
+    if settings["site_url"] != current["site_url"] and list_snapshots(slug):
+        raise WorkspaceError("این پروژه دادهٔ ذخیره‌شده دارد؛ برای Property دیگر یک پروژهٔ تازه بسازید تا داده‌ها قاطی نشوند.")
+    if current.get("sample"):
+        settings["sample"] = True
+    write_text(project_dir(slug) / "project.json", json.dumps(settings, ensure_ascii=False, indent=2) + "\n")
+    return load_project(slug)
+
+
+def read_doc(slug: str, name: str) -> str:
+    if name not in EDITABLE:
+        raise WorkspaceError("این فایل قابل خواندن از داشبورد نیست.")
+    path = project_dir(slug) / name
+    return path.read_text("utf-8-sig") if path.exists() else ""
+
+
+def write_doc(slug: str, name: str, text: str) -> None:
+    if name not in EDITABLE:
+        raise WorkspaceError("این فایل قابل ویرایش از داشبورد نیست.")
+    write_text(project_dir(slug) / name, text.replace("\r\n", "\n"))
+
+
+def agents_md() -> str:
+    path = ROOT / "AGENTS.md"
+    return path.read_text("utf-8-sig") if path.exists() else ""
+
+
+# ---------- اسنپ‌شات‌ها (کش محلی) ----------
+
+def args_key(tool: str, args: dict) -> str:
+    raw = json.dumps([tool, args], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()[:12]
+
+
+def save_snapshot(slug: str, kind: str, tool: str, args: dict, data: dict, source: str, **extra) -> dict:
+    now = datetime.now(timezone.utc)
+    # کلید محتوا برای واردشده‌ها، تا دو خروجی متفاوت روی هم نیفتند
+    key = args_key(tool, args if source == "mcp" else {"imported": data})
+    meta = {"kind": kind, "tool": tool, "args": args, "key": key, "source": source,
+            "fetched_at": now.isoformat(timespec="seconds"), **extra}
+    path = project_dir(slug) / "snapshots" / now.strftime("%Y-%m-%d") / f"{now.strftime('%H%M%S')}_{kind}_{key}.json"
+    write_text(path, json.dumps({"meta": meta, "data": data}, ensure_ascii=False, indent=1))
+    return {"meta": meta, "data": data, "file": path.name}
+
+
+def detect_kind(data: dict) -> tuple[str, str]:
+    if "striking_distance" in data:
+        return "opportunities", "gsc_opportunities"
+    if "totals_current" in data:
+        rows = [r for key in ("losers", "winners", "lost", "new") for r in data.get(key, [])]
+        if not rows:
+            raise WorkspaceError("خروجی مقایسه هیچ ردیفی ندارد.")
+        return ("compare_page" if "page" in rows[0] else "compare_query"), "gsc_compare_periods"
+    rows = data.get("top_rows") or []
+    if rows and "date" in rows[0]:
+        return "daily", "gsc_query"
+    if rows and "query" in rows[0] and "page" in rows[0]:
+        return "query_page", "gsc_query"
+    if rows and "page" in rows[0] and set(rows[0]) <= {"page", "clicks", "impressions", "ctr", "position"} and not data.get("filters"):
+        return "pages", "gsc_query"
+    raise WorkspaceError("نوع خروجی شناخته نشد. فقط خروجی خام compare_periods، opportunities و query (با date، page یا query+page) پذیرفته می‌شود.")
+
+
+def list_snapshots(slug: str) -> list[dict]:
+    """همهٔ اسنپ‌شات‌ها، تازه‌ترین اول. JSON خام MCP که دستی در پوشه گذاشته شده هم خوانده می‌شود."""
+    out = []
+    base = project_dir(slug) / "snapshots"
+    for path in base.rglob("*.json"):
+        try:
+            snap = json.loads(path.read_text("utf-8-sig"))
+            if "meta" not in snap:
+                kind, tool = detect_kind(snap)
+                saved = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
+                snap = {"meta": {"kind": kind, "tool": tool, "args": {}, "source": "file", "fetched_at": saved}, "data": snap}
+            data, kind = snap["data"], snap["meta"]["kind"]
+            snap["meta"]["fetched_at"], data["site_url"]
+            (data["current"], data["previous"]) if kind.startswith("compare") else data["range"]
+        except (ValueError, KeyError, TypeError, WorkspaceError):
+            continue
+        snap["file"] = path.relative_to(base).as_posix()
+        out.append(snap)
+    return sorted(out, key=lambda s: s["meta"]["fetched_at"], reverse=True)
+
+
+def cached(slug: str, tool: str, args: dict) -> dict | None:
+    try:
+        ttl = float(env("CACHE_TTL_HOURS", "24"))
+    except ValueError:
+        ttl = 24.0
+    key, oldest = args_key(tool, args), datetime.now(timezone.utc) - timedelta(hours=ttl)
+    for snap in list_snapshots(slug):
+        if snap["meta"].get("key") == key and datetime.fromisoformat(snap["meta"]["fetched_at"]) >= oldest:
+            return snap
+    return None

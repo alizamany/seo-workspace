@@ -1,0 +1,152 @@
+{
+ "meta": {
+  "kind": "compare_query",
+  "tool": "gsc_compare_periods",
+  "args": {},
+  "key": "sample1",
+  "source": "sample",
+  "fetched_at": "2026-12-01T08:00:01+00:00"
+ },
+ "data": {
+  "site_url": "sc-domain:example.com",
+  "current": [
+   "2026-11-02",
+   "2026-11-29"
+  ],
+  "previous": [
+   "2026-10-05",
+   "2026-11-01"
+  ],
+  "search_type": "web",
+  "totals_current": {
+   "clicks": 1486,
+   "impressions": 47920,
+   "ctr": 3.1,
+   "position": 7.9
+  },
+  "totals_previous": {
+   "clicks": 1612,
+   "impressions": 44310,
+   "ctr": 3.64,
+   "position": 7.4
+  },
+  "losers": [
+   {
+    "query": "راهنمای خرید کفش کوهنوردی",
+    "clicks_prev": 148,
+    "clicks_cur": 71,
+    "clicks_delta": -77,
+    "impr_prev": 2600,
+    "impr_cur": 2450,
+    "pos_prev": 3.9,
+    "pos_cur": 7.8,
+    "status": "changed"
+   },
+   {
+    "query": "خرید کفش کوهنوردی",
+    "clicks_prev": 131,
+    "clicks_cur": 84,
+    "clicks_delta": -47,
+    "impr_prev": 4900,
+    "impr_cur": 5100,
+    "pos_prev": 7.2,
+    "pos_cur": 9.7,
+    "status": "changed"
+   },
+   {
+    "query": "کوله پشتی کوهنوردی",
+    "clicks_prev": 97,
+    "clicks_cur": 61,
+    "clicks_delta": -36,
+    "impr_prev": 3300,
+    "impr_cur": 2200,
+    "pos_prev": 6.0,
+    "pos_cur": 6.2,
+    "status": "changed"
+   },
+   {
+    "query": "چادر کوهنوردی",
+    "clicks_prev": 70,
+    "clicks_cur": 49,
+    "clicks_delta": -21,
+    "impr_prev": 2400,
+    "impr_cur": 2460,
+    "pos_prev": 4.6,
+    "pos_cur": 4.7,
+    "status": "changed"
+   },
+   {
+    "query": "کیسه خواب پر",
+    "clicks_prev": 38,
+    "clicks_cur": 26,
+    "clicks_delta": -12,
+    "impr_prev": 1200,
+    "impr_cur": 1150,
+    "pos_prev": 6.9,
+    "pos_cur": 8.3,
+    "status": "changed"
+   }
+  ],
+  "winners": [
+   {
+    "query": "کفش کوهنوردی مردانه",
+    "clicks_prev": 88,
+    "clicks_cur": 151,
+    "clicks_delta": 63,
+    "impr_prev": 3900,
+    "impr_cur": 5200,
+    "pos_prev": 8.4,
+    "pos_cur": 6.1,
+    "status": "changed"
+   },
+   {
+    "query": "وسایل کوهنوردی زمستانی",
+    "clicks_prev": 6,
+    "clicks_cur": 58,
+    "clicks_delta": 52,
+    "impr_prev": 310,
+    "impr_cur": 1900,
+    "pos_prev": 13.2,
+    "pos_cur": 5.8,
+    "status": "changed"
+   },
+   {
+    "query": "هدلامپ",
+    "clicks_prev": 30,
+    "clicks_cur": 47,
+    "clicks_delta": 17,
+    "impr_prev": 1100,
+    "impr_cur": 1400,
+    "pos_prev": 7.1,
+    "pos_cur": 6.4,
+    "status": "changed"
+   }
+  ],
+  "lost": [
+   {
+    "query": "حراج تابستانه کوله",
+    "clicks_prev": 9,
+    "clicks_cur": 0,
+    "clicks_delta": -9,
+    "impr_prev": 140,
+    "impr_cur": 0,
+    "pos_prev": 6.6,
+    "pos_cur": null,
+    "status": "lost"
+   }
+  ],
+  "new": [
+   {
+    "query": "یخ شکن کفش",
+    "clicks_prev": 0,
+    "clicks_cur": 11,
+    "clicks_delta": 11,
+    "impr_prev": 0,
+    "impr_cur": 690,
+    "pos_prev": null,
+    "pos_cur": 14.1,
+    "status": "new"
+   }
+  ]
+ }
+}
