@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import threading
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -40,21 +41,28 @@ def env(name: str, default: str = "") -> str:
     return default
 
 
+_connections_lock = threading.Lock()
+
+
 def connections() -> dict:
     """اتصال‌هایی که از داشبورد ذخیره شده‌اند. مقدارها محرمانه‌اند و به مرورگر برنمی‌گردند."""
     path = ROOT / ".connections.json"
     return json.loads(path.read_text("utf-8")) if path.exists() else {}
 
 
-def save_connection(server: str, url: str, header: str) -> None:
-    data = connections()
-    data[server] = {"url": url, "header": header}
-    path = ROOT / ".connections.json"
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.unlink(missing_ok=True)
-    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as handle:
-        json.dump(data, handle)
-    tmp.replace(path)
+def save_connection(server: str, url: str, header: str, grant: dict | None = None, replaces: dict | None = None) -> None:
+    """grant توکن ورود مرورگری است. با replaces فقط وقتی ذخیره می‌شود که در این فاصله اتصال عوض نشده باشد."""
+    with _connections_lock:
+        data = connections()
+        if replaces is not None and data.get(server, {}).get("grant") != replaces:
+            return
+        data[server] = {"url": url, "header": header, **({"grant": grant} if grant else {})}
+        path = ROOT / ".connections.json"
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.unlink(missing_ok=True)
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        tmp.replace(path)
 
 
 def write_text(path: Path, text: str) -> None:

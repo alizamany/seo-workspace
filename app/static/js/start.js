@@ -20,25 +20,35 @@ export async function start({ root, project, state }) {
 const SERVERS = {
   marketmetrik: { title: 'MarketMetrik (سرچ کنسول)', key: 'mcp', help: 'همان URL کانکتور MarketMetrik در تنظیمات Connectors در Claude. مقایسهٔ دوره‌ای، فرصت‌ها و کوئری‌ها از اینجا می‌آید.', label: 'هدر احراز هویت (فقط اگر لازم است)', sample: 'Authorization: Bearer …' },
   seosignal: { title: 'سئو سیگنال (تحقیق کلمه)', key: 'signal', help: 'URL کانکتور سئو سیگنال در Claude. اگر کلید داخل خود URL نیست، آن را از «حساب کاربری، API» در سئو سیگنال به شکل ایمیل:توکن بگذارید.', label: 'کلید API (ایمیل:توکن)', sample: 'you@example.com:token' },
-  triboon: { title: 'تریبون (رسانهٔ رپورتاژ)', key: 'triboon', help: 'URL کانکتور تریبون در Claude. فقط جست‌وجوی رسانه خوانده می‌شود؛ سفارشی ثبت نمی‌شود. اگر وصل نشد، بخش رپورتاژ با کانکتور خود Claude هم کار می‌کند.', label: 'هدر احراز هویت (فقط اگر لازم است)', sample: 'Authorization: Bearer …' },
+  triboon: { title: 'تریبون (رسانهٔ رپورتاژ)', key: 'triboon', url: 'https://hirefahimeh.com/mcp', action: 'ورود و اتصال', help: 'دکمه را بزنید و در صفحهٔ خود تریبون وارد شوید؛ بعد به همین‌جا برمی‌گردید. ابزار فقط رسانه‌ها را جست‌وجو می‌کند و سفارشی ثبت نمی‌کند.' },
 };
 
-export function connections({ root, state, reload }) {
+export async function connections({ root, state, reload }) {
+  const { result: login } = await api('GET', '/api/login-result').catch(() => ({}));
   root.replaceChildren(el('h1', { style: 'margin-bottom:.4rem' }, 'اتصال‌ها'),
     el('p', { cls: 'muted', style: 'margin-bottom:1rem' }, 'اتصال پیش از ذخیره آزمایش می‌شود. آدرس و کلید فقط روی همین سرور می‌مانند و دیگر در صفحه نمایش داده نمی‌شوند.'),
+    login && el('div', { cls: `notice${login.ok ? '' : ' bad'}`, role: 'status' }, login.ok ? `وارد شدید و اتصال «${SERVERS[login.server].title}» آزمایش و ذخیره شد.` : login.message) || '',
     el('div', { cls: 'two cards' }, Object.entries(SERVERS).map(([id, s]) => {
-      const url = el('input', { type: 'password', dir: 'ltr', autocomplete: 'off', placeholder: 'https://…' });
+      const url = el('input', { type: s.url ? 'url' : 'password', dir: 'ltr', autocomplete: 'off', placeholder: 'https://…', value: s.url || '' });
       const header = el('input', { type: 'password', dir: 'ltr', autocomplete: 'off', placeholder: s.sample });
-      const status = el('p', { cls: 'small' }, state[s.key] ? 'آدرس ذخیره شده است. برای تغییر، مقدار تازه بدهید.' : 'هنوز وصل نیست.');
+      const known = state.logins.includes(id);
+      const connect = (again) => busy(async () => {
+        const result = await api('POST', `/api/connections/${id}`, again ? {} : { url: url.value, header: header.value });
+        if (result.login) {
+          status.textContent = 'به صفحهٔ ورود سرویس می‌روید و بعد به همین‌جا برمی‌گردید.';
+          location.href = result.login;
+          return;
+        }
+        url.value = s.url || ''; header.value = '';
+        await reload();
+        status.className = 'small up';
+        status.textContent = id === 'triboon' ? 'وصل شد.' : `وصل شد. ${num(result.sites)} سایت در این حساب دیده می‌شود.`;
+        toast('اتصال ذخیره شد.');
+      });
+      const status = el('p', { cls: 'small' }, known ? 'با ورود مرورگری وصل است.' : state[s.key] ? 'آدرس ذخیره شده است. برای تغییر، مقدار تازه بدهید.' : 'هنوز وصل نیست.');
       return el('section', { cls: 'panel form' }, el('h2', {}, s.title), el('p', { cls: 'muted small' }, s.help),
-        el('label', {}, el('span', {}, 'آدرس MCP'), url), el('label', {}, el('span', {}, s.label), header), status,
-        el('div', {}, el('button', { cls: 'btn main', onclick: busy(async () => {
-          const result = await api('POST', `/api/connections/${id}`, { url: url.value, header: header.value });
-          url.value = ''; header.value = '';
-          await reload();
-          status.className = 'small up';
-          status.textContent = id === 'triboon' ? 'وصل شد.' : `وصل شد. ${num(result.sites)} سایت در این حساب دیده می‌شود.`;
-          toast('اتصال ذخیره شد.');
-        }) }, 'آزمایش و ذخیره')));
+        el('label', {}, el('span', {}, 'آدرس MCP'), url), s.label && el('label', {}, el('span', {}, s.label), header), status,
+        el('div', { cls: 'row' }, el('button', { cls: 'btn main', onclick: connect(false) }, s.action || 'آزمایش و ذخیره'),
+          known && !s.action && el('button', { cls: 'btn', onclick: connect(true) }, 'ورود دوباره')));
     })));
 }

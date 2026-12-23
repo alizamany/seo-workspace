@@ -28,6 +28,7 @@ import intake  # noqa: E402
 import keywords as kw  # noqa: E402
 import mcp_client  # noqa: E402
 import normalize as nz  # noqa: E402
+import oauth  # noqa: E402
 import pack_context as pc  # noqa: E402
 import render_html  # noqa: E402
 import reportage  # noqa: E402
@@ -385,6 +386,59 @@ class Storage(unittest.TestCase):
             del os.environ["MARKETMETRIK_MCP_URL"], os.environ["MARKETMETRIK_MCP_HEADER"]
 
 
+class FakeOauth(BaseHTTPRequestHandler):
+    """سرور MCP با ورود مرورگری. مثل تریبون نشانی مشخصات در پاسخ 401 وجود ندارد؛ PKCE، resource و چرخش توکن را واقعاً بررسی می‌کند."""
+    codes, access, renew, tools, change = {}, "", "", [], {}
+
+    def reply(self, status, data=None, **headers):
+        body = json.dumps(data or {}).encode()
+        self.send_response(status)
+        for name, value in {"Content-Type": "application/json", "Content-Length": str(len(body)), **headers}.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        cls, base = FakeOauth, f"http://{self.headers['Host']}"
+        path, _, query = self.path.partition("?")
+        if path == "/.well-known/oauth-protected-resource":
+            return self.reply(200, {"resource": base, "authorization_servers": [base], "scopes_supported": ["mcp"], **cls.change})
+        if path == "/.well-known/oauth-authorization-server":
+            return self.reply(200, {"issuer": base, "authorization_endpoint": f"{base}/authorize", "token_endpoint": f"{base}/token",
+                                    "registration_endpoint": f"{base}/register", "code_challenge_methods_supported": ["S256"], **cls.change})
+        if path == "/authorize":
+            asked = {k: v[0] for k, v in server.parse_qs(query).items()}
+            assert asked["client_id"] == "c1" and asked["resource"] == base
+            cls.codes["code1"] = asked
+            return self.reply(302, Location=f"{asked['redirect_uri']}?code=code1&state={asked['state']}")
+        self.reply(404)
+
+    def do_POST(self):
+        cls, raw = FakeOauth, self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/register":
+            assert json.loads(raw)["redirect_uris"][0].endswith("/oauth/callback")
+            return self.reply(201, {"client_id": "c1"})
+        if self.path == "/token":
+            form = {k: v[0] for k, v in server.parse_qs(raw.decode()).items()}
+            if form["grant_type"] == "authorization_code":
+                asked = cls.codes.pop(form["code"])
+                proof = server.base64.urlsafe_b64encode(server.hashlib.sha256(form["code_verifier"].encode()).digest()).rstrip(b"=").decode()
+                good = proof == asked["code_challenge"] and form["redirect_uri"] == asked["redirect_uri"]
+            else:
+                good = form["refresh_token"] == cls.renew
+            if not good:
+                return self.reply(400, {"error": "invalid_grant"})
+            cls.count = getattr(cls, "count", 0) + 1
+            cls.access, cls.renew = f"secret-access-{cls.count}", f"secret-renew-{cls.count}"
+            return self.reply(200, {"access_token": cls.access, "token_type": "Bearer", "refresh_token": cls.renew, "expires_in": 3600})
+        if not cls.access or self.headers["Authorization"] != f"Bearer {cls.access}":
+            return self.reply(401, WWW_Authenticate=f'Bearer scope="mcp", resource_metadata="http://{self.headers["Host"]}/.well-known/oauth-protected-resource/mcp"')
+        message = json.loads(raw)
+        if message["method"] == "tools/call":
+            cls.tools.append(message["params"]["name"])
+        self.reply(200, {"jsonrpc": "2.0", "id": message.get("id"), "result": {"content": [{"type": "text", "text": '{"items": []}'}]}})
+
+
 class FakeSignal(BaseHTTPRequestHandler):
     """سئو سیگنال ساختگی با همان ساختار پاسخ واقعی."""
     fail = False
@@ -577,6 +631,59 @@ class Http(unittest.TestCase):
         self.assertEqual(status("/exports/%2e%2e/AGENTS.md"), 404)
         httpd.shutdown()
 
+    def test_browser_login(self):
+        remote, far = serve(FakeOauth)
+        httpd, url = serve(server.Handler)
+        saved = lambda: json.loads((TMP / ".connections.json").read_text("utf-8"))["triboon"]
+
+        def get(address, data=None):
+            request = urllib.request.Request(address, json.dumps(data).encode() if data is not None else None, {"Content-Type": "application/json"} if data is not None else {})
+            try:
+                with oauth.OPENER.open(request) as response:
+                    return response.status, response.read().decode(), response.headers
+            except urllib.error.HTTPError as exc:
+                with exc:
+                    return exc.code, exc.read().decode(), exc.headers
+        begin = lambda: json.loads(get(f"{url}/api/connections/triboon", {"url": f"{far}/mcp"})[1])
+        try:
+            back = get(begin()["login"])[2]["Location"]
+            self.assertTrue(back.startswith(f"{url}/oauth/callback?code="))
+            self.assertFalse(mcp_client.configured("triboon"))
+            status, _, headers = get(back)
+            self.assertEqual((status, headers["Location"]), (303, "/#/connections"))
+            result = lambda: json.loads(get(f"{url}/api/login-result")[1])["result"]
+            self.assertEqual([result(), result()], [{"ok": True, "server": "triboon"}, None])
+            self.assertEqual((TMP / ".connections.json").stat().st_mode & 0o777, 0o600)
+            state = get(f"{url}/api/state")[1]
+            self.assertIn('"logins": ["triboon"]', state)
+            self.assertNotIn("secret", state)
+            get(back)  # همان نشانی برگشت دوباره پذیرفته نمی‌شود
+            self.assertFalse(result()["ok"])
+            # توکن رو به پایان، و توکنی که سرور زودتر باطل کرده، هر دو بی‌صدا تازه می‌شوند
+            ws.save_connection("triboon", saved()["url"], "", {**saved()["grant"], "until": 1})
+            mcp_client.call("search_plans", {}, "triboon")
+            self.assertEqual(saved()["grant"]["access"], "secret-access-2")
+            FakeOauth.access = "revoked"
+            mcp_client.call("search_plans", {}, "triboon")
+            self.assertEqual(saved()["grant"]["access"], "secret-access-3")
+            with self.assertRaises(ws.WorkspaceError):
+                mcp_client.call("create_cart", {}, "triboon")
+            self.assertEqual(set(FakeOauth.tools), {"list_taxonomy", "search_plans"})
+            FakeOauth.access = FakeOauth.renew = "gone"
+            with self.assertRaisesRegex(ws.WorkspaceError, "دوباره وارد شوید"):
+                mcp_client.call("search_plans", {}, "triboon")
+            self.assertIn("login", json.loads(get(f"{url}/api/connections/triboon", {})[1]))  # ورود دوباره بدون نوشتن آدرس
+            for change in ({"resource": "https://other.com/mcp"}, {"code_challenge_methods_supported": ["plain"]}, {"issuer": "https://other.com"}, {"token_endpoint": "http://10.0.0.5/token"}):
+                FakeOauth.change = change
+                self.assertIn("error", begin(), change)
+            for address in ("https://10.0.0.5/x", "http://site.com/x", "javascript:alert(1)", "https://user@site.com/x", "http://127.0.0.1:1/x"):
+                with self.assertRaises(ws.WorkspaceError):
+                    oauth._check(address, False)
+        finally:
+            FakeOauth.change = {}
+            remote.shutdown()
+            httpd.shutdown()
+            (TMP / ".connections.json").unlink(missing_ok=True)
 
     def test_server_mode_needs_password(self):
         httpd, url = serve(server.Handler)
@@ -592,7 +699,7 @@ class Http(unittest.TestCase):
                 exc.close()
                 return exc.code
         try:
-            self.assertEqual([status("/healthz"), status("/"), status("/api/state"), status("/exports/x.md")], [200, 401, 401, 401])
+            self.assertEqual([status("/healthz"), status("/"), status("/api/state"), status("/exports/x.md"), status("/oauth/callback?code=x&state=y")], [200, 401, 401, 401, 401])
             self.assertEqual([status("/api/state", "wrong"), status("/api/state", "a-long-password")], [401, 200])
             self.assertEqual(status("/api/state", "a-long-password", Origin="https://evil.com"), 403)
         finally:

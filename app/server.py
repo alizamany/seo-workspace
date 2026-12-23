@@ -30,6 +30,7 @@ import answers  # noqa: E402
 import intake  # noqa: E402
 import keywords  # noqa: E402
 import mcp_client  # noqa: E402
+import oauth  # noqa: E402
 import normalize  # noqa: E402
 import pack_context  # noqa: E402
 import review  # noqa: E402
@@ -43,6 +44,8 @@ MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", 
 MAX_BODY = 20 * 1024 * 1024
 MIN_PASSWORD = 12
 ROUTES: list[tuple[str, re.Pattern, object]] = []
+REQUEST = threading.local()  # base: نشانی عمومی برنامه در همین درخواست
+LOGIN: dict[str, dict] = {}
 
 
 def route(method: str, pattern: str):
@@ -75,7 +78,7 @@ def state(_):
     books = [{k: v for k, v in b.items() if k != "task"} for b in pack_context.load_playbooks()]
     return {"projects": ws.list_projects(), "playbooks": books, "sections": pack_context.SECTIONS,
             "default_sections": pack_context.DEFAULT_SECTIONS, "jobs": fetch.JOBS, "keyword_jobs": fetch.KEYWORD_JOBS,
-            "mcp": mcp_client.configured(), "signal": mcp_client.configured("seosignal"), "triboon": mcp_client.configured("triboon"), "languages": ws.LANGUAGES,
+            "mcp": mcp_client.configured(), "signal": mcp_client.configured("seosignal"), "triboon": mcp_client.configured("triboon"), "logins": [k for k, v in ws.connections().items() if v.get("grant")], "languages": ws.LANGUAGES,
             "gsc_sections": sorted(pack_context.GSC_ONLY), "scoped_sections": pack_context.SCOPED_SECTIONS, "modes": ws.MODES, "questions": intake.questions()}
 
 
@@ -86,7 +89,16 @@ def sites(_):
 
 @route("POST", "/api/connections/([a-z]+)")
 def connect(params, server):
-    return {"sites": mcp_client.connect(server, str(params.get("url") or ""), str(params.get("header") or ""))}
+    try:
+        return {"sites": mcp_client.connect(server, str(params.get("url") or ""), str(params.get("header") or ""))}
+    except mcp_client.LoginNeeded as need:
+        return {"login": oauth.begin(server, need.url, need.challenge, f"{REQUEST.base}/oauth/callback")}
+
+
+@route("GET", "/api/login-result")
+def login_result(_):
+    """نتیجهٔ آخرین ورود مرورگری، فقط یک بار. در نشانی نمی‌آید تا لینک ساختگی نتواند پیام جعلی نشان دهد."""
+    return {"result": LOGIN.pop("result", None)}
 
 
 @route("GET", "/api/projects/([^/]+)/workflow")
@@ -306,6 +318,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(403, {"error": "درخواست از خارج از برنامه رد شد."})
             if not self.authorized():
                 return self.send(401, "رمز لازم است.".encode(), MIME[".txt"], {"WWW-Authenticate": 'Basic realm="SEO Workspace", charset="UTF-8"'})
+            REQUEST.base = self.base()
+            if method == "GET" and parts.path == "/oauth/callback":
+                return self.login_done({k: v[0] for k, v in parse_qs(parts.query).items()})
             if method == "GET" and not parts.path.startswith("/api/"):
                 return self.static(unquote(parts.path))
             params = {k: v[0] for k, v in parse_qs(parts.query).items()} if method == "GET" else self.body()
@@ -332,6 +347,18 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Host") not in hosts | public or (origin and origin not in origins):
             return False
         return method == "GET" or self.headers.get("Content-Type", "").startswith("application/json")
+
+    def base(self) -> str:
+        host = self.headers.get("Host")  # در trusted بررسی شده است
+        public = {h.strip() for h in ws.env("ALLOWED_HOSTS").split(",")}
+        return f"{'https' if host in public else 'http'}://{host}"
+
+    def login_done(self, params: dict) -> None:
+        try:
+            LOGIN["result"] = {"ok": True, "server": mcp_client.finish_login(params)}
+        except ws.WorkspaceError as exc:
+            LOGIN["result"] = {"ok": False, "message": str(exc)}
+        self.send(303, b"", MIME[".txt"], {"Location": "/#/connections"})
 
     def authorized(self) -> bool:
         expected = getattr(self.server, "password", "")
