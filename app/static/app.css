@@ -92,6 +92,8 @@ main:has(>.dock) .builder .set{max-height:calc(100vh - 10rem)}
 .steps li.next::before{background:var(--marker)}.steps li.done::before{background:var(--up);color:#fff}
 .steps li.done span{color:var(--up)}
 .search{display:grid;grid-template-columns:220px minmax(0,1fr) auto;gap:.8rem;align-items:end}
+@media (min-width:701px){.search.rival{grid-template-columns:minmax(0,1fr) auto}}
+td:has(>.btn.tail){text-align:end}
 .row.grow input{flex:1;width:auto!important;min-width:200px}
 .map td{padding:.55rem .45rem}.map td:nth-child(3){min-width:170px;max-width:230px}
 .map select{padding:.2rem .3rem;font-size:.85rem;width:auto}

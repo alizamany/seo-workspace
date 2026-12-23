@@ -1,4 +1,4 @@
-import { ago, api, busy, csv, el, field, go, num, pageLink, range, signed, table, toast } from './core.js';
+import { ago, api, busy, csv, el, field, go, listing, num, pageLink, range, signed, table, toast } from './core.js';
 
 const SOURCES = { gsc: 'سرچ کنسول', seosignal: 'سئو سیگنال', tracker: 'پایش سئو سیگنال', import: 'ورود دستی', sample: 'ساختگی' };
 export const act = (slug, action, body) => api('POST', `/api/projects/${slug}/keywords/${action}`, body);
@@ -31,19 +31,18 @@ export async function keywords({ root, project, state, params }) {
   const again = () => keywords({ root, project, state, params });
 
   // ---------- تحقیق ----------
-  const kind = el('select', {}, Object.entries(data.kinds).map(([k, v]) => el('option', { value: k, selected: rivals && k === 'competitor' }, v)));
+  const kind = el('select', {}, Object.entries(data.kinds).filter(([k]) => !guided || (k === 'competitor') === rivals).map(([k, v]) => el('option', { value: k }, v)));
   const seed = el('input', { placeholder: 'مثلاً کفش کوهنوردی', onkeydown: (e) => { if (e.key === 'Enter') runButton.click(); } });
   const example = () => { seed.placeholder = kind.value === 'competitor' ? 'example.com' : 'مثلاً کفش کوهنوردی'; };
   kind.addEventListener('change', example);
   example();
   const looked = new Set(data.history.map((h) => `${h.kind} ${h.seed}`));
   const past = data.history.filter((h) => (h.kind === 'competitor') === rivals || !guided).slice(0, 8);
-  // موضوع‌های بانک و دامنه‌هایی که در جست‌وجوهای قبلی کلیک می‌گیرند، بدون مصرف سهمیه
+  // موضوع‌های بانک برای شروع جست‌وجو؛ خود پیشنهاد سهمیه مصرف نمی‌کند
   const topics = [...new Set(data.clusters.filter((c) => c.bucket !== 'brand').map((c) => c.topic))].slice(0, 12);
   const waiting = (type, words) => [...new Set(words)].filter((w) => !looked.has(`${type} ${w}`));
   const ideas = [
-    [rivals || !guided, 'competitor', 'رقبایی که خودتان نوشته‌اید', waiting('competitor', project.competitors)],
-    [rivals, 'competitor', 'در نتیجهٔ جست‌وجوهای شما کلیک می‌گیرند', waiting('competitor', data.rivals.map((r) => r.host).filter((h) => !project.competitors.includes(h)))],
+    [!guided, 'competitor', 'رقبایی که خودتان نوشته‌اید', data.rivals.filter((r) => r.written && !r.looked).map((r) => r.host)],
     [!rivals, 'similar', 'از پرسش‌های شروع', waiting('similar', project.seeds)],
     [!rivals, 'similar', 'موضوع‌های بانک کلمات', waiting('similar', topics.filter((t) => !project.seeds.includes(t)))],
   ].filter(([on, , , words]) => on && words.length);
@@ -52,10 +51,12 @@ export async function keywords({ root, project, state, params }) {
     const found = await act(slug, 'research', { seed: seed.value, kind: kind.value, force });
     quota.textContent = quotaText(found.quota);
     const chosen = new Set(), text = el('input', { placeholder: 'فیلتر', 'aria-label': 'فیلتر نتیجه‌ها' }), minimum = el('input', { type: 'number', min: 0, value: 0, 'aria-label': 'حداقل حجم' });
+    // رقیب ممکن است محصول‌های بی‌ربط هم داشته باشد؛ مرتبط یعنی واژهٔ مشترک با بانک کلمات
+    const near = found.rows.filter((r) => r.related).length, only = el('input', { type: 'checkbox', onchange: () => draw() });
     const list = el('div'), count = el('span', { cls: 'small' });
     const tell = () => { count.textContent = `${num(chosen.size)} انتخاب‌شده`; };
     const draw = () => {
-      const rows = found.rows.filter((r) => r.keyword.includes(text.value.trim()) && (r.volume || 0) >= +minimum.value);
+      const rows = found.rows.filter((r) => r.keyword.includes(text.value.trim()) && (r.volume || 0) >= +minimum.value && (!only.checked || r.related));
       list.replaceChildren(picker([{ title: 'عبارت', cell: (r) => [r.keyword, r.added && el('span', { cls: 'tag', style: 'margin-inline-start:.4rem' }, 'در بانک')] },
         { title: 'حجم ماهانه', n: 1, cell: (r) => num(r.volume) }, { title: 'رقابت', cell: (r) => r.competition || '–' }, { title: 'نیت (حدسی)', cell: (r) => r.intent },
         ...(found.kind === 'competitor' ? [{ title: 'رتبهٔ رقیب', n: 1, cell: (r) => num(r.rank) }, { title: 'صفحهٔ رقیب', cell: (r) => el('bdi', { cls: 'url small' }, r.page || '') }] : [])],
@@ -68,7 +69,7 @@ export async function keywords({ root, project, state, params }) {
     results.replaceChildren(el('div', {}, el('div', { cls: 'row small', style: 'margin:.8rem 0;gap:1.2rem' }, el('strong', {}, `${num(found.rows.length)} عبارت برای «${found.seed}»`), trend,
       found.from_cache && el('span', { cls: 'muted' }, `از کش (${ago(found.at)}) `, el('button', { cls: 'link', onclick: busy(() => look(true)) }, 'گرفتن دوباره'))),
     found.rivals.length > 0 && el('p', { cls: 'muted small' }, 'سهم کلیک: ', found.rivals.slice(0, 6).map((r) => el('bdi', { style: 'margin-inline-end:.8rem' }, r))),
-    found.rows.length ? [el('div', { cls: 'row inline', style: 'margin:.6rem 0' }, text, el('label', { cls: 'row' }, 'حداقل حجم', minimum), count,
+    found.rows.length ? [el('div', { cls: 'row inline', style: 'margin:.6rem 0' }, text, el('label', { cls: 'row' }, 'حداقل حجم', minimum), found.kind === 'competitor' && near > 0 && near < found.rows.length && el('label', { cls: 'row' }, only, `فقط مرتبط با بانک کلمات (${num(near)})`), count,
       el('button', { cls: 'btn main', onclick: busy(async () => {
         if (!chosen.size) throw new Error('اول عبارت‌ها را انتخاب کنید.');
         const r = await act(slug, 'add', { items: found.rows.filter((x) => chosen.has(x.keyword)) });
@@ -78,14 +79,33 @@ export async function keywords({ root, project, state, params }) {
       }) }, 'افزودن به بانک کلمات')), list] : el('p', { cls: 'muted' }, 'نتیجه‌ای پیدا نشد. عبارت کوتاه‌تر یا نوع دیگری را امتحان کنید.')));
   };
   const runButton = el('button', { cls: 'btn main', onclick: busy(() => look(false)) }, 'جست‌وجو');
-  const researchPanel = el('section', { cls: 'panel' }, el('header', {}, el('h2', {}, rivals ? 'کلمات یک رقیب' : 'پیدا کردن کلمات'), quota),
-    state.signal || data.history.length ? [el('div', { cls: 'search' }, field('نوع', kind), field(rivals ? 'دامنهٔ رقیب' : 'عبارت بذر یا دامنه', seed), runButton),
+  // ---------- رقبا: هر ردیف یک سایت، با عبارت‌هایی که در آن‌ها کلیک می‌گیرد ----------
+  const examine = (r) => busy(async (e) => {
+    const button = e.currentTarget;
+    seed.value = r.host; kind.value = 'competitor';
+    await look(false);
+    button.textContent = 'دیدن دوباره';
+    results.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+  });
+  const percent = (v) => `${num(v)}٪`;
+  const rivalTable = (rows) => listing([{ title: 'سایت', raw: (r) => r.host, cell: (r) => [el('bdi', { cls: 'url' }, r.host), r.written && el('span', { cls: 'tag', style: 'margin-inline-start:.5rem' }, 'نوشتهٔ شما')] },
+    { title: 'سهم از کلیک عبارت‌های شما', raw: (r) => r.searches.map((x) => `${x.seed} ${x.share}%`).join(' | '), cell: (r) => (r.searches.length ? r.searches.slice(0, 4).map((x) => `${x.seed}${x.share ? ` ${percent(x.share)}` : ''}`).join('، ') + (r.searches.length > 4 ? ` و ${num(r.searches.length - 4)} عبارت دیگر` : '') : el('span', { cls: 'muted' }, 'در جست‌وجوهای شما دیده نشد')) },
+    { title: '', cell: (r) => el('button', { cls: 'btn tail', 'aria-label': `کلمات ${r.host}`, onclick: examine(r) }, r.looked ? 'دیدن دوباره' : 'دیدن کلمات') }], rows, { empty: '', name: `${slug}-rivals`, step: 8 });
+  const real = data.rivals.filter((r) => !r.general), general = data.rivals.filter((r) => r.general);
+  const rivalPanel = () => el('section', { cls: 'panel' }, el('header', {}, el('div', {}, el('h2', {}, 'رقبای شما'), el('p', { cls: 'muted small' }, 'این سایت‌ها برای عبارت‌هایی که جست‌وجو کرده‌اید از گوگل کلیک می‌گیرند. کلمات هرکدام را ببینید و موارد مرتبط را بردارید. هر سایت تازه یک درخواست از سهمیه کم می‌کند.')), quota),
+    state.signal || data.history.length ? [real.length ? rivalTable(real) : el('p', { cls: 'muted' }, 'هنوز رقیبی نمی‌شناسیم. دامنهٔ یک رقیب را بنویسید، یا در «تحقیق کلمه» چند جست‌وجو کنید تا سایت‌های پرکلیک همان موضوع پیشنهاد شوند.'),
+      general.length > 0 && el('details', { style: 'margin-top:.7rem' }, el('summary', { cls: 'small' }, `سایت‌های عمومی که رقیب مستقیم نیستند (${num(general.length)})`), rivalTable(general)),
+      el('div', { cls: 'search rival', style: 'margin-top:1.1rem' }, field('رقیب دیگری را می‌شناسید؟ دامنه‌اش را بنویسید', seed), runButton), results]
+      : el('div', { cls: 'notice' }, 'سئو سیگنال وصل نیست. ', el('a', { href: '#/connections' }, 'اتصال سئو سیگنال')));
+  if (rivals) { seed.dir = 'ltr'; seed.placeholder = 'example.com'; runButton.textContent = 'دیدن کلمات این سایت'; }
+
+  const researchPanel = rivals ? rivalPanel() : el('section', { cls: 'panel' }, el('header', {}, el('h2', {}, 'پیدا کردن کلمات'), quota),
+    state.signal || data.history.length ? [el('div', { cls: 'search' }, field('نوع', kind), field(guided ? 'عبارت بذر' : 'عبارت بذر یا دامنه', seed), runButton),
       ideas.map(([, type, title, words]) => el('div', { cls: 'ideas' }, el('span', { cls: 'muted small' }, title), words.slice(0, 12).map((text) => el('button', { cls: 'pick', onclick: busy(async (e) => {
         const button = e.currentTarget;
         seed.value = text; kind.value = type; await look(false);
         button.classList.add('seen');
       }) }, text)))),
-      rivals && !ideas.length && !past.length && el('p', { cls: 'muted small', style: 'margin-top:.6rem' }, 'هنوز رقیبی نمی‌شناسیم. دامنهٔ یک رقیب را بنویسید، یا اول در «تحقیق کلمه» چند جست‌وجو کنید تا سایت‌های پرکلیک همان موضوع پیشنهاد شوند.'),
       past.length > 0 && el('p', { cls: 'small', style: 'margin-top:.7rem' }, 'جست‌وجوهای قبلی: ', past.map((h) => el('button', { cls: 'link', style: 'margin-inline-end:.9rem', onclick: busy(async () => {
         seed.value = h.seed; kind.value = h.kind; await look(false);
       }) }, `${h.seed} (${data.kinds[h.kind]})`))), results]

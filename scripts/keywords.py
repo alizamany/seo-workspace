@@ -23,6 +23,9 @@ import workspace as ws
 
 RESEARCH = {"similar": "عبارت‌های مشابه", "topical": "هم‌موضوع و مرتبط", "questions": "پرسش‌ها", "starting_with": "شروع با عبارت",
             "ending_with": "پایان با عبارت", "competitor": "کلمات یک رقیب (دامنه)"}
+# در نتیجه‌ها زیاد دیده می‌شوند ولی رقیب کسب‌وکار نیستند
+GENERAL_SITES = ("wikipedia.org", "aparat.com", "youtube.com", "instagram.com", "facebook.com", "linkedin.com", "pinterest.com", "twitter.com", "x.com", "t.me", "reddit.com", "quora.com", "medium.com",
+                 "virgool.io", "google.com", "khabaronline.ir", "isna.ir", "irna.ir", "mehrnews.com", "farsnews.ir", "tasnimnews.com", "tabnak.ir", "yjc.ir", "hamshahrionline.ir")
 CACHE_DAYS = 30          # نتیجهٔ تحقیق سهمیه مصرف می‌کند و ماهانه عوض می‌شود
 MAX_KEYWORDS = 3000
 MAX_GSC = 1500
@@ -203,6 +206,12 @@ def _signal(tool: str, args: dict) -> tuple[dict, dict]:
     return reply["data"], quota
 
 
+def host_of(text) -> str:
+    """دامنهٔ خالی: «www.rival.com (11%)» یا آدرس کامل یک صفحه می‌شود rival.com؛ متن بدون دامنه («سایر (12%)») خالی برمی‌گردد."""
+    found = re.match(r"\s*(?:https?://)?((?:[\w-]+\.)+(?:xn--[\w-]+|[^\W\d_]{2,}))(?=[/:?#\s(،,]|$)", str(text or "").lower())
+    return found[1].removeprefix("www.") if found else ""
+
+
 def research(slug: str, seed: str, kind: str, force: bool = False) -> dict:
     seed = tidy(seed)
     if not seed:
@@ -210,6 +219,9 @@ def research(slug: str, seed: str, kind: str, force: bool = False) -> dict:
     if kind not in RESEARCH:
         raise ws.WorkspaceError("نوع تحقیق ناشناخته است.")
     if kind == "competitor":
+        seed = host_of(seed)
+        if not seed:
+            raise ws.WorkspaceError("دامنهٔ رقیب را مثل example.com بنویسید.")
         tool, args = "site_analyzer", {"url": seed, "search_type": "domain", "count": 300}
     else:
         tool, args = "keyword_research", {"keyword": seed, "search_type": kind, "count": 300}
@@ -238,7 +250,11 @@ def research(slug: str, seed: str, kind: str, force: bool = False) -> dict:
             _save(slug, store)
     project, have = ws.load_project(slug), load(slug)["keywords"]
     brands = [nz.query_key(b) for b in project["brand_terms"]]
-    rows = [{**r, "intent": clusters.analyse(r["keyword"], brands)["intent"], "added": nz.query_key(r["keyword"]) in have} for r in saved["rows"]]
+    bank = frozenset().union(*(clusters.analyse(k["keyword"], brands)["core"] for k in have.values()))
+    rows = []
+    for r in saved["rows"]:
+        found = clusters.analyse(r["keyword"], brands)
+        rows.append({**r, "intent": found["intent"], "added": nz.query_key(r["keyword"]) in have, "related": bool(found["core"] & bank)})
     return {**saved, "rows": rows, "from_cache": not (force or not fresh), "quota": quota or load(slug)["quota"]}
 
 
@@ -251,17 +267,20 @@ def history(slug: str, found: list[dict] | None = None) -> list[dict]:
     return [{"seed": r["seed"], "kind": r["kind"], "at": r["at"], "count": len(r["rows"])} for r in (_researched(slug) if found is None else found)]
 
 
-def seen_rivals(project: dict, found: list[dict]) -> list[dict]:
-    """دامنه‌هایی که در نتیجهٔ جست‌وجوهای همین پروژه کلیک می‌گیرند؛ از کش، بدون مصرف سهمیه."""
-    own, times = _domain(project), {}
+def rivals(project: dict, found: list[dict]) -> list[dict]:
+    """رقبایی که کاربر نوشته و سایت‌هایی که در جست‌وجوهای همین پروژه کلیک می‌گیرند؛ از کش، بدون مصرف سهمیه."""
+    own = _domain(project)
+    out = {host: {} for host in map(host_of, project["competitors"]) if host and host != own}
+    written, looked = set(out), {host_of(r["seed"]) for r in found if r["kind"] == "competitor"}
     for item in found:
-        if item["kind"] == "competitor":
-            continue
-        hosts = {re.sub(r"^(https?://)?(www\.)?", "", str(r).strip().lower()).split("/")[0] for r in item["rivals"]}
-        for host in hosts:
-            if "." in host and host != own:
-                times[host] = times.get(host, 0) + 1
-    return [{"host": h, "times": n} for h, n in sorted(times.items(), key=lambda t: (-t[1], t[0]))[:12]]
+        for text in item["rivals"] if item["kind"] != "competitor" else ():
+            host, share = host_of(text), re.search(r"\((\d+)%\)", str(text))
+            if host and host != own:
+                seeds = out.setdefault(host, {})
+                seeds[item["seed"]] = max(seeds.get(item["seed"], 0), int(share[1]) if share else 0)
+    rows = [{"host": host, "written": host in written, "looked": host in looked, "general": host not in written and any(host == g or host.endswith("." + g) for g in GENERAL_SITES),
+             "searches": [{"seed": k, "share": v} for k, v in sorted(seeds.items(), key=lambda t: -t[1])]} for host, seeds in out.items()]
+    return sorted(rows, key=lambda r: (not r["written"], -sum(x["share"] for x in r["searches"]), r["host"]))
 
 
 def _needs_volume(store: dict) -> list[str]:
@@ -526,6 +545,6 @@ def read_sitemap(slug: str, url: str = "") -> dict:
 def view(slug: str) -> dict:
     project, store, found = ws.load_project(slug), load(slug), _researched(slug)
     return {**clusters.build(project, store), "count": len(store["keywords"]), "needs_volume": len(_needs_volume(store)), "volume_batch": VOLUME_BATCH,
-            "pages_known": len(store["pages"]), "gsc_range": store["gsc_range"], "quota": store["quota"], "history": history(slug, found), "rivals": seen_rivals(project, found), "kinds": RESEARCH,
+            "pages_known": len(store["pages"]), "gsc_range": store["gsc_range"], "quota": store["quota"], "history": history(slug, found), "rivals": rivals(project, found), "kinds": RESEARCH,
             "options": {"section": clusters.SECTIONS, "work_type": clusters.WORK_TYPES, "status": clusters.STATUSES}}
 

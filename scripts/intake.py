@@ -168,7 +168,7 @@ def workflow(slug: str) -> dict:
                  total or made("seed-ideas"), total, f"{total} عبارت در بانک کلمات" if total else "جواب مدل ذخیره شده" if made("seed-ideas") else "هنوز عبارتی وارد نشده", "seed-ideas"),
             step("keywords", "تحقیق کلمه", "تحقیق کلمات کلیدی", "برای عبارت‌های بذر جست‌وجو کنید و عبارت‌های مناسب را به بانک اضافه کنید؛ برای بقیه حجم بگیرید.", "keywords",
                  total and (searches or volumes), total, counted + (f"، {searches} جست‌وجو" if searches else "")),
-            step("rivals", "رقبا", "کلمات رقبا", "ببینید رقبا برای چه عبارت‌هایی دیده می‌شوند و موارد مرتبط را به بانک اضافه کنید.", "keywords", rivals, rivals,
+            step("rivals", "رقبا", "کلمات رقبا", "کلمات چند رقیب را ببینید و عبارت‌های مرتبطی را که در بانک ندارید اضافه کنید.", "keywords", rivals, rivals,
                  f"{rivals} رقیب بررسی شده" if rivals else "هنوز رقیبی بررسی نشده"),
             keyword_map,
             step("structure", "ساختار سایت", "ساختار سایت", "Claude یا Gemini از روی کیورد مپ، دسته‌ها، منو و آدرس صفحه‌ها را پیشنهاد می‌دهد؛ جدول آدرس‌ها وارد کیورد مپ می‌شود.", "pack",

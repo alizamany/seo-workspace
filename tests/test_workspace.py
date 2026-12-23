@@ -175,12 +175,19 @@ class Intake(unittest.TestCase):
         steps = self.steps()
         self.assertEqual([steps[k]["done"] for k in ("seeds", "keywords", "map")], [True, False, False])
         original, mcp_client.call = mcp_client.call, lambda tool, args, server="marketmetrik": {"ok": True, "data": {
-            "keyword_list": [{"word": "کفش کوه مردانه", "search_volume": 500}], "domain_ctr": {"domain": ["https://www.rival.com/x", "test.com", "rival.com"]}}}
+            "keyword_list": [{"word": "کفش کوه مردانه", "search_volume": 500}], "domain_ctr": {"domain": ["www.rival.com (35%)", "test.com (20%)", "fa.wikipedia.org (5%)", "سایر (40%)"]}}}
         try:
             kw.research("test", "کفش کوه", "similar")
-            self.assertEqual(kw.view("test")["rivals"], [{"host": "rival.com", "times": 1}])
+            found = kw.view("test")["rivals"]
+            self.assertEqual([(r["host"], r["general"], r["looked"]) for r in found], [("rival.com", False, False), ("fa.wikipedia.org", True, False)])
+            self.assertEqual(found[0]["searches"], [{"seed": "کفش کوه", "share": 35}])
             self.assertEqual([self.steps()[k]["done"] for k in ("keywords", "rivals")], [True, False])
-            kw.research("test", "rival.com", "competitor")
+            for bad in ("سایر (12%)", "رقیب ما", ""):
+                with self.assertRaises(ws.WorkspaceError):
+                    kw.research("test", bad, "competitor")
+            self.assertFalse(self.steps()["rivals"]["done"])
+            self.assertEqual(kw.research("test", "https://www.Rival.com/page (35%)", "competitor")["seed"], "rival.com")
+            self.assertTrue(kw.view("test")["rivals"][0]["looked"])
         finally:
             mcp_client.call = original
         self.assertTrue(self.steps()["rivals"]["done"])
@@ -189,6 +196,11 @@ class Intake(unittest.TestCase):
         self.assertEqual(kw.approve("test", ids + ["نیست"])["approved"], len(ids) - 1)
         self.assertEqual({c["status"] for c in kw.view("test")["clusters"]}, {"منتشرشده", "تأییدشده"})
         self.assertTrue(self.steps()["map"]["done"])
+
+    def test_rival_names_become_plain_domains(self):
+        for text, host in (("rival.example (11%)", "rival.example"), ("https://www.a-b.co.uk/x?y=1", "a-b.co.uk"), ("a.com، توضیح", "a.com"), ("xn--mgb.xn--mgba3a4f16a", "xn--mgb.xn--mgba3a4f16a"),
+                           ("سایر (12%)", ""), ("شرکت نمونه", ""), ("3.5", ""), (None, "")):
+            self.assertEqual(kw.host_of(text), host)
 
     def test_stage_can_be_passed_and_returns_when_done(self):
         self.make(mode="new", gsc="no")
