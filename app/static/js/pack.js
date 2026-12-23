@@ -1,7 +1,7 @@
 import { ago, api, busy, copy, el, field, go, num, range, toast } from './core.js';
-import { SCOPES, entries, findings, scopeTag } from './review.js';
+import { SCOPES, detail, figures, findings, scopeTag } from './review.js';
 
-const NAMES = { query: 'عبارت', url: 'آدرس صفحه', cluster: 'یک خوشه از کیورد مپ' };
+const NAMES = { query: 'عبارت', url: 'آدرس صفحه', cluster: 'یک خوشه از کیورد مپ', reportage: 'یک رپورتاژ' };
 
 /** پلی‌بوک‌های مسیر پروژه؛ پروژهٔ بدون مسیر همه را می‌بیند. */
 const fitting = (state, project) => state.playbooks.filter((b) => !b.mode || !project.mode || b.mode === project.mode);
@@ -17,9 +17,11 @@ export async function pack({ root, project, state, params }) {
   const book = state.playbooks.find((b) => b.id === params.playbook);
   const inputs = book ? [...book.required, ...book.optional] : ['query', 'url'];
   const { clusters } = inputs.includes('cluster') ? await api('GET', `/api/projects/${slug}/keywords`) : { clusters: [] };
+  const { items: reports } = inputs.includes('reportage') ? await api('GET', `/api/projects/${slug}/reportage`) : { items: [] };
   const on = new Set(book?.sections || state.default_sections);
   const form = {
     cluster: el('select', {}, el('option', { value: '' }, clusters.length ? 'انتخاب خوشه' : 'کیورد مپ خالی است'), clusters.filter((c) => c.bucket !== 'brand').map((c) => el('option', { value: c.id, selected: c.id === params.cluster }, `${c.name} (${c.section})`))),
+    reportage: el('select', {}, el('option', { value: '' }, reports.length ? 'انتخاب رپورتاژ' : 'هنوز رپورتاژی نیست'), reports.map((r) => el('option', { value: r.id, selected: r.id === params.reportage }, `${r.keyword} (${r.label.replace(/^https?:\/\/[^/]+/, '') || '/'})`))),
     query: el('input', { value: params.query || '', placeholder: 'مثلاً خرید کفش کوهنوردی' }), url: el('input', { value: (params.url || '').replace(/\*$/, ''), dir: 'ltr' }),
     task: el('textarea', { rows: 5, value: params.task || '', placeholder: 'از مدل چه می‌خواهید؟' }), notes: el('textarea', { rows: 2, placeholder: 'کارهای انجام‌شده، تاریخ تغییرات، محدودیت‌ها' }),
     pages: el('input', { type: 'number', min: 1, max: 200, value: 25 }), cannibal: el('input', { type: 'number', min: 1, max: 200, value: 20 }),
@@ -50,7 +52,7 @@ export async function pack({ root, project, state, params }) {
 
   const options = () => ({
     playbook: book?.id, view: params.view, sections: [...on], task: form.task.value, notes: form.notes.value, limit_pages: form.pages.value, limit_cannibal: form.cannibal.value,
-    cluster: form.cluster.value, query: inputs.includes('query') ? form.query.value : '', url: inputs.includes('url') ? target() : '',
+    cluster: form.cluster.value, reportage: form.reportage.value, medium: params.medium, query: inputs.includes('query') ? form.query.value : '', url: inputs.includes('url') ? target() : '',
   });
   const show = () => {
     if (!current) return;
@@ -93,6 +95,17 @@ export async function pack({ root, project, state, params }) {
   const saved = el('div', { cls: 'small' });
   // busy دکمه را دوباره فعال می‌کند، پس خود کار نبودن بسته را بررسی می‌کند
   const need = () => { if (!current) throw new Error('بسته هنوز آماده نیست.'); };
+  const send = (title, url, main) => {
+    const button = el('button', { cls: `btn${main ? ' main' : ''}`, disabled: true, onclick: busy(async () => {
+      need();
+      await copy(current.markdown);
+      if (url) window.open(url, '_blank', 'noopener');
+      toast(url ? 'متن کپی شد. در تب تازه Ctrl+V یا Cmd+V بزنید و بفرستید.' : 'متن کپی شد.');
+    }) }, title);
+    actions.push(button);
+    return button;
+  };
+  const quick = send('کپی و باز کردن Claude', 'https://claude.ai/new', true);
   const store = el('button', { cls: 'btn pack', disabled: true, title: 'ذخیرهٔ متن به‌صورت فایل برای آپلود', onclick: busy(async () => {
       need();
       const result = await api('POST', `/api/projects/${slug}/export`, options());
@@ -113,17 +126,9 @@ export async function pack({ root, project, state, params }) {
 
   // ---------- روند: کپی، چسباندن در مدل، برگرداندن جواب ----------
   const problem = el('div', { cls: 'notice', hidden: true });
-  const subject = () => target() || form.query.value.trim() || clusters.find((c) => c.id === form.cluster.value)?.name || '';
-  const send = (title, url, main) => {
-    const button = el('button', { cls: `btn${main ? ' main' : ''}`, disabled: true, onclick: busy(async () => {
-      need();
-      await copy(current.markdown);
-      if (url) window.open(url, '_blank', 'noopener');
-      toast(url ? 'متن کپی شد. در تب تازه Ctrl+V یا Cmd+V بزنید و بفرستید.' : 'متن کپی شد.');
-    }) }, title);
-    actions.push(button);
-    return button;
-  };
+  // همان عنوانی که reportage.subject می‌سازد تا بخش رپورتاژ بداند بریف و متن آماده است
+  const report = () => reports.find((r) => r.id === form.reportage.value);
+  const subject = () => (report() ? [report().subject, book.id === 'reportage-article' && params.medium].filter(Boolean).join(' | ') : '') || target() || form.query.value.trim() || clusters.find((c) => c.id === form.cluster.value)?.name || '';
   const reply = el('textarea', { rows: 4, 'aria-label': 'جواب مدل', placeholder: 'جواب Claude یا Gemini را اینجا بچسبانید' });
   const answers = el('div');
   const drawAnswers = async () => {
@@ -137,8 +142,13 @@ export async function pack({ root, project, state, params }) {
     }));
   };
   // جواب این دو پلی‌بوک با جدولی تمام می‌شود که خود ابزار می‌خواند
-  const importable = ['map-review', 'seed-ideas'].includes(book?.id);
+  const media = book?.id === 'reportage-media';
+  const importable = media || ['map-review', 'seed-ideas'].includes(book?.id);
   const importTable = async () => {
+    if (media) {
+      const { added } = await api('POST', `/api/projects/${slug}/reportage/import`, { id: form.reportage.value, text: reply.value });
+      return toast(`${num(added)} رسانه به رپورتاژ اضافه شد.`);
+    }
     const lines = reply.value.split('\n'), at = lines.findLastIndex((l) => /\|/.test(l) && /(^|\|)[\s*]*keyword[\s*]*(\||$)/i.test(l));
     if (at < 0) throw new Error('جدولی با ستون keyword در جواب پیدا نشد. کل جواب مدل را بچسبانید.');
     const result = await api('POST', `/api/projects/${slug}/keywords/import`, { text: lines.slice(at).join('\n') });
@@ -149,19 +159,19 @@ export async function pack({ root, project, state, params }) {
     el('li', {}, el('div', {}, el('strong', {}, 'متن آماده را کپی کنید'), el('p', { cls: 'muted' }, 'داده‌های سایت و دستور تحلیل داخل آن است. لازم نیست خودتان بخوانیدش.'),
       el('div', { cls: 'row' }, send('کپی و باز کردن Claude', 'https://claude.ai/new', true), send('کپی و باز کردن Gemini', 'https://gemini.google.com/app'), send('فقط کپی')))),
     el('li', {}, el('div', {}, el('strong', {}, 'در گفت‌وگوی تازه بچسبانید و بفرستید'), el('p', { cls: 'muted' }, book ? `چیزی که می‌گیرید: ${book.description}.` : 'مدل تسک شما را با داده‌های پروژه انجام می‌دهد.'))),
-    el('li', {}, el('div', {}, el('strong', {}, 'جواب را برگردانید'), el('p', { cls: 'muted' }, importable ? 'کل جواب را بچسبانید؛ جدول کلماتش مستقیم وارد بانک کلمات می‌شود.' : 'جواب در همین پروژه می‌ماند تا هنگام اجرا به آن برگردید.'), reply,
-      el('div', { cls: 'row', style: 'margin-top:.5rem' }, importable && el('button', { cls: 'btn main', onclick: busy(async () => { await importTable(); await keep(); }) }, 'وارد کردن جدول و ذخیره'),
+    el('li', {}, el('div', {}, el('strong', {}, 'جواب را برگردانید'), el('p', { cls: 'muted' }, media ? 'کل جواب را بچسبانید؛ جدول رسانه‌ها مستقیم وارد همین رپورتاژ می‌شود.' : importable ? 'کل جواب را بچسبانید؛ جدول کلماتش مستقیم وارد بانک کلمات می‌شود.' : 'جواب در همین پروژه می‌ماند تا هنگام اجرا به آن برگردید.'), reply,
+      el('div', { cls: 'row', style: 'margin-top:.5rem' }, importable && el('button', { cls: 'btn main', onclick: busy(async () => { await importTable(); await keep(); if (media) go(slug, 'reportage', { item: form.reportage.value }); }) }, 'وارد کردن جدول و ذخیره'),
         el('button', { cls: `btn${importable ? '' : ' main'}`, onclick: busy(async () => { await keep(); toast('جواب در پروژه ذخیره شد.'); }) }, 'ذخیرهٔ جواب')))));
 
   // ---------- خلاصه برای خود کاربر، فقط در بازبینی صفحه ----------
   const summary = el('div');
   const same = (url) => { try { const u = new URL(url); return decodeURI(u.host.replace(/^www\./, '') + u.pathname.replace(/\/$/, '') + u.search).toLowerCase(); } catch { return url; } };
-  let briefed = null;
+  let briefed = null, renewed = false;
   async function brief(force) {
     const url = target();
     if (!scoped || (!force && briefed === url)) return;
     briefed = url;
-    flow.hidden = full.hidden = false;
+    flow.hidden = full.hidden = quick.hidden = false;
     const data = await api('GET', `/api/projects/${slug}/review`);
     if (briefed !== url) return;
     const page = data.pages.find((p) => same(p.url) === same(url));
@@ -169,30 +179,38 @@ export async function pack({ root, project, state, params }) {
     const others = choose.length > 0 && el('div', { cls: 'pills', style: 'margin-top:.7rem' }, choose.map((p) => el('button', { cls: 'pick', onclick: () => go(slug, 'pack', { playbook: 'page-review', url: p.url }) }, el('bdi', { cls: 'url' }, p.label.replace(/^https?:\/\/[^/]+/, '') || 'صفحهٔ اصلی'), p.under && ` (${SCOPES.under})`)));
     if (!url) return summary.replaceChildren(el('section', { cls: 'panel' }, el('h2', {}, 'کدام صفحه را بازبینی کنیم؟'), el('p', { cls: 'muted' }, choose.length ? 'یکی را انتخاب کنید یا آدرس را در ستون کنار بنویسید.' : 'آدرس صفحه را در ستون کنار بنویسید.'), others));
     const live = state.mcp && project.gsc && !project.sample;
-    const check = async () => {
+    const check = async (baseline) => {
       const added = await api('POST', `/api/projects/${slug}/review/add`, { text: url });
       if (added.skipped.length) throw new Error('این آدرس از سایت همین پروژه نیست.');
       const { pages } = await api('GET', `/api/projects/${slug}/review`);
-      await api('POST', `/api/projects/${slug}/review/fetch`, { url: pages.find((p) => same(p.url) === same(url)).url, baseline: page?.report?.baseline || (data.baselines.start ? 'start' : 'previous') });
+      await api('POST', `/api/projects/${slug}/review/fetch`, { url: pages.find((p) => same(p.url) === same(url)).url, baseline: (typeof baseline === 'string' && baseline) || page?.report?.baseline || (data.baselines.start ? 'start' : 'previous') });
       await brief(true);
       await refresh();
     };
     if (!page?.report) {
-      flow.hidden = full.hidden = Boolean(live);
+      flow.hidden = full.hidden = quick.hidden = Boolean(live);
       return summary.replaceChildren(el('section', { cls: 'panel' }, el('h2', {}, under ? 'این محدوده هنوز بررسی نشده است' : 'این صفحه هنوز بررسی نشده است'),
         el('p', { style: 'margin:.3rem 0 .8rem' }, 'بدون بررسی، متن آماده عددی از خود این صفحه ندارد و جواب مدل کلی می‌شود. اول داده‌اش را از سرچ کنسول بگیرید.'),
-        live ? el('div', { cls: 'row' }, el('button', { cls: 'btn main', onclick: busy(check) }, under ? 'بررسی این محدوده' : 'بررسی همین صفحه'),
-          el('button', { cls: 'link small', onclick: (e) => { flow.hidden = full.hidden = false; e.currentTarget.remove(); } }, 'ادامه بدون بررسی')) : el('p', { cls: 'muted' }, project.sample ? 'پروژهٔ نمونه به سرچ کنسول وصل نیست.' : 'برای بررسی، سرچ کنسول باید وصل باشد.')));
+        live ? el('div', { cls: 'row' }, el('button', { cls: 'btn main', onclick: busy(() => check()) }, under ? 'بررسی این محدوده' : 'بررسی همین صفحه'),
+          el('button', { cls: 'link small', onclick: (e) => { flow.hidden = full.hidden = quick.hidden = false; e.currentTarget.remove(); } }, 'ادامه بدون بررسی')) : el('p', { cls: 'muted' }, project.sample ? 'پروژهٔ نمونه به سرچ کنسول وصل نیست.' : 'برای بررسی، سرچ کنسول باید وصل باشد.')));
     }
-    const { report } = page, [figures, ...top] = entries(report);
+    if (live && !page.report.fresh && !renewed) {
+      // این بررسی با نسخهٔ قبلی ابزار ذخیره شده و فهرست کامل عبارت‌ها را ندارد
+      renewed = true;
+      summary.replaceChildren(el('section', { cls: 'panel' }, el('p', { cls: 'muted' }, 'در حال گرفتن فهرست کامل عبارت‌ها از سرچ کنسول')));
+      try { return await check(); } catch (error) { toast(error.message); }
+    }
+    const { report } = await api('GET', `/api/projects/${slug}/review/detail?${new URLSearchParams({ url: page.url })}`);
+    if (briefed !== url) return;
+    const more = detail(report, { name: slug, started: data.work_started });
+    const baseline = el('select', { 'aria-label': 'مقایسه با', onchange: busy(async (e) => { await check(e.target.value); }) }, Object.entries(data.baselines).map(([k, v]) => el('option', { value: k, selected: k === report.baseline }, `مقایسه با ${v}`)));
     summary.replaceChildren(el('section', { cls: 'panel' }, el('header', {}, el('div', {}, el('h2', {}, 'خلاصه برای شما ', scopeTag(page)), el('p', { cls: 'muted small' }, `${range(report.span.current)}، در مقایسه با ${range(report.span.previous)}`)),
-      el('div', { cls: 'row' }, live && el('button', { cls: 'link small', onclick: busy(check) }, 'بررسی دوباره'), el('button', { cls: 'link small', onclick: () => go(slug, 'review') }, 'نمودار'))), figures, findings(report)),
-      el('section', { cls: 'panel' }, el('h2', {}, 'ورودی از گوگل'), top));
+      live && el('div', { cls: 'row' }, baseline, el('button', { cls: 'link small', onclick: busy(() => check()) }, 'بررسی دوباره'))), figures(report), findings(report, more.open)), ...more.nodes);
   }
 
   // فهرست بخش‌ها: کلیک روی نام به همان بخش پیش‌نمایش می‌رود، × آن را از بسته برمی‌دارد
   // در بازبینی صفحه، بخش‌های کل سایت پیشنهاد نمی‌شوند
-  const usable = () => Object.entries(state.sections).filter(([key]) => (project.gsc || !state.gsc_sections.includes(key)) && (!scoped || state.scoped_sections[under ? 'under' : 'exact'].includes(key)));
+  const usable = () => (scoped ? state.scoped_sections[under ? 'under' : 'exact'].map((key) => [key, state.sections[key]]) : Object.entries(state.sections)).filter(([key]) => project.gsc || !state.gsc_sections.includes(key));
   const toggle = (key, add) => { if (add) on.add(key); else on.delete(key); outline(); later(); };
   const jump = (title) => {
     const target = [...preview.querySelectorAll('details.part')].find((d) => d.dataset.title.startsWith(title));
@@ -215,12 +233,13 @@ export async function pack({ root, project, state, params }) {
       el('select', { 'aria-label': 'تسک', onchange: (e) => go(slug, 'pack', { ...params, task: form.task.value, playbook: e.target.value, query: form.query.value, url: target(), cluster: form.cluster.value || params.cluster }) },
         el('option', { value: '' }, 'تسک دلخواه'), state.playbooks.filter((b) => b === book || fitting(state, project).includes(b)).map((b) => el('option', { value: b.id, selected: b === book }, b.title))),
       count, saved, el('div', { cls: 'row end' },
-        el('button', { cls: 'link small', onclick: (e) => { raw = !raw; full.open = true; e.currentTarget.textContent = raw ? 'نمایش خوانا' : 'متن Markdown'; show(); } }, 'متن Markdown'), store)),
+        el('button', { cls: 'link small', onclick: (e) => { raw = !raw; full.open = true; e.currentTarget.textContent = raw ? 'نمایش خوانا' : 'متن Markdown'; show(); } }, 'متن Markdown'), quick, store)),
     el('div', { cls: 'builder' },
       el('div', { cls: 'set form' },
         book && el('p', { cls: 'muted small' }, book.description),
         !book && field('متن تسک', form.task),
         inputs.includes('cluster') && field(book.required.includes('cluster') ? 'خوشه (لازم)' : 'خوشه', form.cluster),
+        inputs.includes('reportage') && [field('رپورتاژ (لازم)', form.reportage), params.medium && el('p', { cls: 'small' }, 'رسانه: ', el('bdi', { cls: 'url' }, params.medium)), el('button', { cls: 'link small', onclick: () => go(slug, 'reportage', { item: form.reportage.value }) }, reports.length ? 'برگشت به رپورتاژ' : 'ساخت رپورتاژ')],
         inputs.includes('query') && field(book?.required.includes('query') ? 'عبارت (لازم)' : 'عبارت', form.query), fetchKeyword,
         inputs.includes('url') && field(book?.required.includes('url') ? 'آدرس صفحه (لازم)' : 'آدرس صفحهٔ هدف', form.url), scoped && el('div', { cls: 'scope' }, scope, hint),
         field('توضیح تکمیلی', form.notes), status,

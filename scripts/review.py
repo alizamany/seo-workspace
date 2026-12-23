@@ -1,6 +1,8 @@
 """بررسی تک‌تک صفحه‌های مشکل‌دار: روند، عبارت‌ها و وضعیت ایندکس. همهٔ حساب‌ها اینجاست، نه در مدل زبانی."""
 from __future__ import annotations
 
+import csv
+import io
 import json
 import re
 import threading
@@ -20,20 +22,23 @@ GSC_HISTORY = 480
 MAX_PAGES = 50
 CLICK_CHANGE = 10        # درصد؛ کمتر از این نوسان عادی حساب می‌شود
 FEW_CLICKS = 30
-TOP_ROWS = 100
+MAX_ROWS = 1500          # عبارت برای هر صفحه؛ بیشترین کلیک و نمایش
 UNDER = "/*"             # آدرسی که با این تمام شود یعنی خود آدرس و همهٔ زیرصفحه‌هایش
 BASELINES = {"previous": "۲۸ روز قبل از آن", "start": "پیش از شروع کار سئو", "year": "همین روزها در سال قبل"}
+HIDDEN = "عبارت‌هایی که گوگل نشان نمی‌دهد"
+DEVICES = {"MOBILE": "موبایل", "DESKTOP": "دسکتاپ", "TABLET": "تبلت"}
+BUCKETS = [("۱ تا ۳", 0, 3.5), ("۴ تا ۱۰", 3.5, 10.5), ("۱۱ تا ۲۰", 10.5, 20.5), ("پایین‌تر از ۲۰", 20.5, 1000)]
 # همان تشخیص به زبان ساده
 MEANING = {
     "افت جایگاه": "صفحه در نتیجه‌های گوگل پایین‌تر رفته است؛ کمتر به چشم می‌آید و کمتر کلیک می‌گیرد.",
-    "کاهش نمایش با جایگاه ثابت": "رتبه سر جایش است ولی کمتر دیده می‌شود؛ یا مردم کمتر جست‌وجو می‌کنند یا صفحه برای بعضی عبارت‌ها دیگر نشان داده نمی‌شود.",
-    "افت CTR با جایگاه ثابت": "صفحه به همان اندازه دیده می‌شود ولی کمتر روی آن کلیک می‌کنند؛ معمولاً عنوان یا ظاهر نتیجه‌های گوگل عوض شده است.",
+    "کاهش نمایش بدون افت جایگاه": "جایگاه بدتر نشده ولی صفحه کمتر دیده می‌شود؛ یا مردم کمتر جست‌وجو می‌کنند یا صفحه برای بعضی عبارت‌ها دیگر نشان داده نمی‌شود.",
+    "افت CTR بدون افت جایگاه": "صفحه به همان اندازه دیده می‌شود ولی کمتر روی آن کلیک می‌کنند؛ معمولاً عنوان یا ظاهر نتیجه‌های گوگل عوض شده است.",
     "ترکیبی یا جزئی": "یک علت روشن دیده نمی‌شود؛ چند تغییر کوچک کنار هم کلیک را کم کرده‌اند.",
 }
 ADVICE = {
     "افت جایگاه": "صفحهٔ خودتان را با سه نتیجهٔ اول برای عبارت‌های رو به افت مقایسه کنید: نیت، پوشش موضوع، تازگی و لینک داخلی.",
-    "کاهش نمایش با جایگاه ثابت": "روند تقاضا و فصل را بررسی کنید؛ اگر عبارت‌هایی کامل حذف شده‌اند، بخش مربوط در صفحه هست یا نه.",
-    "افت CTR با جایگاه ثابت": "Title و Meta را با نتیجه‌های فعلی گوگل مقایسه کنید و ببینید پاسخ هوش مصنوعی یا تبلیغ بالای نتیجه‌ها آمده یا نه.",
+    "کاهش نمایش بدون افت جایگاه": "روند تقاضا و فصل را بررسی کنید؛ اگر عبارت‌هایی کامل حذف شده‌اند، بخش مربوط در صفحه هست یا نه.",
+    "افت CTR بدون افت جایگاه": "Title و Meta را با نتیجه‌های فعلی گوگل مقایسه کنید و ببینید پاسخ هوش مصنوعی یا تبلیغ بالای نتیجه‌ها آمده یا نه.",
     "ترکیبی یا جزئی": "عبارت‌های رو به افت را یکی‌یکی ببینید؛ علت واحدی دیده نمی‌شود.",
 }
 _lock = threading.RLock()
@@ -147,6 +152,30 @@ def spans(project: dict, baseline: str, today: date | None = None) -> dict:
     return {"current": [start.isoformat(), end.isoformat()], "previous": [prev_start.isoformat(), prev_end.isoformat()], "trend": [first.isoformat(), end.isoformat()]}
 
 
+def _merged(data: dict, dimension: str) -> dict:
+    """همهٔ ردیف‌های مقایسه از CSV کامل؛ اگر نیامد، فهرست‌های کوتاه خود پاسخ."""
+    complete = True
+    try:
+        raw = list(csv.DictReader(io.StringIO(mcp_client.download(data["csv"], kw.MAX_DOWNLOAD).decode("utf-8-sig"))))
+        rows = [_row(r, dimension) for r in raw]
+    except (ws.WorkspaceError, KeyError, ValueError):
+        complete = False
+        rows = [_row(r, dimension) for name in ("losers", "winners", "lost", "new") for r in data.get(name, [])]
+    rows = list({r[dimension]: r for r in rows}.values())
+    rows.sort(key=lambda r: (-(r["clicks_prev"] + r["clicks_cur"]), -(r["impr_prev"] + r["impr_cur"])))
+    return {"rows": rows[:MAX_ROWS], "count": len(rows), "complete": complete}
+
+
+def _row(r: dict, dimension: str) -> dict:
+    out = {dimension: r[dimension], "status": r["status"]}
+    for key in ("clicks_prev", "clicks_cur", "impr_prev", "impr_cur"):
+        out[key] = int(float(r[key] or 0))
+    out["clicks_delta"] = out["clicks_cur"] - out["clicks_prev"]
+    for key in ("pos_prev", "pos_cur"):
+        out[key] = float(r[key]) if r.get(key) else None
+    return out
+
+
 def fetch_page(slug: str, url: str, baseline: str = "previous") -> dict:
     project = ws.load_project(slug)
     if project.get("sample") or not project["gsc"]:
@@ -162,23 +191,27 @@ def fetch_page(slug: str, url: str, baseline: str = "previous") -> dict:
     if partial:
         # ردیف‌های ناقص، دورهٔ اخیر را صفر نشان می‌دهد
         raise ws.WorkspaceError("روند روزانه کامل گرفته نشد؛ دوباره امتحان کنید یا مقایسه با ۲۸ روز قبل را انتخاب کنید.")
-    compare = mcp_client.call("gsc_compare_periods", {**base, "dimension": "query", "min_impressions": 5, "top_n": 100, "current_start": span["current"][0], "current_end": span["current"][1],
-                                                      "previous_start": span["previous"][0], "previous_end": span["previous"][1]})
-    def entries(dimension):
-        data = mcp_client.call("gsc_query", {**base, "dimensions": [dimension], "start_date": span["current"][0], "end_date": span["current"][1], "top_n": TOP_ROWS})
-        if data.get("site_url") != project["site_url"]:
-            raise ws.WorkspaceError("پاسخ MCP متعلق به این Property نبود و ذخیره نشد.")
-        return {"count": data.get("row_count", 0), "rows": [{k: r.get(k) for k in (dimension, "clicks", "impressions", "ctr", "position")} for r in data.get("top_rows", [])]}
     under = url.endswith(UNDER)
-    top, inside = entries("query"), entries("page") if under else None
-    if {daily.get("site_url"), compare.get("site_url")} != {project["site_url"]}:
+    dates = {f"{name}_{edge}": span[name][k] for name in ("current", "previous") for k, edge in enumerate(("start", "end"))}
+    replies = [daily]
+
+    def compared(dimension):
+        replies.append(mcp_client.call("gsc_compare_periods", {**base, **dates, "dimension": dimension, "min_impressions": 0, "top_n": 200}))
+        return _merged(replies[-1], dimension)
+
+    def by_device(name):
+        replies.append(mcp_client.call("gsc_query", {**base, "dimensions": ["device"], "start_date": span[name][0], "end_date": span[name][1]}))
+        return {r["device"]: {k: r.get(k) for k in ("clicks", "impressions", "position")} for r in replies[-1].get("top_rows", [])}
+    words, inside = compared("query"), compared("page") if under else None
+    devices = {name: by_device(name) for name in ("current", "previous")}
+    if {r.get("site_url") for r in replies} != {project["site_url"]}:
         raise ws.WorkspaceError("پاسخ MCP متعلق به این Property نبود و ذخیره نشد.")
     try:
         index = {} if under else mcp_client.call("gsc_inspect_url", {"site_url": project["site_url"], "url": url})
     except mcp_client.McpError as exc:
         index = {"error": str(exc)}
     record = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "baseline": baseline, "span": span, "daily": rows,
-              "top": top, "inside": inside, "queries": {k: compare.get(k, []) for k in ("losers", "winners", "lost", "new")}, "index": index}
+              "words": words, "inside": inside, "devices": devices, "index": index}
     with _lock:
         data = load(slug)
         for page in data["pages"]:
@@ -208,17 +241,72 @@ def _weeks(rows: list[dict], span: list[str]) -> list[dict]:
     return out[::-1]
 
 
-def report(page: dict, cases: list[dict]) -> dict | None:
+def _words(data: dict) -> tuple[list[dict], bool]:
+    """ردیف‌های مقایسه و اینکه بررسی با همین نسخهٔ ابزار گرفته شده است یا نه."""
+    if "words" in data:
+        return data["words"]["rows"], True
+    rows = {r["query"]: r for name in ("losers", "winners", "lost", "new") for r in data["queries"].get(name, [])}
+    return list(rows.values()), False
+
+
+def groups(rows: list[dict]) -> dict:
+    """همان تب‌هایی که کاربر می‌بیند؛ بستهٔ زمینه هم از همین‌ها ساخته می‌شود."""
+    by_views = lambda r: -r["impr_cur"]
+    return {"all": sorted((r for r in rows if r["impr_cur"]), key=lambda r: (-r["clicks_cur"], -r["impr_cur"])),
+            "losers": sorted((r for r in rows if r["clicks_delta"] < 0), key=lambda r: (r["clicks_delta"], -r["impr_prev"])),
+            "winners": sorted((r for r in rows if r["clicks_delta"] > 0), key=lambda r: (-r["clicks_delta"], -r["impr_cur"])),
+            "lost": sorted((r for r in rows if r["status"] == "lost"), key=lambda r: (-r["clicks_prev"], -r["impr_prev"])),
+            "new": sorted((r for r in rows if r["status"] == "new"), key=lambda r: (-r["clicks_cur"], -r["impr_cur"])),
+            "near": sorted((r for r in rows if r["pos_cur"] and 4 < r["pos_cur"] <= 20 and r["impr_cur"] >= 20), key=by_views)}
+
+
+def _sum(rows: list[dict]) -> dict:
+    return {k: sum(r[k] for r in rows) for k in ("clicks_prev", "clicks_cur", "impr_prev", "impr_cur")}
+
+
+def causes(rows: list[dict], delta: int) -> list[dict]:
+    """تغییر کلیک به تفکیک علت محتمل هر عبارت. جمع ردیف‌ها دقیقاً تغییر کلیک صفحه است."""
+    out = []
+    down = [r for r in rows if r["clicks_delta"] < 0]
+    for hint in {r["hint"]: 0 for r in down}:
+        mine = sorted((r for r in down if r["hint"] == hint), key=lambda r: r["clicks_delta"])
+        out.append({"title": hint, "count": len(mine), "delta": sum(r["clicks_delta"] for r in mine), "examples": [r["label"] for r in mine[:3]]})
+    out.sort(key=lambda c: c["delta"])
+    up = sorted((r for r in rows if r["clicks_delta"] > 0), key=lambda r: -r["clicks_delta"])
+    if up:
+        out.append({"title": "عبارت‌های رو به رشد", "count": len(up), "delta": sum(r["clicks_delta"] for r in up), "examples": [r["label"] for r in up[:3]]})
+    hidden = delta - sum(c["delta"] for c in out)
+    if hidden:
+        out.append({"title": HIDDEN, "count": None, "delta": hidden, "examples": []})
+    return out
+
+
+def _splits(rows: list[dict], data: dict, brands: list[str]) -> dict:
+    keys = [nz.query_key(b) for b in brands if b]
+    branded = [any(k in nz.query_key(r["label"]) for k in keys) for r in rows]
+    inside = lambda pos, low, high: pos is not None and low <= pos < high
+    devices, old = (data.get("devices") or {}).get("current", {}), (data.get("devices") or {}).get("previous", {})
+    return {
+        "brand": [{"title": title, **_sum([r for r, b in zip(rows, branded) if b == flag])} for title, flag in (("با نام برند", True), ("بدون نام برند", False))] if keys else [],
+        "devices": [{"title": DEVICES.get(d, d), "clicks_prev": old.get(d, {}).get("clicks", 0), "clicks_cur": devices.get(d, {}).get("clicks", 0),
+                     "impr_prev": old.get(d, {}).get("impressions", 0), "impr_cur": devices.get(d, {}).get("impressions", 0)} for d in DEVICES if d in devices or d in old],
+        "positions": [{"title": title, "count_prev": sum(inside(r["pos_prev"], low, high) for r in rows), "count_cur": sum(inside(r["pos_cur"], low, high) for r in rows),
+                       "clicks_cur": sum(r["clicks_cur"] for r in rows if inside(r["pos_cur"], low, high))} for title, low, high in BUCKETS]}
+
+
+def report(page: dict, dashboard: dict, brands: list[str] = ()) -> dict | None:
     data = page.get("data")
     if not data:
         return None
     span, index, under = data["span"], data["index"], page["url"].endswith(UNDER)
     cur, prev = _total(data["daily"], span["current"]), _total(data["daily"], span["previous"])
-    rows = {k: [nz.compare_row(r, "query") for r in data["queries"][k]] for k in data["queries"]}
+    raw, fresh = _words(data)
+    rows = [nz.compare_row(r, "query") for r in raw]
+    group = groups(rows)
     findings: list[dict] = []
 
-    def found(level, title, evidence, action="", meaning=""):
-        findings.append({"level": level, "title": title, "evidence": evidence, "action": action, "meaning": meaning})
+    def found(level, title, evidence, action="", meaning="", tab=""):
+        findings.append({"level": level, "title": title, "evidence": evidence, "action": action, "meaning": meaning, "tab": tab})
     if index.get("error"):
         found("info", "وضعیت ایندکس خوانده نشد", index["error"])
     elif not under:
@@ -238,26 +326,70 @@ def report(page: dict, cases: list[dict]) -> dict | None:
     elif delta < 0 and (change or 0) <= -CLICK_CHANGE:
         kind = nz.diagnose({"status": "lost" if not cur["impressions"] else "changed", "pos_cur": cur["position"], "pos_prev": prev["position"],
                             "impr_pct": nz.pct_change(cur["impressions"], prev["impressions"]), "ctr_cur": cur["ctr"], "ctr_prev": prev["ctr"]})
-        found("info" if few else "bad", f"افت کلیک {abs(change)}٪: {kind}", numbers + ("؛ حجم داده کم است و شاید نوسان باشد" if few else ""), ADVICE.get(kind, "وضعیت ایندکس و پاسخ صفحه را بررسی کنید."), MEANING.get(kind, ""))
+        found("info" if few else "bad", f"افت کلیک {abs(change)}٪: {kind}", numbers + ("؛ حجم داده کم است و شاید نوسان باشد" if few else ""), ADVICE.get(kind, "وضعیت ایندکس و پاسخ صفحه را بررسی کنید."), MEANING.get(kind, ""), "losers")
+        worst = group["losers"][:4]
+        if worst:
+            share = round(sum(r["clicks_delta"] for r in worst) / delta * 100)
+            found("info" if few else "bad", f"{len(worst)} عبارت، {share}٪ از افت کلیک", "، ".join(f"{r['label']} ({r['clicks_prev']} به {r['clicks_cur']})" for r in worst) if share <= 100 else "، ".join(r["label"] for r in worst),
+                  "اول همین‌ها را بررسی کنید؛ سرنخ هرکدام در فهرست هست.", "بیشترین کلیک از دست رفته مربوط به این عبارت‌هاست.", "losers")
     elif delta > 0 and (change is None or change >= CLICK_CHANGE):
         found("good", "رشد کلیک" + (f" {change}٪" if change is not None else ""), numbers)
     else:
         found("info", "کلیک تقریباً ثابت است", numbers, meaning="در این دو دوره تغییر معناداری در ورودی این صفحه دیده نمی‌شود.")
+    site = _site(dashboard, span)
+    if site and change is not None and not (under and _same(page["url"][:-len(UNDER)]).count("/") == 0):
+        gap, evidence = change - site["pct"], f"تغییر کلیک این صفحه {change}٪، کل سایت {site['pct']}٪"
+        if change <= -CLICK_CHANGE and gap <= -CLICK_CHANGE:
+            found("warn", "افت این صفحه شدیدتر از کل سایت است", evidence, "دنبال تغییری بگردید که فقط به این صفحه خورده است: محتوا، لینک داخلی، رقیب تازه.", "بخشی از علت باید در خود همین صفحه یا عبارت‌هایش باشد.")
+        elif change <= -CLICK_CHANGE and site["pct"] <= -CLICK_CHANGE:
+            found("info", "کل سایت هم افت کرده است", evidence, "پیش از تغییر صفحه، فصل، تقاضا، مشکل فنی کل سایت و به‌روزرسانی گوگل را بررسی کنید.", "علت احتمالاً فقط در این صفحه نیست.")
     if cur["impressions"] >= 100 and not cur["clicks"]:
         found("warn", "نمایش دارد ولی کلیک نه", f"{cur['impressions']} نمایش در جایگاه {cur['position']}", "نیت عبارت‌ها با نوع صفحه می‌خواند؟ اگر بله، Title و Meta را اصلاح کنید.", "مردم صفحه را در گوگل می‌بینند ولی واردش نمی‌شوند.")
-    gone = [r for r in rows["lost"] if r["clicks_prev"]]
+    gone = [r for r in group["lost"] if r["clicks_prev"] and r["impr_prev"] >= 5]
     if gone:
-        found("warn", f"{len(gone)} عبارت کلیک‌دار کامل حذف شده", "، ".join(r["label"] for r in gone[:5]), "بررسی کنید بخش مربوط از صفحه حذف شده یا صفحهٔ دیگری جایش آمده است.", "این عبارت‌ها قبلاً بازدید می‌آوردند و حالا صفحه برایشان دیده نمی‌شود.")
-    near = sorted((r for k in ("losers", "winners", "new") for r in rows[k] if r["pos_cur"] and 4 < r["pos_cur"] <= 20 and r["impr_cur"] >= 20), key=lambda r: -r["impr_cur"])
+        found("warn", f"{len(gone)} عبارت کلیک‌دار کامل حذف شده", "، ".join(r["label"] for r in gone[:5]), "بررسی کنید بخش مربوط از صفحه حذف شده یا صفحهٔ دیگری جایش آمده است.", "این عبارت‌ها قبلاً بازدید می‌آوردند و حالا صفحه برایشان دیده نمی‌شود.", "lost")
+    near = group["near"]
     if near:
-        found("good", f"{len(near)} عبارت در جایگاه ۴ تا ۲۰", "، ".join(f"{r['label']} ({r['pos_cur']})" for r in near[:5]), "این‌ها با تقویت همین صفحه زودتر از صفحهٔ تازه نتیجه می‌دهند.", "گوگل صفحه را برای این عبارت‌ها مرتبط می‌داند و تا بالای صفحهٔ اول فاصلهٔ کمی مانده است.")
-    rivals = [] if under else [c for c in cases if any(_same(p["page"]) == _same(page["url"]) and p["share"] >= nz.CANNIBAL_MIN_SHARE for p in c["pages"])]
+        found("good", f"{len(near)} عبارت در جایگاه ۴ تا ۲۰", "، ".join(f"{r['label']} ({r['pos_cur']})" for r in near[:5]), "این‌ها با تقویت همین صفحه زودتر از صفحهٔ تازه نتیجه می‌دهند.", "گوگل صفحه را برای این عبارت‌ها مرتبط می‌داند و تا بالای صفحهٔ اول فاصلهٔ کمی مانده است.", "near")
+    rivals = [] if under else [c for c in dashboard["cannibalization"] if any(_same(p["page"]) == _same(page["url"]) and p["share"] >= nz.CANNIBAL_MIN_SHARE for p in c["pages"])]
     if rivals:
-        found("warn", f"هم‌خوری احتمالی در {len(rivals)} عبارت", "، ".join(c["query"] for c in rivals[:5]), "ببینید کدام صفحهٔ دیگر سایت برای همین عبارت‌ها دیده می‌شود.", "شاید دو صفحهٔ سایت خودتان برای یک عبارت با هم رقابت کنند.")
+        found("warn", f"هم‌خوری احتمالی در {len(rivals)} عبارت", "، ".join(c["query"] for c in rivals[:5]), "ببینید کدام صفحهٔ دیگر سایت برای همین عبارت‌ها دیده می‌شود.", "شاید دو صفحهٔ سایت خودتان برای یک عبارت با هم رقابت کنند.", "rivals")
     order = {"bad": 0, "warn": 1, "info": 2, "good": 3}
-    return {"at": data["at"], "baseline": data["baseline"], "span": span, "current": cur, "previous": prev, "weeks": _weeks(data["daily"], span["trend"]),
-            "findings": sorted(findings, key=lambda f: order[f["level"]]), "losers": sorted(rows["losers"] + gone, key=lambda r: r["clicks_delta"]),
-            "winners": rows["winners"], "near": near, "top": data.get("top"), "inside": data.get("inside"), "index": {k: index.get(k) for k in ("verdict", "coverage_state", "last_crawl_time", "google_canonical", "inspection_link", "error")}}
+    inside = data.get("inside") or {}
+    pages = [nz.compare_row(r, "page") for r in inside.get("rows", []) if "clicks_prev" in r]
+    return {"at": data["at"], "baseline": data["baseline"], "span": span, "current": cur, "previous": prev, "weeks": _weeks(data["daily"], span["trend"]), "fresh": fresh,
+            "count": data["words"]["count"] if fresh else len(rows), "complete": fresh and data["words"]["complete"], "groups": group, "causes": causes(rows, delta), "splits": _splits(rows, data, brands),
+            "pages": groups(pages) if pages else None, "pages_count": inside.get("count", 0), "site": site,
+            "rivals": [_rival(c, page["url"]) for c in rivals],
+            "findings": sorted(findings, key=lambda f: order[f["level"]]), "index": {k: index.get(k) for k in ("verdict", "coverage_state", "last_crawl_time", "google_canonical", "inspection_link", "error")}}
+
+
+def _rival(case: dict, url: str) -> dict:
+    slim = lambda p: {"url": p["page"], "label": nz.display_url(p["page"]), "share": p["share"], "position": p["position"], "clicks": p["clicks"]}
+    mine = next(p for p in case["pages"] if _same(p["page"]) == _same(url))
+    return {"query": case["query"], "strength": case["strength"], "impressions": case["impressions"], "mine": slim(mine), "other": slim(next(p for p in case["pages"] if p is not mine)), "others": len(case["pages"]) - 1}
+
+
+def _site(dashboard: dict, span: dict) -> dict | None:
+    """تغییر کلیک کل سایت، فقط وقتی دقیقاً همین دو بازه در داده‌های پروژه هست."""
+    view, totals = dashboard["view"], dashboard["totals"]
+    if not totals or "compare_page" not in dashboard["sources"] or [view["current"], view["previous"]] != [span["current"], span["previous"]]:
+        return None
+    pct = nz.pct_change(totals["current"]["clicks"], totals["previous"]["clicks"])
+    return None if pct is None else {"pct": pct, "current": totals["current"]["clicks"], "previous": totals["previous"]["clicks"]}
+
+
+def detail(slug: str, url: str) -> dict:
+    """گزارش کامل یک صفحه با همهٔ عبارت‌ها."""
+    page = next((p for p in load(slug)["pages"] if p["url"] == url), None)
+    if not page:
+        raise ws.WorkspaceError("این صفحه در فهرست بررسی نیست.")
+    return {"report": report(page, nz.build_dashboard(slug), ws.load_project(slug)["brand_terms"])}
+
+
+def _light(full: dict | None) -> dict | None:
+    # عبارت‌ها با detail جدا گرفته می‌شوند تا فهرست صفحه‌ها سنگین نشود
+    return full and {k: v for k, v in full.items() if k not in ("groups", "pages", "rivals", "causes", "splits")}
 
 
 def view(slug: str) -> dict:
@@ -265,5 +397,5 @@ def view(slug: str) -> dict:
     mine = {_same(p["url"]) for p in data["pages"]}
     losing = [{"url": kw.canonical(r["url"]), "label": r["label"], "delta": r["clicks_delta"]} for r in dashboard["pages"]["losers"] if _same(r["url"]) not in mine]
     kept = {_same(a["subject"]) for a in answers.load(slug) if a["playbook"] == "page-review"}
-    return {"pages": [{"url": p["url"], "answered": _same(p["url"]) in kept, "label": nz.display_url(p["url"].removesuffix("*")), "under": p["url"].endswith(UNDER), "note": p["note"], "report": report(p, dashboard["cannibalization"])} for p in data["pages"]],
+    return {"pages": [{"url": p["url"], "answered": _same(p["url"]) in kept, "label": nz.display_url(p["url"].removesuffix("*")), "under": p["url"].endswith(UNDER), "note": p["note"], "report": _light(report(p, dashboard, project["brand_terms"]))} for p in data["pages"]],
             "losing": losing[:8], "baselines": {k: v for k, v in BASELINES.items() if k != "start" or project["work_started"]}, "work_started": project["work_started"]}

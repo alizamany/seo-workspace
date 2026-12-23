@@ -60,9 +60,9 @@ def diagnose(row: dict) -> str:
     if position >= POSITION_DROP:
         return "افت جایگاه"
     if impressions <= IMPRESSION_DROP:
-        return "کاهش نمایش با جایگاه ثابت"
+        return "کاهش نمایش بدون افت جایگاه"
     if click_rate <= CTR_DROP:
-        return "افت CTR با جایگاه ثابت"
+        return "افت CTR بدون افت جایگاه"
     return "ترکیبی یا جزئی"
 
 

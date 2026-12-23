@@ -20,12 +20,13 @@ export async function start({ root, project, state }) {
 const SERVERS = {
   marketmetrik: { title: 'MarketMetrik (سرچ کنسول)', key: 'mcp', help: 'همان URL کانکتور MarketMetrik در تنظیمات Connectors در Claude. مقایسهٔ دوره‌ای، فرصت‌ها و کوئری‌ها از اینجا می‌آید.', label: 'هدر احراز هویت (فقط اگر لازم است)', sample: 'Authorization: Bearer …' },
   seosignal: { title: 'سئو سیگنال (تحقیق کلمه)', key: 'signal', help: 'URL کانکتور سئو سیگنال در Claude. اگر کلید داخل خود URL نیست، آن را از «حساب کاربری، API» در سئو سیگنال به شکل ایمیل:توکن بگذارید.', label: 'کلید API (ایمیل:توکن)', sample: 'you@example.com:token' },
+  triboon: { title: 'تریبون (رسانهٔ رپورتاژ)', key: 'triboon', help: 'URL کانکتور تریبون در Claude. فقط جست‌وجوی رسانه خوانده می‌شود؛ سفارشی ثبت نمی‌شود. اگر وصل نشد، بخش رپورتاژ با کانکتور خود Claude هم کار می‌کند.', label: 'هدر احراز هویت (فقط اگر لازم است)', sample: 'Authorization: Bearer …' },
 };
 
 export function connections({ root, state, reload }) {
   root.replaceChildren(el('h1', { style: 'margin-bottom:.4rem' }, 'اتصال‌ها'),
     el('p', { cls: 'muted', style: 'margin-bottom:1rem' }, 'اتصال پیش از ذخیره آزمایش می‌شود. آدرس و کلید فقط روی همین سرور می‌مانند و دیگر در صفحه نمایش داده نمی‌شوند.'),
-    el('div', { cls: 'two' }, Object.entries(SERVERS).map(([id, s]) => {
+    el('div', { cls: 'two cards' }, Object.entries(SERVERS).map(([id, s]) => {
       const url = el('input', { type: 'password', dir: 'ltr', autocomplete: 'off', placeholder: 'https://…' });
       const header = el('input', { type: 'password', dir: 'ltr', autocomplete: 'off', placeholder: s.sample });
       const status = el('p', { cls: 'small' }, state[s.key] ? 'آدرس ذخیره شده است. برای تغییر، مقدار تازه بدهید.' : 'هنوز وصل نیست.');
@@ -36,7 +37,7 @@ export function connections({ root, state, reload }) {
           url.value = ''; header.value = '';
           await reload();
           status.className = 'small up';
-          status.textContent = `وصل شد. ${num(result.sites)} سایت در این حساب دیده می‌شود.`;
+          status.textContent = id === 'triboon' ? 'وصل شد.' : `وصل شد. ${num(result.sites)} سایت در این حساب دیده می‌شود.`;
           toast('اتصال ذخیره شد.');
         }) }, 'آزمایش و ذخیره')));
     })));

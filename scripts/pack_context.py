@@ -16,6 +16,7 @@ from datetime import datetime
 import keywords as kw
 import normalize as nz
 import render_html
+import reportage
 import review
 import workspace as ws
 
@@ -26,11 +27,14 @@ SECTIONS = {
     "losing_page_queries": "عبارت‌های صفحه‌های رو به افت",
     "winning_pages": "صفحه‌های رو به رشد",
     "losing_queries": "عبارت‌های رو به افت",
+    "winning_queries": "عبارت‌های رو به رشد",
+    "new_queries": "عبارت‌های تازه و حذف‌شده",
     "striking": "عبارت‌های نزدیک صفحهٔ اول",
     "cannibalization": "هم‌خوری احتمالی",
     "low_ctr": "CTR پایین‌تر از میانهٔ سایت",
     "variants": "املاهای مختلف یک عبارت",
     "page_report": "بررسی صفحه",
+    "reportage": "مشخصات رپورتاژ",
     "cluster_brief": "خوشهٔ هدف",
     "keyword_map": "کیورد مپ",
     "map_issues": "تصمیم‌های باز کیورد مپ",
@@ -42,13 +46,14 @@ SECTIONS = {
     "agents": "قوانین کلی (AGENTS.md)",
 }
 DEFAULT_SECTIONS = ["summary", "losing_pages", "zero_click", "striking", "cannibalization", "context", "rules", "agents"]
-GSC_ONLY = {"summary", "losing_pages", "zero_click", "losing_page_queries", "winning_pages", "losing_queries", "striking", "cannibalization", "low_ctr", "variants",
+GSC_ONLY = {"summary", "losing_pages", "zero_click", "losing_page_queries", "winning_pages", "losing_queries", "winning_queries", "new_queries", "striking", "cannibalization", "low_ctr", "variants",
             "keyword", "page_queries", "page_report"}
 # بازبینی صفحه فقط بخش‌هایی را می‌پذیرد که به همان محدوده فیلتر می‌شوند؛ بقیه دربارهٔ کل سایت‌اند
-PAGE_SECTIONS = ["page_report", "page_queries", "striking", "low_ctr", "cannibalization", "context", "rules", "agents"]
-SCOPED_SECTIONS = {"exact": PAGE_SECTIONS, "under": ["losing_pages", "winning_pages", "losing_page_queries", "zero_click", *PAGE_SECTIONS]}
-INPUTS = {"query", "url", "cluster"}
+PAGE_SECTIONS = ["page_report", "losing_queries", "winning_queries", "new_queries", "page_queries", "striking", "low_ctr", "cannibalization", "context", "rules", "agents"]
+SCOPED_SECTIONS = {"exact": PAGE_SECTIONS, "under": ["page_report", "losing_pages", "winning_pages", "losing_page_queries", "zero_click", *PAGE_SECTIONS[1:]]}
+INPUTS = {"query", "url", "cluster", "reportage"}
 QUERIES_PER_PAGE = 5
+PAGE_QUERY_ROWS = 60
 MAX_SITE_PAGES = 400
 
 
@@ -112,6 +117,10 @@ class Pack:
                 raise ws.WorkspaceError("این خوشه پیدا نشد؛ شاید با تغییر کلمات عوض شده است.")
             self.query = self.query or self.cluster["primary"]
             self.url = self.url or (self.cluster["target_url"] if self.cluster["url_status"] == "موجود" else "")
+        self.item = reportage.item(slug, str(options["reportage"])) if options.get("reportage") else None
+        self.medium = str(options.get("medium") or "").strip()
+        if self.item:
+            self.query, self.url = self.query or self.item["keyword"], self.url or self.item["url"]
         self.limit = clamp(options.get("limit_pages"), 25)
         self.limit_cannibal = clamp(options.get("limit_cannibal"), 20)
         self.data = nz.build_dashboard(slug, options.get("view") or "")
@@ -122,28 +131,35 @@ class Pack:
             self.book = next((b for b in load_playbooks() if b["id"] == options["playbook"]), None)
             if not self.book:
                 raise ws.WorkspaceError("این پلی‌بوک پیدا نشد.")
-            names = {"query": "عبارت", "url": "آدرس صفحه", "cluster": "انتخاب یک خوشه از کیورد مپ"}
+            names = {"query": "عبارت", "url": "آدرس صفحه", "cluster": "انتخاب یک خوشه از کیورد مپ", "reportage": "یک رپورتاژ از بخش رپورتاژ"}
             for field in self.book["required"]:
-                if not getattr(self, field):
+                if not getattr(self, "item" if field == "reportage" else field):
                     raise ws.WorkspaceError(f"این پلی‌بوک به {names[field]} نیاز دارد.")
         wanted = options.get("sections") or (self.book["sections"] if self.book else DEFAULT_SECTIONS)
         # بخش وابسته به ورودی، بدون آن ورودی معنایی ندارد
-        needs = {"keyword": self.query, "page_queries": self.url, "page_report": self.url, "cluster_brief": self.cluster}
+        needs = {"keyword": self.query, "page_queries": self.url, "page_report": self.url, "cluster_brief": self.cluster, "reportage": self.item}
         self.sections = [s for s in SECTIONS if s in wanted and needs.get(s, True) and (self.project["gsc"] or s not in GSC_ONLY)]
+        self.report = None
         self.scoped = bool(self.book and self.book["id"] == "page-review")
         if self.scoped:
             allowed = SCOPED_SECTIONS["under" if self.url.endswith(review.UNDER) else "exact"]
-            self.sections = [s for s in self.sections if s in allowed]
+            self.sections = [s for s in allowed if s in self.sections]
             self.narrow()
         self.task = self.book["task"] if self.book else str(options.get("task") or "").strip()
 
     def narrow(self) -> None:
         """همهٔ ردیف‌های صفحه‌دار به محدودهٔ انتخاب‌شده محدود می‌شوند."""
         inside = lambda url: review.covers(self.url, url)
-        data = self.data
+        data, page = self.data, self.reviewed()
+        self.report = review.report(page, data, self.project["brand_terms"]) if page else None
+        # عبارت‌های مقایسه‌ای کل سایت صفحه ندارند؛ فقط نسخهٔ خود این محدوده به کار می‌آید
+        mine = self.report["groups"] if self.report else {k: [] for k in ("losers", "winners", "lost", "new", "near")}
+        data["queries"] = {"losers": mine["losers"], "winners": mine["winners"], "new": mine["lost"] + mine["new"]}
         data["pages"] = {k: [r for r in v if inside(r["url"])] if isinstance(v, list) else v for k, v in data["pages"].items()}
         for key in ("query_page", "striking", "low_ctr", "zero_click"):
             data[key] = [r for r in data[key] if inside(r["page"])]
+        if self.report and self.report["pages"]:
+            data["pages"] = self.report["pages"]
         # صفحه‌های رقیب هر عبارت می‌مانند؛ بدون آن‌ها هم‌خوری معنا ندارد
         data["cannibalization"] = [c for c in data["cannibalization"] if any(inside(p["page"]) for p in c["pages"])]
 
@@ -207,7 +223,18 @@ class Pack:
     def losing_queries(self):
         return self._compare(self.data["queries"]["losers"], "query")
 
+    def winning_queries(self):
+        return self._compare(self.data["queries"]["winners"], "query")
+
+    def new_queries(self):
+        rows = self.data["queries"]["new"] if self.scoped else [r for r in self.data["queries"]["losers"] if r["status"] == "lost"] + self.data["queries"]["new"]
+        gone, fresh = ([r for r in rows if r["status"] == status] for status in ("lost", "new"))
+        parts = [f"### {title}\n\n{self._compare(items, 'query')}" for title, items in (("دیگر دیده نمی‌شوند", gone), ("تازه دیده می‌شوند", fresh)) if items]
+        return "\n\n".join(parts) or None
+
     def striking(self):
+        if self.scoped and self.report:
+            return self._compare(self.report["groups"]["near"], "query")
         rows = self.data["striking"]
         return self.source_note("opportunities") + self.capped(rows, lambda items: table(
             ["عبارت", "صفحه", "جایگاه", "نمایش", "کلیک", "CTR"],
@@ -237,8 +264,7 @@ class Pack:
         return next((p for p in pages if review._same(p["url"]) == review._same(kw.canonical(self.url))), None)
 
     def page_report(self):
-        page = self.reviewed()
-        data = review.report(page, self.data["cannibalization"]) if page else None
+        page, data = self.reviewed(), self.report
         if not data:
             return None
         cur, prev = data["current"], data["previous"]
@@ -251,11 +277,18 @@ class Pack:
             "### یافته‌های عددی ابزار\n\n" + table(["یافته", "شاهد", "پیشنهاد بررسی"], [[f["title"], f["evidence"], f["action"] or "-"] for f in data["findings"]]),
             "" if under else "### وضعیت در گوگل\n\n" + table(["مورد", "مقدار"], [[t, data["index"][k] or "-"] for k, t in (("verdict", "نتیجهٔ بررسی"), ("coverage_state", "وضعیت پوشش"), ("last_crawl_time", "آخرین خزش"), ("google_canonical", "canonical انتخابی گوگل"))]),
             "### روند هفتگی\n\n" + table(["هفته از", "کلیک", "نمایش", "جایگاه"], [[w["date"], num(w["clicks"]), num(w["impressions"]), num(w["position"])] for w in data["weeks"]])]
-        if data["inside"] and data["inside"]["rows"]:
-            parts.append("### صفحه‌های داخل این محدوده\n\n" + table(["صفحه", "کلیک", "نمایش", "جایگاه"], [[self.page(r["page"]), num(r["clicks"]), num(r["impressions"]), num(r["position"])] for r in data["inside"]["rows"][:self.limit]]))
-        for key, title in (("losers", "عبارت‌های رو به افت این صفحه"), ("winners", "عبارت‌های رو به رشد این صفحه"), ("near", "عبارت‌های جایگاه ۴ تا ۲۰")):
-            if data[key]:
-                parts.append(f"### {title}\n\n" + self._compare(data[key], "query"))
+        change = lambda r, key: [num(r[f"{key}_prev"]), num(r[f"{key}_cur"])]
+        parts.append("### تغییر کلیک از کجا آمده\n\n" + table(["علت محتمل", "تعداد عبارت", "تغییر کلیک", "نمونه"],
+                     [[c["title"], num(c["count"]), signed(c["delta"]), "، ".join(c["examples"]) or "-"] for c in data["causes"]]) if data["causes"] else "")
+        for key, title in (("brand", "برند و غیربرند (فقط عبارت‌هایی که گوگل نشان می‌دهد)"), ("devices", "دستگاه (گوگل برای این تفکیک هم عبارت‌های ناشناس را کم می‌کند)")):
+            if data["splits"][key]:
+                parts.append(f"### {title}\n\n" + table(["گروه", "کلیک قبل", "کلیک فعلی", "نمایش قبل", "نمایش فعلی"], [[r["title"], *change(r, "clicks"), *change(r, "impr")] for r in data["splits"][key]]))
+        parts.append("### پراکندگی جایگاه عبارت‌ها\n\n" + table(["جایگاه", "تعداد عبارت قبل", "تعداد عبارت فعلی", "کلیک فعلی این گروه"],
+                     [[r["title"], num(r["count_prev"]), num(r["count_cur"]), num(r["clicks_cur"])] for r in data["splits"]["positions"]]))
+        if data["site"]:
+            parts.append(f"کل سایت در همین دو بازه: کلیک {num(data['site']['previous'])} به {num(data['site']['current'])} ({signed(data['site']['pct'], '%')}).")
+        if data["pages"]:
+            parts.append("### صفحه‌های داخل این محدوده\n\n" + self._compare(data["pages"]["all"], "page"))
         if self.project["work_started"]:
             parts.append(f"کار سئو از `{self.project['work_started']}` شروع شده است.")
         return "\n\n".join(filter(None, parts))
@@ -317,11 +350,36 @@ class Pack:
         if not self.url:
             return None
         target = nz.display_url(nz.strip_fragment(self.url)).rstrip("/")
-        top = ((self.reviewed() or {}).get("data") or {}).get("top")
-        rows = top["rows"] if top else self.data["query_page"] if self.scoped else [r for r in self.data["query_page"]
-                if target in (nz.strip_fragment(r["page_label"]).rstrip("/"), nz.short_page(nz.strip_fragment(r["page"]), self.project["site_url"]).rstrip("/"))]
+        if self.scoped and self.report:
+            rows = [{"query": r["label"], "clicks": r["clicks_cur"], "impressions": r["impr_cur"], "ctr": r["ctr_cur"], "position": r["pos_cur"]} for r in self.report["groups"]["all"]]
+        elif self.scoped:
+            rows = self.data["query_page"]
+        else:
+            rows = [r for r in self.data["query_page"]
+                    if target in (nz.strip_fragment(r["page_label"]).rstrip("/"), nz.short_page(nz.strip_fragment(r["page"]), self.project["site_url"]).rstrip("/"))]
         return self.capped(rows, lambda items: table(["عبارت", "کلیک", "نمایش", "CTR", "جایگاه"],
-                           [[r["query"], num(r["clicks"]), num(r["impressions"]), f"{r['ctr']}%", num(r["position"])] for r in items])) if rows else None
+                           [[r["query"], num(r["clicks"]), num(r["impressions"]), f"{r['ctr']}%", num(r["position"])] for r in items]), max(self.limit, PAGE_QUERY_ROWS) if self.scoped else 0) if rows else None
+
+    def reportage(self):
+        entry = self.item
+        media = [m for m in entry["media"] if not self.medium or m["host"] == self.medium]
+        rows = [["صفحهٔ هدف", f"`{entry['url']}`"], ["عبارت اصلی", entry["keyword"]], ["عبارت‌های نزدیک", "، ".join(entry["related"]) or "-"]]
+        near = next((t for t in reportage.targets(self.project["slug"]) if t["url"] == entry["url"]), None)
+        if near and near["position"]:
+            rows.append(["وضعیت فعلی در گوگل", f"جایگاه {num(near['position'])} برای «{near['keyword']}»؛ {num(near['impressions'])} نمایش در عبارت‌های نزدیک صفحهٔ اول"])
+        if entry["budget"]:
+            rows.append(["بودجه", f"{num(entry['budget'])} تومان"])
+        parts = [table(["مورد", "مقدار"], rows)]
+        if media:
+            parts.append("### رسانه‌های انتخاب‌شده\n\n" + table(["رسانه", "دامنه", "پلن", "قیمت (تومان)", "ترافیک گوگل در ماه", "ایندکس", "سقف کلمه", "سقف عکس", "لینک فالو", "لینک نوفالو", "هشدار"],
+                         [[m["name"], f"`{m['host']}`", m["plan"] or "-", num(m["price"]), num(m["traffic"]), "-" if m["index_rate"] is None else f"{m['index_rate']}%", num(m["max_word"]), num(m["max_image"]), num(m["follow"]), num(m["nofollow"]), "، ".join(m["flags"]) or "-"] for m in media]))
+            parts.append(f"جمع قیمت: {num(sum(m['price'] or 0 for m in media))} تومان" + (f"؛ قیمت {sum(m['price'] is None for m in media)} رسانه معلوم نیست" if any(m["price"] is None for m in media) else "") + ".")
+            ranks = [[m["name"], r["keyword"], num(r["rank"]), f"`{r['url']}`"] for m in media for r in m["ranks"]]
+            if ranks:
+                parts.append("### عبارت‌هایی که رسانه همین حالا در گوگل برایشان دیده می‌شود\n\n" + table(["رسانه", "عبارت", "رتبه", "صفحه"], ranks))
+        else:
+            parts.append("هنوز رسانه‌ای انتخاب نشده است.")
+        return "\n\n".join(parts)
 
     def _doc(self, text: str):
         text = re.sub(r"<!--.*?-->\n?", "", text, flags=re.S).strip()
@@ -359,7 +417,7 @@ class Pack:
             "language": ws.LANGUAGES[self.project["language"]],
             "period": " تا ".join(view["current"]) if view else "نامشخص",
             "previous_period": " تا ".join(view["previous"]) if view else "نامشخص",
-            "query": self.query, "url": self.url, "cluster": self.cluster["name"] if self.cluster else "",
+            "query": self.query, "url": self.url, "medium": self.medium, "cluster": self.cluster["name"] if self.cluster else "",
             "section": self.cluster["section"] if self.cluster else "", "clusters_count": num(len(self.map["clusters"])),
             "losing_pages_count": num(len(self.data["pages"]["losers"])), "striking_count": num(len(self.data["striking"])),
             "cannibalization_count": num(len(self.data["cannibalization"])), "low_ctr_count": num(len(self.data["low_ctr"])),

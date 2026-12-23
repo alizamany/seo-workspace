@@ -18,7 +18,10 @@ SERVERS = {
                      "tools": frozenset({"gsc_list_sites", "gsc_query", "gsc_compare_periods", "gsc_opportunities", "gsc_inspect_url"})},
     "seosignal": {"title": "سئو سیگنال", "env": "SEOSIGNAL_MCP", "probe": "gsc_sites",
                   "tools": frozenset({"gsc_sites", "keyword_research", "keyword_research_bulk", "site_analyzer",
-                                      "ranktracker_projects", "ranktracker_project", "ranktracker_latest"})},
+                                      "ranktracker_projects", "ranktracker_project", "ranktracker_latest", "reportage_suggest"})},
+    # ساخت کمپین و سفارش (create_cart و update_cart) عمداً اینجا نیست
+    "triboon": {"title": "تریبون", "env": "TRIBOON_MCP", "probe": "list_taxonomy", "probe_args": {"kind": "website_categories"},
+                "tools": frozenset({"search_plans", "list_taxonomy"})},
 }
 PROTOCOL = "2025-06-18"
 TIMEOUT = 120
@@ -57,7 +60,7 @@ def connect(server: str, url: str, header: str) -> int:
     if header and not re.fullmatch(r"[A-Za-z0-9-]+:\s*[\x20-\x7e]+", header):
         raise McpError("هدر باید به شکل «نام: مقدار» باشد.")
     _check_url(url)
-    reply = McpClient(url, header, server).call(SERVERS[server]["probe"], {})
+    reply = McpClient(url, header, server).call(SERVERS[server]["probe"], SERVERS[server].get("probe_args", {}))
     save_connection(server, url, header)
     found = reply.get("sites", reply.get("data"))
     return len(found) if isinstance(found, list) else 0
@@ -133,6 +136,8 @@ class McpClient:
             hint = {401: "احراز هویت پذیرفته نشد؛ کلید را در بخش اتصال‌ها بررسی کنید.",
                     403: "دسترسی رد شد؛ آدرس یا کلید را در بخش اتصال‌ها بررسی کنید.",
                     404: "آدرس MCP پیدا نشد؛ آن را در بخش اتصال‌ها بررسی کنید."}.get(exc.code, "")
+            if exc.code == 401 and "resource_metadata" in (exc.headers.get("WWW-Authenticate") or ""):
+                hint = "این سرور با ورود مرورگری (OAuth) کار می‌کند و با آدرس تنها وصل نمی‌شود."
             raise McpError(f"سرور MCP با کد {exc.code} پاسخ داد. {hint}".strip()) from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             self.ready, self.session = False, ""

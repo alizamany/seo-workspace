@@ -33,6 +33,7 @@ import mcp_client  # noqa: E402
 import normalize  # noqa: E402
 import pack_context  # noqa: E402
 import review  # noqa: E402
+import reportage  # noqa: E402
 import tracker  # noqa: E402
 import workspace as ws  # noqa: E402
 
@@ -74,7 +75,7 @@ def state(_):
     books = [{k: v for k, v in b.items() if k != "task"} for b in pack_context.load_playbooks()]
     return {"projects": ws.list_projects(), "playbooks": books, "sections": pack_context.SECTIONS,
             "default_sections": pack_context.DEFAULT_SECTIONS, "jobs": fetch.JOBS, "keyword_jobs": fetch.KEYWORD_JOBS,
-            "mcp": mcp_client.configured(), "signal": mcp_client.configured("seosignal"), "languages": ws.LANGUAGES,
+            "mcp": mcp_client.configured(), "signal": mcp_client.configured("seosignal"), "triboon": mcp_client.configured("triboon"), "languages": ws.LANGUAGES,
             "gsc_sections": sorted(pack_context.GSC_ONLY), "scoped_sections": pack_context.SCOPED_SECTIONS, "modes": ws.MODES, "questions": intake.questions()}
 
 
@@ -106,6 +107,11 @@ def answer(params, slug):
 @route("GET", "/api/projects/([^/]+)/review")
 def review_pages(_, slug):
     return review.view(slug)
+
+
+@route("GET", "/api/projects/([^/]+)/review/detail")
+def review_detail(params, slug):
+    return review.detail(slug, str(params.get("url") or ""))
 
 
 @route("POST", "/api/projects/([^/]+)/review/(add|remove|fetch)")
@@ -148,6 +154,36 @@ def keyword_action(params, slug, action):
     if action not in KEYWORD_ACTIONS:
         raise ws.WorkspaceError("این کار شناخته نشد.")
     return KEYWORD_ACTIONS[action](slug, params)
+
+
+REPORTAGE_ACTIONS = {
+    "create": lambda s, p, i: reportage.create(s, str(p.get("url") or ""), str(p.get("keyword") or "")),
+    "remove": lambda s, p, i: reportage.remove(s, i),
+    "budget": lambda s, p, i: reportage.set_budget(s, i, p.get("budget")),
+    "search": lambda s, p, i: reportage.search(s, i, p),
+    "topical": lambda s, p, i: reportage.topical(s, i, bool(p.get("force"))),
+    "choose": lambda s, p, i: reportage.choose(s, i, p.get("medium")),
+    "drop": lambda s, p, i: reportage.drop(s, i, str(p.get("host") or "")),
+    "publish": lambda s, p, i: reportage.publish(s, i, str(p.get("host") or ""), str(p.get("url") or "")),
+    "import": lambda s, p, i: reportage.import_media(s, i, str(p.get("text") or "")),
+}
+
+
+@route("GET", "/api/projects/([^/]+)/reportage")
+def reportages(_, slug):
+    return reportage.view(slug)
+
+
+@route("POST", "/api/projects/([^/]+)/reportage/([a-z]+)")
+def reportage_action(params, slug, action):
+    if action not in REPORTAGE_ACTIONS:
+        raise ws.WorkspaceError("این کار شناخته نشد.")
+    return REPORTAGE_ACTIONS[action](slug, params, str(params.get("id") or ""))
+
+
+@route("GET", "/api/media-categories")
+def media_categories(_):
+    return {"categories": reportage.categories()}
 
 
 @route("GET", "/api/tracker")

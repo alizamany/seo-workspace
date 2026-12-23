@@ -1,4 +1,4 @@
-import { ago, api, busy, el, field, go, num, pageLink, range, signed, table, toast } from './core.js';
+import { ago, api, busy, el, field, go, listing, num, pageLink, range, signed, table, toast } from './core.js';
 import { trend } from './charts.js';
 
 const LEVEL = { bad: ['مشکل', 'strong'], warn: ['بررسی شود', 'mid'], info: ['وضعیت', ''], good: ['فرصت یا رشد', ''] };
@@ -6,30 +6,72 @@ const LEVEL = { bad: ['مشکل', 'strong'], warn: ['بررسی شود', 'mid'],
 /** رقم‌ها فارسی می‌شوند، مگر متن آدرس یا تاریخ داشته باشد. */
 const digits = (text) => (/\d-\d|[a-z]\//i.test(text) ? text : text.replace(/\d+(\.\d+)?/g, (n) => num(+n, 2)));
 
-export const findings = (report) => el('ul', { cls: 'findings' }, report.findings.map((f) => el('li', {}, el('span', { cls: `tag ${LEVEL[f.level][1]}` }, LEVEL[f.level][0]),
-  el('div', {}, el('strong', {}, digits(f.title)), f.meaning && el('p', {}, f.meaning), f.action && el('p', {}, el('b', {}, 'کار بعدی: '), f.action), el('p', { cls: 'small muted' }, digits(f.evidence))))));
+export const findings = (report, open) => el('ul', { cls: 'findings' }, report.findings.map((f) => el('li', {}, el('span', { cls: `tag ${LEVEL[f.level][1]}` }, LEVEL[f.level][0]),
+  el('div', {}, el('strong', {}, digits(f.title)), f.meaning && el('p', {}, f.meaning), f.action && el('p', {}, el('b', {}, 'کار بعدی: '), f.action), el('p', { cls: 'small muted' }, digits(f.evidence),
+    f.tab && open && [' ', el('button', { cls: 'link', onclick: () => open(f.tab) }, 'دیدن فهرست')])))));
 
 export const SCOPES = { exact: 'فقط همین آدرس', under: 'با زیرصفحه‌ها' };
 export const scopeTag = (page) => el('span', { cls: 'tag' }, SCOPES[page.under ? 'under' : 'exact']);
 
-/** ورودی گوگل در دورهٔ فعلی: چهار عدد و عبارت‌هایی که صفحه با آن‌ها دیده شده است. */
-export function entries(r) {
-  const figure = (title, key, suffix = '') => el('div', {}, el('span', { cls: 'muted small' }, title), el('strong', {}, `${num(r.current[key])}${r.current[key] === null ? '' : suffix}`), el('span', { cls: 'small muted' }, `قبل: ${num(r.previous[key])}`));
-  const list = (data, title, head, cell) => {
-    if (!data?.rows.length) return null;
-    const box = el('div');
-    const cols = [{ title: head, cell }, { title: 'کلیک', n: 1, cell: (x) => num(x.clicks) }, { title: 'نمایش', n: 1, cell: (x) => num(x.impressions) }, { title: 'CTR', n: 1, cell: (x) => `${num(x.ctr)}٪` }, { title: 'جایگاه', n: 1, cell: (x) => num(x.position) }];
-    const draw = (all) => box.replaceChildren(table(cols, all ? data.rows : data.rows.slice(0, 10)),
-      !all && data.rows.length > 10 ? el('button', { cls: 'link small', onclick: () => draw(true) }, `نمایش ${num(data.rows.length - 10)} ردیف دیگر`) : '');
-    draw(false);
-    return [el('h3', {}, title, el('span', { cls: 'muted small' }, ` ${num(data.count)} مورد${data.count > data.rows.length ? `، ${num(data.rows.length)} مورد اول` : ''}`)), box];
+const pct = (now, before) => (before ? `${signed(((now - before) / before) * 100)}٪` : '–');
+export const figures = (r) => el('div', { cls: 'figures flat' }, [['کلیک', 'clicks', ''], ['نمایش', 'impressions', ''], ['CTR', 'ctr', '٪'], ['جایگاه', 'position', '']].map(([title, key, suffix]) => {
+  const now = r.current[key], before = r.previous[key];
+  return el('div', {}, el('span', { cls: 'muted small' }, title), el('strong', {}, `${num(now)}${now === null ? '' : suffix}`),
+    el('span', { cls: 'small muted' }, `قبل: ${num(before)}${suffix}`, (key === 'clicks' || key === 'impressions') && ` (${pct(now, before)})`));
+}));
+
+const was = (now, before) => el('span', {}, num(now), el('span', { cls: 'muted small' }, ` از ${num(before)}`));
+const change = (r) => el('span', { cls: r.clicks_delta < 0 ? 'down' : r.clicks_delta > 0 ? 'up' : 'muted' }, signed(r.clicks_delta));
+const compared = (first) => [first,
+  { title: 'کلیک', n: 1, cell: (r) => was(r.clicks_cur, r.clicks_prev), raw: (r) => r.clicks_cur }, { title: 'تغییر', n: 1, cell: change, raw: (r) => r.clicks_delta },
+  { title: 'نمایش', n: 1, cell: (r) => was(r.impr_cur, r.impr_prev), raw: (r) => r.impr_cur }, { title: 'CTR', n: 1, cell: (r) => (r.impr_cur ? `${num(r.ctr_cur)}٪` : '–'), raw: (r) => r.ctr_cur },
+  { title: 'جایگاه', n: 1, cell: (r) => was(r.pos_cur, r.pos_prev), raw: (r) => r.pos_cur }, { title: 'سرنخ', cell: (r) => (r.clicks_delta < 0 ? el('span', { cls: 'small' }, r.hint) : ''), raw: (r) => (r.clicks_delta < 0 ? r.hint : '') }];
+const WORDS = compared({ title: 'عبارت', cell: (r) => el('bdi', { cls: 'q' }, r.label), raw: (r) => r.label });
+const PAGES = compared({ title: 'صفحه', cell: (r) => pageLink(r.url, r.label), raw: (r) => r.url });
+const place = (p) => el('span', {}, `جایگاه ${num(p.position)}`, el('span', { cls: 'muted small' }, `، ${num(p.share)}٪ نمایش`));
+const RIVALS = [{ title: 'عبارت', cell: (r) => el('bdi', { cls: 'q' }, r.query), raw: (r) => r.query }, { title: 'نمایش', n: 1, cell: (r) => num(r.impressions), raw: (r) => r.impressions },
+  { title: 'این صفحه', cell: (r) => place(r.mine), raw: (r) => r.mine.position }, { title: 'صفحهٔ دیگر سایت', cell: (r) => el('span', {}, pageLink(r.other.url, r.other.label), r.others > 1 && el('span', { cls: 'muted small' }, ` و ${num(r.others - 1)} صفحهٔ دیگر`)), raw: (r) => r.other.url },
+  { title: 'وضعیت آن', cell: (r) => place(r.other), raw: (r) => r.other.position }];
+const TABS = { all: 'همه', losers: 'رو به افت', winners: 'رو به رشد', lost: 'حذف‌شده', new: 'تازه', near: 'جایگاه ۴ تا ۲۰', rivals: 'هم‌خوری' };
+
+/** فهرست تب‌دار با جست‌وجو؛ open(tab) از بیرون هم تب را عوض می‌کند. */
+function tabbed(title, sets, columns, name, note) {
+  const keys = Object.keys(TABS).filter((k) => sets[k]);
+  let current = keys.includes('losers') && sets.losers.length ? 'losers' : 'all';
+  const search = el('input', { type: 'search', placeholder: 'جست‌وجو در فهرست', 'aria-label': 'جست‌وجو در فهرست', oninput: () => draw() });
+  const pills = el('div', { cls: 'pills tabset' }), box = el('div');
+  const draw = () => {
+    const text = search.value.trim().toLowerCase();
+    pills.replaceChildren(...keys.map((k) => el('button', { cls: 'pick', 'aria-pressed': String(k === current), onclick: () => { current = k; draw(); } }, `${TABS[k]} `, el('span', { cls: 'muted small' }, num(sets[k].length)))));
+    box.replaceChildren(listing(current === 'rivals' ? RIVALS : columns, sets[current].filter((r) => !text || (r.label || r.query).toLowerCase().includes(text)), { empty: text ? 'موردی با این جست‌وجو نیست.' : 'موردی نیست.', name: `${name}-${current}`, step: 15 }));
   };
-  return [el('div', { cls: 'figures flat' }, figure('کلیک', 'clicks'), figure('نمایش', 'impressions'), figure('CTR', 'ctr', '٪'), figure('جایگاه', 'position')),
-    list(r.inside, 'صفحه‌های داخل این محدوده', 'صفحه', (x) => pageLink(x.page, decode(x.page))),
-    r.top ? list(r.top, 'عبارت‌های ورودی از گوگل', 'عبارت', (x) => el('bdi', {}, x.query)) : el('p', { cls: 'muted' }, 'برای دیدن همهٔ عبارت‌های ورودی، این صفحه را دوباره بررسی کنید.'),
-    el('p', { cls: 'muted small' }, 'فقط جست‌وجوی گوگل؛ ورودی مستقیم و شبکه‌های اجتماعی در سرچ کنسول نیست. گوگل بعضی عبارت‌ها را نشان نمی‌دهد، پس جمع عبارت‌ها از کلیک کل کمتر است.')];
+  draw();
+  const node = el('section', { cls: 'panel' }, el('header', {}, el('h2', {}, title), search), pills, box, note && el('p', { cls: 'muted small', style: 'margin-top:.8rem' }, note));
+  return { node, open: (key) => { current = key; search.value = ''; draw(); node.scrollIntoView({ block: 'start', behavior: 'smooth' }); } };
 }
-const decode = (url) => { try { return decodeURI(url); } catch { return url; } };
+
+/** همهٔ جزئیات یک گزارش: نمودار، علت تغییر، عبارت‌ها و صفحه‌ها. */
+export function detail(r, { name, started }) {
+  const words = tabbed('عبارت‌های ورودی از گوگل', { ...r.groups, ...(r.rivals.length ? { rivals: r.rivals } : {}) }, WORDS, `${name}-queries`,
+    `${r.count > r.groups.all.length + r.groups.lost.length ? `${num(r.count)} عبارت دیده شد و پرنمایش‌ترین‌ها اینجاست. ` : ''}فقط جست‌وجوی گوگل؛ ورودی مستقیم و شبکه‌های اجتماعی در سرچ کنسول نیست.`);
+  const pages = r.pages && tabbed('صفحه‌های داخل این محدوده', r.pages, PAGES, `${name}-pages`);
+  const plot = el('div', { cls: 'plot' });
+  const metric = el('select', { 'aria-label': 'سنجهٔ نمودار', onchange: () => draw() }, [['clicks', 'کلیک هفتگی'], ['impressions', 'نمایش هفتگی']].map(([k, v]) => el('option', { value: k }, v)));
+  const draw = () => plot.replaceChildren(trend(r.weeks, [], metric.value, started && { date: started, label: 'شروع کار سئو' }));
+  if (r.weeks.length > 1) draw();
+  const mini = (title, rows, cols) => rows.length > 0 && el('div', {}, el('h3', {}, title), table(cols, rows));
+  const clicks = { title: 'کلیک', n: 1, cell: (x) => was(x.clicks_cur, x.clicks_prev) }, views = { title: 'نمایش', n: 1, cell: (x) => was(x.impr_cur, x.impr_prev) };
+  const group = (title) => ({ title, cell: (x) => x.title });
+  const total = r.current.clicks - r.previous.clicks;
+  const why = el('section', { cls: 'panel' }, el('h2', {}, `تغییر ${signed(total)} کلیک از کجا آمده؟`),
+    r.causes.length > 0 && table([{ title: 'علت محتمل', cell: (x) => x.title }, { title: 'عبارت', n: 1, cell: (x) => num(x.count) }, { title: 'تغییر کلیک', n: 1, cell: (x) => el('span', { cls: x.delta < 0 ? 'down' : 'up' }, signed(x.delta)) },
+      { title: 'نمونه', cell: (x) => (x.examples.length ? x.examples.join('، ') : el('span', { cls: 'muted small' }, 'گوگل عبارت‌های کم‌جست‌وجو را برای حفظ حریم خصوصی پنهان می‌کند')) }], r.causes),
+    el('div', { cls: 'three' }, r.splits.brand.length ? mini('برند و غیربرند', r.splits.brand, [group('گروه'), clicks, views]) : el('div', {}, el('h3', {}, 'برند و غیربرند'), el('p', { cls: 'muted small' }, 'نام‌های برند را در «زمینه و قوانین»، بخش تنظیمات، بنویسید تا جدا شوند.')),
+      mini('دستگاه', r.splits.devices, [group('دستگاه'), clicks, views]),
+      mini('جایگاه عبارت‌ها', r.splits.positions, [group('جایگاه'), { title: 'تعداد', n: 1, cell: (x) => was(x.count_cur, x.count_prev) }, { title: 'کلیک', n: 1, cell: (x) => num(x.clicks_cur) }])),
+    el('p', { cls: 'muted small' }, 'جمع برند، دستگاه و جایگاه از کلیک کل کمتر است، چون گوگل در این تفکیک‌ها عبارت‌های پنهان را کم می‌کند.'));
+  return { nodes: [why, words.node, pages && pages.node, r.weeks.length > 1 && el('section', { cls: 'panel' }, el('header', {}, el('h2', {}, 'روند'), metric), plot)].filter(Boolean), open: words.open };
+}
 
 export async function review({ root, project, state }) {
   const { slug } = project;
@@ -56,10 +98,13 @@ export async function review({ root, project, state }) {
     toast(failed.length ? `${num(failed.length)} صفحه خوانده نشد: ${failed[0]}` : 'بررسی صفحه‌ها کامل شد.');
   });
 
-  const compare = [{ title: 'عبارت', cell: (r) => el('bdi', {}, r.label) }, { title: 'کلیک', n: 1, cell: (r) => num(r.clicks_cur) }, { title: 'تغییر', n: 1, cell: (r) => signed(r.clicks_delta) },
-    { title: 'نمایش', n: 1, cell: (r) => num(r.impr_cur) }, { title: 'جایگاه', n: 1, cell: (r) => el('span', {}, num(r.pos_cur), el('span', { cls: 'muted small' }, ` از ${num(r.pos_prev)}`)) }];
   const card = (page) => {
-    const r = page.report, [figures, ...top] = r ? entries(r) : [];
+    const r = page.report, more = el('div', { cls: 'more' });
+    // عبارت‌ها فقط با باز شدن گرفته می‌شوند
+    let ready;
+    const load = () => { ready ||= api('GET', `/api/projects/${slug}/review/detail?${new URLSearchParams({ url: page.url })}`).then(({ report }) => { const d = detail(report, { name: slug, started: data.work_started }); more.replaceChildren(...d.nodes); return d; }); return ready; };
+    const box = r && el('details', { ontoggle: (e) => { if (e.currentTarget.open) load().catch((error) => toast(error.message)); } }, el('summary', {}, el('strong', {}, `همهٔ جزئیات: علت تغییر، ${num(r.count)} عبارت و روند`)), more);
+    const show = async (tab) => { box.open = true; (await load()).open(tab); };
     return el('section', { cls: 'panel' }, el('header', {}, el('h2', {}, pageLink(page.url.replace(/\*$/, ''), page.label), ' ', scopeTag(page)), el('div', { cls: 'row' },
       live && el('button', { cls: `btn${r ? '' : ' main'}`, onclick: busy(async () => { await act('fetch', { url: page.url, baseline: baseline.value }); await again(); }) }, r ? 'بررسی دوباره' : 'بررسی این صفحه'),
       r && el('button', { cls: 'btn pack', onclick: () => go(slug, 'pack', { playbook: 'page-review', url: page.url }) }, page.answered ? 'دیدن برنامهٔ اصلاح' : 'گرفتن برنامهٔ اصلاح'),
@@ -67,12 +112,9 @@ export async function review({ root, project, state }) {
     page.note && el('p', {}, `شرح مشکل: ${page.note}`),
     !r ? el('p', { cls: 'muted' }, 'هنوز بررسی نشده است.') : [
       el('p', { cls: 'muted small' }, `${range(r.span.current)}، در مقایسه با ${range(r.span.previous)} (${ago(r.at)})`),
-      figures,
-      findings(r),
-      el('details', {}, el('summary', {}, 'عبارت‌های ورودی'), top),
-      r.weeks.length > 1 && [el('h3', {}, 'کلیک هفتگی'), el('div', { cls: 'plot' }, trend(r.weeks, [], 'clicks', data.work_started && { date: data.work_started, label: 'شروع کار سئو' }))],
-      el('details', {}, el('summary', {}, 'عبارت‌های رو به افت و نزدیک نتیجه'), el('div', { cls: 'two', style: 'margin-top:.6rem' },
-        [['رو به افت', r.losers], ['جایگاه ۴ تا ۲۰', r.near]].map(([title, rows]) => el('div', {}, el('h3', {}, title), rows.length ? table(compare, rows.slice(0, 15)) : el('p', { cls: 'muted' }, 'موردی نیست.'))))),
+      figures(r),
+      findings(r, show),
+      box,
       r.index.inspection_link && el('p', { cls: 'small', style: 'margin-top:.6rem' }, el('a', { href: r.index.inspection_link, target: '_blank', rel: 'noreferrer' }, 'باز کردن در سرچ کنسول'))]);
   };
 

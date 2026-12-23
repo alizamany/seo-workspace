@@ -132,6 +132,13 @@ textarea{line-height:1.9;resize:vertical}
 .book strong{display:block;font-size:1.02rem}
 .book em{font-style:normal;display:block;margin-top:.5rem;color:var(--accent);font-size:.85rem}
 
+.three{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:.6rem 1.8rem;margin:1.2rem 0 .8rem}.three td:first-child{min-width:0!important}
+.tabset{margin:.2rem 0 .9rem}.pick[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}.pick[aria-pressed=true] .muted{color:#d9d6c8}
+.panel>header input[type=search]{width:220px}.panel>header select{width:auto}.more{margin-top:.8rem}.more>.panel{border:0;border-top:1px solid var(--line);border-radius:0;padding:1.1rem 0 0}
+
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.8rem;margin:.6rem 0 .9rem}.cards{grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+.panel>header>.btn{align-self:center;flex:none}
+
 /* روند سه‌قدمی بستهٔ زمینه */
 .flow{list-style:none;counter-reset:f;padding:.4rem 1.4rem!important}
 .flow li{counter-increment:f;display:grid;grid-template-columns:2.2rem minmax(0,1fr);gap:1rem;padding:1.1rem 0;border-top:1px solid var(--line)}.flow li:first-child{border-top:0}

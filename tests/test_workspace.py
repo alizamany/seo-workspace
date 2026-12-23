@@ -30,6 +30,7 @@ import mcp_client  # noqa: E402
 import normalize as nz  # noqa: E402
 import pack_context as pc  # noqa: E402
 import render_html  # noqa: E402
+import reportage  # noqa: E402
 import review  # noqa: E402
 import server  # noqa: E402
 import tracker  # noqa: E402
@@ -103,8 +104,10 @@ class Analysis(unittest.TestCase):
 
 class Packs(unittest.TestCase):
     def test_every_playbook_is_fully_filled(self):
+        made = reportage.create("sample-site", "/product-category/hiking-shoes/", "کفش کوهنوردی")["id"]
+        self.addCleanup(reportage.remove, "sample-site", made)
         for book in pc.load_playbooks():
-            needed = {"query": "خرید کفش کوهنوردی", "url": "https://example.com/product-category/hiking-shoes/"} | ({"cluster": kw.view("sample-site")["clusters"][0]["id"]} if "cluster" in book["required"] else {})
+            needed = {"query": "خرید کفش کوهنوردی", "url": "https://example.com/product-category/hiking-shoes/"} | ({"cluster": kw.view("sample-site")["clusters"][0]["id"]} if "cluster" in book["required"] else {}) | ({"reportage": made} if "reportage" in book["required"] else {})
             for options in (needed, {}):
                 if book["required"] and not options:
                     with self.assertRaises(ws.WorkspaceError):
@@ -202,20 +205,29 @@ class Intake(unittest.TestCase):
             self.assertEqual(args["page_regex"], "^https://test\\.com/shoes/(#.*)?$")
             if tool == "gsc_compare_periods":
                 lost = {"query": "کفش کوه", "clicks_prev": 60, "clicks_cur": 0, "clicks_delta": -60, "impr_prev": 900, "impr_cur": 0, "pos_prev": 4, "pos_cur": None, "status": "lost"}
-                return {"site_url": args["site_url"], "losers": [], "winners": [], "lost": [lost], "new": []}
-            if args["dimensions"] == ["query"]:
-                return {"site_url": args["site_url"], "row_count": 1, "top_rows": [{"query": "عبارت پرورودی", "clicks": 9, "impressions": 90, "ctr": 10, "position": 3}]}
+                return {"site_url": args["site_url"], "losers": [], "winners": [], "lost": [lost], "new": [], "csv": "https://mcp.test/x.csv"}
+            if args["dimensions"] == ["device"]:
+                return {"site_url": args["site_url"], "row_count": 1, "top_rows": [{"device": "MOBILE", "clicks": 30, "impressions": 900, "position": 5}]}
             days, start = [], date.fromisoformat(args["start_date"])
             while start.isoformat() <= args["end_date"]:
                 recent = (date.fromisoformat(args["end_date"]) - start).days < 28
                 days.append({"date": start.isoformat(), "clicks": 2 if recent else 10, "impressions": 100, "position": 12 if recent else 5})
                 start += timedelta(days=1)
             return {"site_url": args["site_url"], "row_count": len(days), "top_rows": days}
-        original, mcp_client.call = mcp_client.call, fake
+        sheet = "\ufeffquery,clicks_prev,clicks_cur,clicks_delta,impr_prev,impr_cur,pos_prev,pos_cur,status\nکفش کوه,60,0,-60,900,0,4,,lost\nعبارت پرورودی,40,9,-31,95,90,2.5,3,changed\nتست شاپ,5,8,3,9,20,1,1,changed\nکفش تازه,0,0,0,0,30,,12,new\n"
+        original = mcp_client.call, mcp_client.download
+        mcp_client.call, mcp_client.download = fake, lambda url, limit: sheet.encode()
         try:
             review.fetch_page("test", self.URL)
         finally:
-            mcp_client.call = original
+            mcp_client.call, mcp_client.download = original
+        full = review.detail("test", self.URL)["report"]
+        self.assertTrue(full["fresh"] and full["complete"])
+        self.assertEqual({k: [r["label"] for r in full["groups"][k]] for k in ("losers", "winners", "lost", "new", "near")},
+                         {"losers": ["کفش کوه", "عبارت پرورودی"], "winners": ["تست شاپ"], "lost": ["کفش کوه"], "new": ["کفش تازه"], "near": ["کفش تازه"]})
+        # جمع علت‌ها دقیقاً همان تغییر کلیک صفحه است، با سهم عبارت‌هایی که گوگل پنهان می‌کند
+        self.assertEqual(sum(c["delta"] for c in full["causes"]), 56 - 280)
+        self.assertEqual(full["causes"][-1], {"title": review.HIDDEN, "count": None, "delta": -136, "examples": []})
         report = review.view("test")["pages"][0]["report"]
         self.assertEqual((report["current"]["clicks"], report["previous"]["clicks"], len(report["weeks"])), (56, 280, 28))
         titles = " ".join(f["title"] for f in report["findings"])
@@ -224,7 +236,8 @@ class Intake(unittest.TestCase):
         pack = pc.build_pack("test", {"playbook": "page-review", "url": self.URL})
         self.assertIn("کفش کوه", pack["markdown"])
         self.assertNotIn("بررسی صفحه", pack["missing"])
-        self.assertIn("عبارت پرورودی", pack["markdown"])
+        for part in ("عبارت پرورودی", "## عبارت‌های رو به افت", "## عبارت‌های رو به رشد", "دیگر دیده نمی‌شوند", "تغییر کلیک از کجا آمده"):
+            self.assertIn(part, pack["markdown"])
         self.assertIn("فقط همین آدرس، بدون زیرصفحه‌ها", pack["markdown"])
 
     def test_page_review_stays_in_scope(self):
@@ -240,6 +253,55 @@ class Intake(unittest.TestCase):
             self.assertNotIn(pc.SECTIONS["page_queries"], pack.build()["missing"])
         # پلی‌بوک‌های دیگر همچنان کل سایت را می‌بینند
         self.assertEqual(len(pc.Pack("sample-site", {"playbook": "content-refresh"}).data["query_page"]), len(dash["query_page"]))
+
+    def test_reportage_media_and_pack(self):
+        self.make()
+        made = reportage.create("test", "/shoes", "کفش کوه")["id"]
+        plan = lambda host, price, traffic, **more: {"plan_id": 1, "website": host, "url": f"https://www.{host}/", "plan_title": "پایه", "price": price, "discounted_price": price, "organic_traffic": traffic, "index_rate": 95, "max_word": 1200, "max_follow_back_link": 3, **more}
+        plans = [plan("a.com", 5_000_000, 9000), plan("a.com", 3_000_000, 9000), plan("empty.com", 90_000, 0, index_rate=31)]
+        media = [{"domain": "www.a.com", "price": 1, "ranks": [{"keyword": "خرید کفش کوه", "rank": 7, "url": "/x"}, {"keyword": "قیمت گچ مو", "rank": 1, "url": "/y"}]},
+                 {"domain": "shop.com", "price": 5, "ranks": [{"keyword": "کفش", "rank": 3, "url": "/product/x"}]}, {"domain": "far.com", "price": 5, "ranks": [{"keyword": "قیمت گچ مو", "rank": 1, "url": "/"}]}]
+        calls = []
+
+        def fake(tool, args, server="marketmetrik"):
+            calls.append(tool)
+            self.assertIn(tool, mcp_client.SERVERS[server]["tools"])
+            if tool == "reportage_suggest":
+                return {"ok": True, "data": media, "meta": {"daily": {"remaining": 9}}}
+            found = [p for p in plans if args.get("query", "") in p["url"] and p["price"] <= args.get("max_price", 1e9)]
+            return {"total_matches": len(found), "plans": found}
+        original = mcp_client.call, mcp_client.configured
+        mcp_client.call, mcp_client.configured = fake, lambda server="marketmetrik": True
+        try:
+            found = reportage.topical("test", made)
+            self.assertEqual([m["host"] for m in found["rows"]], ["a.com", "shop.com"])
+            self.assertEqual((found["hidden"], found["rows"][0]["price"], len(found["rows"][0]["ranks"])), (1, 3_000_000, 1))
+            self.assertIn("شاید فروشگاه رقیب باشد", found["rows"][1]["flags"])
+            reportage.topical("test", made)
+            self.assertEqual(calls.count("reportage_suggest"), 1)  # بار دوم سهمیه مصرف نمی‌شود
+            self.assertEqual(reportage.search("test", made, {"max_price": "۵۰"})["loosen"], [{"key": "max_price", "title": "حداکثر قیمت", "count": 3}])
+            self.assertEqual(len(next(m for m in reportage.search("test", made, {})["rows"] if m["host"] == "empty.com")["flags"]), 2)
+        finally:
+            mcp_client.call, mcp_client.configured = original
+        for text, value in (("۲٫۵ میلیون تومان", 2_500_000), ("۷۰۰ هزار", 700_000), ("۷٬۰۰۰٬۰۰۰", 7_000_000), ("2,500", 2500), ("91.5%", 92), ("نامعلوم", None), (0, 0)):
+            self.assertEqual(reportage._number(text), value, text)
+        for tool in ("create_cart", "update_cart"):
+            self.assertNotIn(tool, mcp_client.SERVERS["triboon"]["tools"])
+        reportage.choose("test", made, found["rows"][0])
+        table = "| website | domain | price | max_word |\n|---|---|---|---|\n| ب | [b.com](https://b.com/) | ۲٫۵ میلیون | 900 |\n| بد | بدون دامنه | 1 | |"
+        self.assertEqual(reportage.import_media("test", made, f"توضیح\n{table}")["added"], 1)
+        with self.assertRaises(ws.WorkspaceError):
+            reportage.import_media("test", made, "بدون جدول")
+        with self.assertRaises(ws.WorkspaceError):
+            reportage.publish("test", made, "b.com", "https://other.com/x")
+        reportage.publish("test", made, "b.com", "https://www.b.com/x")
+        shown = reportage.view("test")["items"][0]
+        self.assertEqual((shown["total"], shown["state"]), (5_500_000, "1 از 2 منتشر شده"))
+        text = pc.build_pack("test", {"playbook": "reportage-article", "reportage": made, "medium": "b.com"})["markdown"]
+        self.assertIn("برای رسانهٔ b.com", text)
+        self.assertNotIn("a.com", text)
+        with self.assertRaises(ws.WorkspaceError):
+            reportage.create("test", "https://other.com/", "کفش")
 
     def test_page_scope(self):
         self.make(mode="optimize")

@@ -6,12 +6,13 @@ import { map } from './map.js';
 import { pack, playbooks } from './pack.js';
 import { docs } from './projects.js';
 import { intake, newProject } from './intake.js';
+import { reportage } from './reportage.js';
 import { review } from './review.js';
 import { connections, start } from './start.js';
 
 // عضو سوم می‌گوید تب برای کدام پروژه نشان داده شود
 const gsc = (p) => p.gsc;
-const TABS = { start: ['شروع پروژه', start], intake: ['پرسش‌ها', intake, () => false], dashboard: ['داشبورد', dashboard, gsc], review: ['بررسی صفحه‌ها', review, gsc], keywords: ['کلمات کلیدی', keywords], map: ['کیورد مپ', map], playbooks: ['پلی‌بوک‌ها', playbooks], pack: ['بستهٔ زمینه', pack], docs: ['زمینه و قوانین', docs], data: ['داده‌ها', data, gsc] };
+const TABS = { start: ['شروع پروژه', start], intake: ['پرسش‌ها', intake, () => false], dashboard: ['داشبورد', dashboard, gsc], review: ['بررسی صفحه‌ها', review, gsc], keywords: ['کلمات کلیدی', keywords], map: ['کیورد مپ', map], reportage: ['رپورتاژ', reportage], playbooks: ['پلی‌بوک‌ها', playbooks], pack: ['بستهٔ زمینه', pack], docs: ['زمینه و قوانین', docs], data: ['داده‌ها', data, gsc] };
 const main = document.getElementById('main'), side = document.getElementById('side');
 let state, serial = 0;
 const WIDTHS = { narrow: 'باریک', medium: 'متوسط', wide: 'پهن' };
@@ -33,7 +34,7 @@ const parse = () => {
 };
 
 // آیکن‌های خطی ۲۰×۲۰ هر بخش
-const ICONS = { start: 'M4 10l4 4 8-9', intake: 'M4 5h12M4 10h12M4 15h7', dashboard: 'M4 16V9m4 7V4m4 12v-5m4 5V7', review: 'M9 4a5 5 0 1 0 0 10A5 5 0 0 0 9 4zm3.6 8.6L17 17', keywords: 'M4 7h12M4 13h12M8 3L6 17M14 3l-2 14', map: 'M3 4h5v4H3zM12 3h5v4h-5zM12 13h5v4h-5zM8 6h4M10 6v9h2', playbooks: 'M4 4h5a1 1 0 0 1 1 1v11a2 2 0 0 0-2-1H4zM16 4h-5a1 1 0 0 0-1 1v11a2 2 0 0 1 2-1h4z', pack: 'M10 3l6 3v8l-6 3-6-3V6zM4 6l6 3 6-3M10 9v8', docs: 'M6 3h6l3 3v11H6zM8.500 10h4M8.500 13h4', data: 'M4 6c0-3 12-3 12 0s-12 3-12 0v8c0 3 12 3 12 0V6', new: 'M10 4v12M4 10h12', connections: 'M8 12l4-4M7 9l-2 2a2.800 2.800 0 0 0 4 4l2-2M13 11l2-2a2.800 2.800 0 0 0-4-4L9 7' };
+const ICONS = { start: 'M4 10l4 4 8-9', intake: 'M4 5h12M4 10h12M4 15h7', dashboard: 'M4 16V9m4 7V4m4 12v-5m4 5V7', review: 'M9 4a5 5 0 1 0 0 10A5 5 0 0 0 9 4zm3.6 8.6L17 17', keywords: 'M4 7h12M4 13h12M8 3L6 17M14 3l-2 14', map: 'M3 4h5v4H3zM12 3h5v4h-5zM12 13h5v4h-5zM8 6h4M10 6v9h2', reportage: 'M4 8v4h3l6 4V4L7 8zM16 8v4M7 12v4', playbooks: 'M4 4h5a1 1 0 0 1 1 1v11a2 2 0 0 0-2-1H4zM16 4h-5a1 1 0 0 0-1 1v11a2 2 0 0 1 2-1h4z', pack: 'M10 3l6 3v8l-6 3-6-3V6zM4 6l6 3 6-3M10 9v8', docs: 'M6 3h6l3 3v11H6zM8.500 10h4M8.500 13h4', data: 'M4 6c0-3 12-3 12 0s-12 3-12 0v8c0 3 12 3 12 0V6', new: 'M10 4v12M4 10h12', connections: 'M8 12l4-4M7 9l-2 2a2.800 2.800 0 0 0 4 4l2-2M13 11l2-2a2.800 2.800 0 0 0-4-4L9 7' };
 const icon = (name) => SVG('svg', { viewBox: '0 0 20 20', class: 'icon', 'aria-hidden': 'true' }, SVG('path', { d: ICONS[name] }));
 const sections = (project, tab, params) => Object.entries(TABS).filter(([key, [, , show]]) => !show || show(project) || key === tab)
   .map(([key, [title]]) => el('a', { href: `#/${project.slug}/${key}${params.view ? `?${new URLSearchParams({ view: params.view })}` : ''}`, 'aria-current': key === tab ? 'page' : null }, icon(key), title));
@@ -47,7 +48,7 @@ function drawSide() {
     el('nav', { 'aria-label': 'پروژه‌ها' }, el('h2', {}, 'پروژه‌ها'), state.projects.map((p) => [
       el('a', { cls: 'proj', href: `#/${p.slug}/${home(p)}`, 'aria-current': p.slug === slug ? 'true' : null }, p.name, el('small', {}, p.site_url.replace(/^(sc-domain:|https?:\/\/)/, '').replace(/\/$/, ''))),
       p.slug === slug && el('div', { cls: 'sections' }, sections(p, tab, params))])),
-    widthPicker(), link('connections', 'اتصال‌ها', el('small', {}, el('i', { cls: state.mcp ? 'ok' : null }), `سرچ کنسول ${state.mcp ? 'تنظیم شده' : 'وصل نیست'}`), el('small', {}, el('i', { cls: state.signal ? 'ok' : null }), `سئو سیگنال ${state.signal ? 'تنظیم شده' : 'وصل نیست'}`))));
+    widthPicker(), link('connections', 'اتصال‌ها', el('small', {}, el('i', { cls: state.mcp ? 'ok' : null }), `سرچ کنسول ${state.mcp ? 'تنظیم شده' : 'وصل نیست'}`), el('small', {}, el('i', { cls: state.signal ? 'ok' : null }), `سئو سیگنال ${state.signal ? 'تنظیم شده' : 'وصل نیست'}`), el('small', {}, el('i', { cls: state.triboon ? 'ok' : null }), `تریبون ${state.triboon ? 'تنظیم شده' : 'وصل نیست'}`))));
 }
 
 async function render() {
