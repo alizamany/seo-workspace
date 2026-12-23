@@ -162,7 +162,7 @@ export async function keywords({ root, project, state, params }) {
       el('p', { cls: 'muted small' }, 'برای بازار آلمان و اتریش، خروجی Keyword Planner، Ahrefs یا Semrush را بچسبانید. جدول بازبینی‌شدهٔ Claude یا Gemini هم اینجا وارد می‌شود.'), paste,
       el('div', {}, el('button', { cls: 'btn main', onclick: busy(async () => {
         const r = await act(slug, 'import', { text: paste.value });
-        toast(r.pages ? `${num(r.pages)} صفحه اضافه شد.` : `${num(r.added)} عبارت تازه، ${num(r.clustered)} تغییر خوشه.`);
+        toast(r.placed ? `جای ${num(r.placed)} خوشه در ساختار سایت عوض شد.` : r.pages ? `${num(r.pages)} صفحه اضافه شد.` : `${num(r.added)} عبارت تازه، ${num(r.clustered)} تغییر خوشه.`);
         paste.value = ''; await again();
       }) }, 'وارد کردن'))));
 

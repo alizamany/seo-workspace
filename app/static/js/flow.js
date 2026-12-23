@@ -4,6 +4,8 @@ const BRIEFS = ['brief', 'category-brief', 'article-brief'];
 export const briefBook = (section) => ({ بلاگ: 'article-brief', دسته: 'category-brief' })[section] || 'brief';
 export const openBrief = (slug, item, step = 'brief') => go(slug, 'pack', { playbook: briefBook(item.section), cluster: item.id, step });
 
+// مرحله‌ای که صفحهٔ خودش را دارد و بازبینی با مدل در صفحهٔ بسته انجام می‌شود
+const REWORK = { map: ['map-review', 'برگشت به کیورد مپ'], structure: ['site-structure', 'برگشت به ساختار سایت'] };
 const isOpen = (s) => !s.done && !s.passed;
 /** مرحلهٔ باز بعد از یک مرحله؛ اگر چیزی جلوتر نبود، از مرحله‌هایی که عقب مانده‌اند. */
 export const nextStep = (steps, from) => {
@@ -17,7 +19,7 @@ export const advance = async (slug, from) => enter(slug, nextStep((await api('GE
 
 const owns = (s, tab, params) => {
   if (s.id === 'brief' && tab === 'pack') return BRIEFS.includes(params.playbook) && Boolean(params.cluster);
-  if (s.id === 'map' && tab === 'pack') return params.playbook === 'map-review';
+  if (REWORK[s.id] && tab === 'pack') return params.playbook === REWORK[s.id][0];
   return s.tab === tab && (tab !== 'pack' || s.playbook === params.playbook);
 };
 const stageOf = (steps, tab, params) => {
@@ -70,8 +72,8 @@ export async function guide({ project, tab, params }) {
     said.replaceChildren(el('strong', {}, flow.brief?.ready ? 'این بریف ذخیره شد' : !now.done ? 'وضعیت این مرحله' : ['seeds', 'keywords', 'rivals'].includes(now.id) ? 'برای مرحلهٔ بعد کافی است' : 'این مرحله کامل است'), el('span', {}, digits(now.state)));
     acts.replaceChildren(...[
       at > 0 && !inner && el('button', { cls: 'link small', onclick: () => enter(slug, steps[at - 1]) }, 'مرحلهٔ قبل'),
-      inner && el('button', { cls: 'link small', onclick: () => enter(slug, now) }, now.id === 'brief' ? 'فهرست بریف‌ها' : 'برگشت به کیورد مپ'),
-      (now.id !== 'map' || !inner) && onward(now.done),
+      inner && el('button', { cls: 'link small', onclick: () => enter(slug, now) }, now.id === 'brief' ? 'فهرست بریف‌ها' : REWORK[now.id]?.[1] || 'برگشت'),
+      !(REWORK[now.id] && inner) && onward(now.done),
       brief && tab === 'pack' && el('button', { cls: `btn${flow.brief?.ready ? ' main' : ''}`, onclick: () => openBrief(slug, brief) }, `بریف بعدی: ${brief.name}`)].filter(Boolean));
     dock.classList.toggle('ready', Boolean(flow.brief?.ready || (now.done && next)));
   };

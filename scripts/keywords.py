@@ -210,8 +210,10 @@ def merge(slug: str, ids: list, name: str = "") -> dict:
         cid = f"m:{name}"
         if name == clusters.JUNK or any(c["id"] == cid and cid not in wanted for c in everything):
             raise ws.WorkspaceError(f"نام «{name}» در این کیورد مپ استفاده شده است؛ نام دیگری بنویسید.")
-        head = max(picked, key=lambda c: (clusters.STATUSES.index(c["status"]), c["volume"] or 0, c["impressions"]))
+        head = max(picked, key=lambda c: (clusters.STATUSES.index(c["status"]), bool(c["plan"].get("placed")), c["volume"] or 0, c["impressions"]))
         records = {c["id"]: store["clusters"].pop(c["record"], {}) for c in picked}
+        if not all(c["skip"] for c in picked):
+            records[head["id"]].pop("skip", None)
         for item in picked:
             for keyword in item["keywords"]:
                 store["keywords"][keyword["key"]]["cluster"] = name
@@ -427,6 +429,49 @@ def _cells(line: str, delimiter: str) -> list[str]:
     return [c.strip() for c in next(csv.reader([line], delimiter=delimiter), [])]
 
 
+def tables(text: str) -> list[tuple[list[str], list[list[str]]]]:
+    """جدول‌های جواب مدل: Markdown، یا جدولی که از خود صفحه کپی شده و ستون‌هایش با Tab جدا شده‌اند."""
+    lines = [line for line in text.lstrip("\ufeff").splitlines() if line.strip()]
+    separator = re.compile(r"[\s|:-]*-[\s|:-]*")
+    found: list[tuple[list[str], list[list[str]]]] = []
+    current = None
+    for index, line in enumerate(lines):
+        delimiter = "|" if "|" in line else "\t" if "\t" in line else ""
+        if not delimiter:
+            current = None
+            continue
+        if delimiter == "|" and separator.fullmatch(line):
+            continue
+        cells = _cells(line, delimiter)
+        head = [c.strip("\"*` ").lower() for c in cells]
+        if current is None or "keyword" in head or (delimiter == "|" and index + 1 < len(lines) and "|" in lines[index + 1] and separator.fullmatch(lines[index + 1])):
+            current = []
+            found.append((head, current))
+        else:
+            current.append(cells)
+    return found
+
+
+def _columns(names: list[str]) -> dict[str, int]:
+    return {field: names.index(n) for field, aliases in HEADERS.items() for n in aliases if n in names}
+
+
+def _entries(text: str, lines: list[str]) -> list[dict] | None:
+    """ردیف‌های جدول کلمات. جواب مدل شاید چند جدول داشته باشد؛ آخرین جدول کلمات و هم‌ستون‌هایش خوانده می‌شود."""
+    if any("|" in line or "\t" in line for line in lines):
+        grids = [(head, rows) for head, rows in tables(text) if "keyword" in _columns(head)]
+        grids = [g for g in grids if "keyword" in g[0]] or grids
+        if grids:
+            last = grids[-1][0]
+            return [{f: cells[i] for f, i in _columns(last).items() if i < len(cells)} for head, rows in grids if head == last for cells in rows]
+    for index, line in enumerate(lines[:60]):
+        for delimiter in ("\t", ";", ","):
+            columns = _columns([c.strip("\"* ").lower() for c in _cells(line, delimiter)])
+            if "keyword" in columns:
+                return [{f: cells[i] for f, i in columns.items() if i < len(cells)} for cells in (_cells(row, delimiter) for row in lines[index + 1:])]
+    return None
+
+
 def import_text(slug: str, text: str) -> dict:
     """فهرست ساده، CSV یا TSV ابزارها، جدول Markdown مدل زبانی، یا فهرست URLهای سایت."""
     project = ws.load_project(slug)
@@ -435,55 +480,29 @@ def import_text(slug: str, text: str) -> dict:
         raise ws.WorkspaceError("متنی برای وارد کردن نیست.")
     if all(re.match(r"\s*https?://\S+\s*$", line) for line in lines):
         return {"pages": add_pages(slug, [line.strip() for line in lines]), "added": 0, "clustered": 0}
-    columns, delimiter, start = {}, ",", 0
-    for index, line in enumerate(lines[:60]):
-        for candidate in ("|", "\t", ";", ","):
-            names = [c.strip("\"* ").lower() for c in _cells(line, candidate)]
-            found = {field: names.index(n) for field, aliases in HEADERS.items() for n in aliases if n in names}
-            if "keyword" in found:
-                columns, delimiter, start = found, candidate, index + 1
-                break
-        if columns:
-            break
-    entries = []
-    if columns:
-        for line in lines[start:]:
-            cells = _cells(line, delimiter)
-            if delimiter == "|" and ("|" not in line or re.fullmatch(r"[\s|:-]+", line)):
-                continue
-            entries.append({f: cells[i] for f, i in columns.items() if i < len(cells)})
-    else:
+    entries = _entries(text, lines)
+    if entries is None:
         entries = [{"keyword": re.sub(r"^\s*([-*•]|\d+[.)])\s+", "", line)} for line in lines]
         if any(len(e["keyword"].split()) > 12 for e in entries):
             raise ws.WorkspaceError("متن شبیه فهرست عبارت نیست. در هر سطر یک عبارت بنویسید یا جدولی با ستون keyword بگذارید.")
     with _lock:
         store = load(slug)
-        before, moved, planned = len(store["keywords"]), 0, {}
+        before, moved = len(store["keywords"]), 0
         for entry in entries:
             name, changes = tidy((entry.get("cluster") or "").strip(" `*«»")), {}
+            key = _put(store, entry.get("keyword"), "import", _int(entry.get("volume")))
+            if not key or not name:
+                continue
             if entry.get("section") in clusters.SECTIONS:
                 changes["section"] = entry["section"]
             url = entry.get("target_url", "").strip("`<> ")
             if url.startswith("/") or (url and _own_url(project, url)):
                 changes["target_url"] = url
-            if changes and not name and "volume" not in entry:
-                # جدول ساختار سایت: فقط صفحهٔ خوشه‌های موجود را تعیین می‌کند و عبارت تازه‌ای نمی‌سازد
-                planned[nz.query_key(tidy(entry.get("keyword")))] = changes
-                continue
-            key = _put(store, entry.get("keyword"), "import", _int(entry.get("volume")))
-            if not key or not name:
-                continue
             store["keywords"][key]["cluster"] = name
             moved += 1
             _edit(project, store["clusters"].setdefault(f"m:{name}", {}), changes)
-        placed = 0
-        for item in build(project, store)["clusters"] if planned else []:
-            changes = next((planned[k["key"]] for k in item["keywords"] if k["key"] in planned), None)
-            if changes:
-                _edit(project, store["clusters"].setdefault(item["id"], store["clusters"].pop(item["record"], {})), changes)
-                placed += 1
         _save(slug, store)
-        return {"added": len(store["keywords"]) - before, "clustered": moved, "placed": placed, "planned": len(planned), "pages": 0}
+        return {"added": len(store["keywords"]) - before, "clustered": moved, "pages": 0}
 
 
 # ---------- صفحه‌های سایت ----------

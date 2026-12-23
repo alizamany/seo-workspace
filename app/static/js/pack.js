@@ -149,17 +149,20 @@ export async function pack({ root, project, state, params }) {
   // جواب این دو پلی‌بوک با جدولی تمام می‌شود که خود ابزار می‌خواند
   const media = book?.id === 'reportage-media';
   // بعد از وارد کردن جدول، کاربر همان‌جایی می‌رود که نتیجه‌اش دیده می‌شود
-  const THEN = { 'seed-ideas': ['keywords', 'keywords'], 'map-review': ['map', 'map'], 'site-structure': ['briefs', 'brief'] };
+  const THEN = { 'seed-ideas': ['keywords', 'keywords'], 'map-review': ['map', 'map'], 'site-structure': ['structure', 'structure'] };
   const importable = media || Boolean(THEN[book?.id]);
   const importTable = async () => {
     if (media) {
       const { added } = await api('POST', `/api/projects/${slug}/reportage/import`, { id: form.reportage.value, text: reply.value });
       return toast(`${num(added)} رسانه به رپورتاژ اضافه شد.`);
     }
-    const lines = reply.value.split('\n'), at = lines.findLastIndex((l) => /\|/.test(l) && /(^|\|)[\s*]*keyword[\s*]*(\||$)/i.test(l));
-    if (at < 0) throw new Error('جدولی با ستون keyword در جواب پیدا نشد. کل جواب مدل را بچسبانید.');
-    const result = await api('POST', `/api/projects/${slug}/keywords/import`, { text: lines.slice(at).join('\n') });
-    if (result.planned) return toast(`آدرس و نوع ${num(result.placed)} خوشه از ${num(result.planned)} ردیف جدول وارد کیورد مپ شد.`);
+    if (book.id === 'site-structure') {
+      const r = await api('POST', `/api/projects/${slug}/structure/import`, { text: reply.value });
+      return toast(`جای ${num(r.placed)} خوشه${r.extra ? ` و ${num(r.extra)} صفحهٔ بدون عبارت` : ''} وارد درخت سایت شد.${r.skipped ? ` ${num(r.skipped)} خوشه صفحه نمی‌گیرد.` : ''}${r.rejected ? ` آدرس ${num(r.rejected)} ردیف معتبر نبود.` : ''}`);
+    }
+    // جدول شاید از متن Markdown کپی شده باشد یا از خود صفحهٔ مدل، که ستون‌هایش با Tab جدا می‌شوند
+    if (!reply.value.split('\n').some((l) => /(^|[|\t])[\s*`]*keyword[\s*`]*([|\t]|$)/i.test(l) && /[|\t]/.test(l))) throw new Error('جدولی با ستون keyword در جواب پیدا نشد. کل جواب مدل را بچسبانید.');
+    const result = await api('POST', `/api/projects/${slug}/keywords/import`, { text: reply.value });
     toast(`${num(result.added)} عبارت تازه${result.clustered ? `، ${num(result.clustered)} تغییر خوشه` : ''} وارد شد.`);
   };
   const keep = async () => { await api('POST', `/api/projects/${slug}/answers/add`, { playbook: book?.id || '', subject: subject(), text: reply.value, cluster: form.cluster.value }); reply.value = ''; await drawAnswers(); };
@@ -167,7 +170,7 @@ export async function pack({ root, project, state, params }) {
     el('li', {}, el('div', {}, el('strong', {}, 'متن آماده را کپی کنید'), el('p', { cls: 'muted' }, 'داده‌های سایت و دستور تحلیل داخل آن است. لازم نیست خودتان بخوانیدش.'),
       el('div', { cls: 'row' }, send('کپی و باز کردن Claude', 'https://claude.ai/new', true), send('کپی و باز کردن Gemini', 'https://gemini.google.com/app'), send('فقط کپی'), guided && store), guided && saved)),
     el('li', {}, el('div', {}, el('strong', {}, 'در گفت‌وگوی تازه بچسبانید و بفرستید'), el('p', { cls: 'muted' }, book ? `چیزی که می‌گیرید: ${book.description}.` : 'مدل تسک شما را با داده‌های پروژه انجام می‌دهد.'))),
-    el('li', {}, el('div', {}, el('strong', {}, 'جواب را برگردانید'), el('p', { cls: 'muted' }, media ? 'کل جواب را بچسبانید؛ جدول رسانه‌ها مستقیم وارد همین رپورتاژ می‌شود.' : book?.id === 'site-structure' ? 'کل جواب را بچسبانید؛ آدرس و نوع صفحه‌ها از جدول آخرش وارد کیورد مپ می‌شود.' : importable ? 'کل جواب را بچسبانید؛ جدول کلماتش مستقیم وارد بانک کلمات می‌شود.' : 'جواب در همین پروژه می‌ماند تا هنگام اجرا به آن برگردید.'), reply,
+    el('li', {}, el('div', {}, el('strong', {}, 'جواب را برگردانید'), el('p', { cls: 'muted' }, media ? 'کل جواب را بچسبانید؛ جدول رسانه‌ها مستقیم وارد همین رپورتاژ می‌شود.' : book?.id === 'site-structure' ? 'کل جواب را بچسبانید؛ درخت سایت از جدول آخرش ساخته می‌شود و بقیهٔ متن هم کنارش می‌ماند.' : importable ? 'کل جواب را بچسبانید؛ جدول کلماتش مستقیم وارد بانک کلمات می‌شود.' : 'جواب در همین پروژه می‌ماند تا هنگام اجرا به آن برگردید.'), reply,
       el('div', { cls: 'row', style: 'margin-top:.5rem' }, importable && el('button', { cls: 'btn main', onclick: busy(async () => { await importTable(); await keep(); if (media) return go(slug, 'reportage', { item: form.reportage.value }); const [tab, step] = THEN[book.id]; go(slug, tab, guided || project.mode === 'new' ? { step } : {}); }) }, 'وارد کردن جدول و ذخیره'),
         el('button', { cls: `btn${importable ? '' : ' main'}`, onclick: busy(async () => { await keep(); toast('جواب در پروژه ذخیره شد.'); }) }, 'ذخیرهٔ جواب')))));
 

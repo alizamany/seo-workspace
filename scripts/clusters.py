@@ -129,7 +129,7 @@ def _follow_page(row: dict) -> dict:
 def _settled(store: dict, cid: str, members: list[dict]) -> bool:
     """خوشه‌ای که کاربر تأیید کرده یا برایش صفحه یا بریف دارد، با شاهد تازه در خوشهٔ دیگری گم نمی‌شود."""
     records = [store["clusters"].get(c, {}) for c in {cid, *(m["first_cid"] for m in members)}]
-    return any(r.get("status", STATUSES[0]) != STATUSES[0] or r.get("target_url") or r.get("brief_at") for r in records)
+    return any(r.get("status", STATUSES[0]) != STATUSES[0] or r.get("target_url") or r.get("brief_at") or r.get("skip") for r in records)
 
 
 def _rival_pages(members: list[dict]) -> dict[str, tuple]:
@@ -249,7 +249,8 @@ def build(project: dict, store: dict, evidence: dict | None = None) -> dict:
             "volume": sum(m.get("volume") or 0 for m in members) if any(m.get("volume") is not None for m in members) else None,
             "clicks": sum(m.get("clicks") or 0 for m in members), "impressions": sum(m.get("impressions") or 0 for m in members),
             "pages": pages[:5], "merged": any(m.get("merged_by_page") for m in members), "joined": any(m.get("joined") for m in members), "edits": edits,
-            "priority": edits.get("priority", 2), "status": edits.get("status", STATUSES[0]), "brief_at": edits.get("brief_at")})
+            "priority": edits.get("priority", 2), "status": edits.get("status", STATUSES[0]), "brief_at": edits.get("brief_at"),
+            "skip": bool(edits.get("skip")), "plan": {k: edits[k] for k in ("title", "parent", "wave", "placed") if k in edits}})
     clusters.sort(key=lambda c: (-c["priority"], -c["impressions"], -(c["volume"] or 0), c["name"]))
     _topics(clusters)
     issues = _targets(project, clusters, known, page_words)

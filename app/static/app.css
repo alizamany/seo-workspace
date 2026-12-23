@@ -97,9 +97,13 @@ td:has(>.btn.tail){text-align:end}
 .row.grow input{flex:1;width:auto!important;min-width:200px}
 .map td{padding:.55rem .45rem}.map .goal{min-width:170px;max-width:260px}.map .topic th{background:var(--wash);color:var(--ink);font-weight:700;padding:.45rem .7rem;text-align:start}
 .picked{position:sticky;top:.5rem;z-index:3;background:var(--wash);border:1px solid var(--marker);border-radius:10px;padding:.5rem .8rem;margin-bottom:.7rem}.picked[hidden]{display:none}.picked label{display:flex;flex-direction:row;align-items:center;gap:.5rem}.picked label span{margin:0}.picked input{width:230px}.map .topic .small{font-weight:400;margin-inline-start:.7rem}
+.pages-tree .leaf>div{padding-inline-start:calc(max(var(--d) - 1,0)*1.6rem);position:relative}.pages-tree .leaf{min-width:230px;width:46%}.pages-tree td:nth-child(3),.pages-tree .fold{white-space:nowrap}.pages-tree tr.dim{opacity:.5}
+.pages-tree .leaf:not([style="--d:0"],[style="--d:1"])>div::before{content:"";position:absolute;inset-inline-start:calc((var(--d) - 2)*1.6rem + .5rem);top:-.6rem;width:.7rem;height:1.45rem;border-inline-start:1px solid var(--edge);border-bottom:1px solid var(--edge)}
+.fold{font-size:.78rem;padding:0 .5rem;margin-inline-start:.5rem}
+.decide{list-style:none;margin:.5rem 0 0;padding:0}.decide li{display:flex;gap:.4rem 1.4rem;justify-content:space-between;align-items:center;flex-wrap:wrap;padding:.65rem 0;border-top:1px solid var(--line)}.decide li:first-child{border-top:0}.decide p{flex:1 1 26rem;text-wrap:pretty}
 .tidy .two{margin-top:.9rem}.tidy .two>div>p{margin:.2rem 0 .6rem}
 .map select{padding:.2rem .3rem;font-size:.85rem;width:auto}
-.edit{padding:.4rem 0 1rem}
+.edit{padding:.4rem 0 1rem}.map .edit select{width:100%;padding:.45rem .7rem;font-size:inherit}
 
 .paths{margin-bottom:1.1rem}.paths .book{padding:1.5rem}.paths .book strong{font-size:1.15rem;margin-bottom:.4rem}.paths .book[aria-pressed=true]{border-color:var(--ink);background:var(--wash)}
 .form label>strong+span{margin-bottom:.2rem}

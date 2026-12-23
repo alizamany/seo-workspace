@@ -34,6 +34,7 @@ import normalize  # noqa: E402
 import pack_context  # noqa: E402
 import review  # noqa: E402
 import reportage  # noqa: E402
+import structure  # noqa: E402
 import tracker  # noqa: E402
 import users  # noqa: E402
 import workspace as ws  # noqa: E402
@@ -248,7 +249,7 @@ KEYWORD_ACTIONS = {
     "move": lambda s, p: keywords.move(s, _list(p, "keys"), str(p.get("cluster") or "")),
     "gsc": lambda s, p: keywords.from_gsc(s),
     "volumes": lambda s, p: keywords.fill_volumes(s),
-    "import": lambda s, p: keywords.import_text(s, str(p.get("text") or "")),
+    "import": lambda s, p: (structure.import_answer if structure.fits(str(p.get("text") or "")) else keywords.import_text)(s, str(p.get("text") or "")),
     "sitemap": lambda s, p: keywords.read_sitemap(s, str(p.get("url") or "")),
     "pagesgsc": lambda s, p: keywords.pages_from_gsc(s),
     "pagestext": lambda s, p: keywords.pages_from_text(s, str(p.get("text") or "")),
@@ -264,6 +265,29 @@ def keyword_action(params, slug, action):
     if action not in KEYWORD_ACTIONS:
         raise ws.WorkspaceError("این کار شناخته نشد.")
     return KEYWORD_ACTIONS[action](slug, params)
+
+
+STRUCTURE_ACTIONS = {
+    "import": lambda s, p: structure.import_answer(s, str(p.get("text") or "")),
+    "save": lambda s, p: structure.save(s, p),
+    "place": lambda s, p: structure.place(s, _list(p, "ids")),
+    "skip": lambda s, p: structure.skip(s, _list(p, "ids"), bool(p.get("on"))),
+    "add": lambda s, p: structure.add_page(s, p),
+    "drop": lambda s, p: structure.drop_page(s, str(p.get("key") or "")),
+    "approve": lambda s, p: structure.approve(s),
+}
+
+
+@route("GET", "/api/projects/([^/]+)/structure")
+def site_structure(_, slug):
+    return structure.view(slug)
+
+
+@route("POST", "/api/projects/([^/]+)/structure/([a-z]+)")
+def structure_action(params, slug, action):
+    if action not in STRUCTURE_ACTIONS:
+        raise ws.WorkspaceError("این کار شناخته نشد.")
+    return STRUCTURE_ACTIONS[action](slug, params)
 
 
 REPORTAGE_ACTIONS = {

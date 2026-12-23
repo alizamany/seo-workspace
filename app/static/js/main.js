@@ -13,11 +13,12 @@ import { intake, newProject } from './intake.js';
 import { reportage } from './reportage.js';
 import { review } from './review.js';
 import { briefs, launch } from './stages.js';
+import { structure } from './structure.js';
 import { connections, start } from './start.js';
 
 // عضو سوم می‌گوید تب برای کدام پروژه نشان داده شود
 const gsc = (p) => p.gsc;
-const TABS = { start: ['شروع پروژه', start], intake: ['پرسش‌ها', intake, () => false], dashboard: ['داشبورد', dashboard, gsc], actions: ['اقدام‌ها', actions, gsc], review: ['بررسی صفحه‌ها', review, gsc], keywords: ['کلمات کلیدی', keywords], map: ['کیورد مپ', map], briefs: ['بریف‌ها', briefs, (p) => p.mode === 'new'], launch: ['راه‌اندازی', launch, () => false], reportage: ['رپورتاژ', reportage], playbooks: ['پلی‌بوک‌ها', playbooks], pack: ['بستهٔ زمینه', pack], docs: ['زمینه و قوانین', docs], data: ['داده‌ها', data, gsc] };
+const TABS = { start: ['شروع پروژه', start], intake: ['پرسش‌ها', intake, () => false], dashboard: ['داشبورد', dashboard, gsc], actions: ['اقدام‌ها', actions, gsc], review: ['بررسی صفحه‌ها', review, gsc], keywords: ['کلمات کلیدی', keywords], map: ['کیورد مپ', map], structure: ['ساختار سایت', structure, (p) => p.mode === 'new'], briefs: ['بریف‌ها', briefs, (p) => p.mode === 'new'], launch: ['راه‌اندازی', launch, () => false], reportage: ['رپورتاژ', reportage], playbooks: ['پلی‌بوک‌ها', playbooks], pack: ['بستهٔ زمینه', pack], docs: ['زمینه و قوانین', docs], data: ['داده‌ها', data, gsc] };
 // نقش «فقط دیدن» همین سه بخش را دارد؛ سرور هم جداگانه همین را اجرا می‌کند
 const VIEWER = ['dashboard', 'actions', 'review'];
 const PAGES = { home: [overview, 'viewer'], new: [newProject, 'admin'], connections: [connections, 'admin'], users: [users, 'admin'], account: [account, 'viewer'] };
@@ -44,7 +45,7 @@ const parse = () => {
 };
 
 // آیکن‌های خطی ۲۰×۲۰ هر بخش
-const ICONS = { home: 'M3 9.500l7-6 7 6V17H3zM8 17v-5h4v5', users: 'M7.500 9a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM3 16c0-3 2-4.500 4.500-4.500S12 13 12 16M13 9a2 2 0 1 0 0-4M14 11.700c2 .3 3 1.800 3 4.300', account: 'M10 9.500a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 17c0-3.500 2.500-5 6-5s6 1.500 6 5', actions: 'M4 5l1.500 1.500L8 4M4 11l1.500 1.500L8 10M11 5.500h5M11 11.500h5M4 16h12', start: 'M4 10l4 4 8-9', intake: 'M4 5h12M4 10h12M4 15h7', dashboard: 'M4 16V9m4 7V4m4 12v-5m4 5V7', review: 'M9 4a5 5 0 1 0 0 10A5 5 0 0 0 9 4zm3.6 8.6L17 17', keywords: 'M4 7h12M4 13h12M8 3L6 17M14 3l-2 14', briefs: 'M5 3h10v14H5zM8 7h4M8 10h4M8 13h2', launch: 'M10 3v10M6 7l4-4 4 4M4 16h12', map: 'M3 4h5v4H3zM12 3h5v4h-5zM12 13h5v4h-5zM8 6h4M10 6v9h2', reportage: 'M4 8v4h3l6 4V4L7 8zM16 8v4M7 12v4', playbooks: 'M4 4h5a1 1 0 0 1 1 1v11a2 2 0 0 0-2-1H4zM16 4h-5a1 1 0 0 0-1 1v11a2 2 0 0 1 2-1h4z', pack: 'M10 3l6 3v8l-6 3-6-3V6zM4 6l6 3 6-3M10 9v8', docs: 'M6 3h6l3 3v11H6zM8.500 10h4M8.500 13h4', data: 'M4 6c0-3 12-3 12 0s-12 3-12 0v8c0 3 12 3 12 0V6', new: 'M10 4v12M4 10h12', connections: 'M8 12l4-4M7 9l-2 2a2.800 2.800 0 0 0 4 4l2-2M13 11l2-2a2.800 2.800 0 0 0-4-4L9 7' };
+const ICONS = { structure: 'M10 3v4M4 13v-3h12v3M10 7v6M2.500 13h3v3h-3zM8.500 13h3v3h-3zM14.500 13h3v3h-3zM8 3h4', home: 'M3 9.500l7-6 7 6V17H3zM8 17v-5h4v5', users: 'M7.500 9a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM3 16c0-3 2-4.500 4.500-4.500S12 13 12 16M13 9a2 2 0 1 0 0-4M14 11.700c2 .3 3 1.800 3 4.300', account: 'M10 9.500a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 17c0-3.500 2.500-5 6-5s6 1.500 6 5', actions: 'M4 5l1.500 1.500L8 4M4 11l1.500 1.500L8 10M11 5.500h5M11 11.500h5M4 16h12', start: 'M4 10l4 4 8-9', intake: 'M4 5h12M4 10h12M4 15h7', dashboard: 'M4 16V9m4 7V4m4 12v-5m4 5V7', review: 'M9 4a5 5 0 1 0 0 10A5 5 0 0 0 9 4zm3.6 8.6L17 17', keywords: 'M4 7h12M4 13h12M8 3L6 17M14 3l-2 14', briefs: 'M5 3h10v14H5zM8 7h4M8 10h4M8 13h2', launch: 'M10 3v10M6 7l4-4 4 4M4 16h12', map: 'M3 4h5v4H3zM12 3h5v4h-5zM12 13h5v4h-5zM8 6h4M10 6v9h2', reportage: 'M4 8v4h3l6 4V4L7 8zM16 8v4M7 12v4', playbooks: 'M4 4h5a1 1 0 0 1 1 1v11a2 2 0 0 0-2-1H4zM16 4h-5a1 1 0 0 0-1 1v11a2 2 0 0 1 2-1h4z', pack: 'M10 3l6 3v8l-6 3-6-3V6zM4 6l6 3 6-3M10 9v8', docs: 'M6 3h6l3 3v11H6zM8.500 10h4M8.500 13h4', data: 'M4 6c0-3 12-3 12 0s-12 3-12 0v8c0 3 12 3 12 0V6', new: 'M10 4v12M4 10h12', connections: 'M8 12l4-4M7 9l-2 2a2.800 2.800 0 0 0 4 4l2-2M13 11l2-2a2.800 2.800 0 0 0-4-4L9 7' };
 const icon = (name) => SVG('svg', { viewBox: '0 0 20 20', class: 'icon', 'aria-hidden': 'true' }, SVG('path', { d: ICONS[name] }));
 const sections = (project, tab, params) => Object.entries(TABS).filter(([key, [, , show]]) => (allowed('editor') || VIEWER.includes(key)) && (!show || show(project) || key === tab))
   .map(([key, [title]]) => el('a', { href: `#/${project.slug}/${key}${params.view ? `?${new URLSearchParams({ view: params.view })}` : ''}`, 'aria-current': key === tab ? 'page' : null }, icon(key), title));
@@ -57,7 +58,7 @@ const links = () => {
 function drawSide() {
   const { slug, tab: open, params } = parse();
   // نوشتن بریف و بازبینی نقشه در صفحهٔ بسته انجام می‌شود ولی جزو همان بخش‌هاست
-  const tab = (open === 'pack' && { brief: 'briefs', map: 'map' }[params.step]) || open;
+  const tab = (open === 'pack' && { brief: 'briefs', map: 'map', structure: 'structure' }[params.step]) || open;
   const link = (key, title, ...more) => el('a', { cls: 'act', href: `#/${key}`, 'aria-current': slug === key ? 'page' : null }, icon(key), el('span', {}, title, ...more));
   const menu = el('button', { cls: 'btn menu', 'aria-expanded': 'false', onclick: () => menu.setAttribute('aria-expanded', String(side.classList.toggle('open'))) }, 'پروژه‌ها');
   side.classList.remove('open');

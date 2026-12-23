@@ -131,10 +131,10 @@ export async function map({ root, project, state, params }) {
         const words = c.keywords.length > 1 ? `${list(c).slice(1, 4).join('، ')}${c.keywords.length > 4 ? ` و ${num(c.keywords.length - 4)} عبارت دیگر` : ''}` : 'فقط همین عبارت';
         return [first && size > 1 && el('tr', { cls: 'topic' }, el('th', { colspan: head.length, scope: 'rowgroup' }, topic, el('span', { cls: 'muted small' }, ` ${num(size)} خوشه${volume ? `، حجم ${num(volume)}` : ''}`))),
           el('tr', {}, el('td', {}, tick), el('td', {}, toggle, el('div', { cls: 'muted small' }, words), !grouped && c.topic !== c.name && el('div', { cls: 'muted small' }, `موضوع: ${c.topic}`), c.issues.map((i) => el('span', { cls: 'tag mid', style: 'margin-inline-end:.3rem' }, ISSUES[i]))),
-          el('td', {}, c.intent), el('td', { cls: 'goal' }, el('div', { cls: 'small muted' }, `${c.section}، ${c.url_status}`), el('bdi', { cls: 'url small' }, c.target_label.replace(/^https?:\/\/[^/]+/, '') || '/')),
+          el('td', {}, c.intent), el('td', { cls: 'goal' }, c.skip ? el('span', { cls: 'muted small' }, 'در ساختار سایت صفحه نمی‌گیرد') : [el('div', { cls: 'small muted' }, `${c.section}، ${c.url_status}`), el('bdi', { cls: 'url small' }, c.target_label.replace(/^https?:\/\/[^/]+/, '') || '/')]),
           works && el('td', {}, c.work_type), el('td', { cls: 'n' }, num(c.volume)), seen && el('td', { cls: 'n' }, num(c.impressions)), seen && el('td', { cls: 'n' }, num(c.position)),
           el('td', {}, small(c, 'priority', Object.entries(PRIORITY).reverse())), el('td', {}, small(c, 'status', options.status.map((s) => [s, s]))),
-          el('td', {}, c.bucket !== 'brand' && el('button', { cls: 'btn', onclick: () => brief(c), 'aria-label': `بریف ${c.name}` }, 'بریف'))), detail].filter(Boolean);
+          el('td', {}, c.bucket !== 'brand' && !c.skip && el('button', { cls: 'btn', onclick: () => brief(c), 'aria-label': `بریف ${c.name}` }, 'بریف'))), detail].filter(Boolean);
       })))) : el('p', { cls: 'muted' }, 'خوشه‌ای با این فیلتر پیدا نشد.'),
     rows.length > step ? el('button', { cls: 'link', onclick: () => { step += 100; draw(); } }, `نمایش بیشتر (${num(rows.length - step)} خوشه)`) : '');
   };

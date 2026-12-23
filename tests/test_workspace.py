@@ -37,6 +37,7 @@ import onpage  # noqa: E402
 import pack_context as pc  # noqa: E402
 import render_html  # noqa: E402
 import reportage  # noqa: E402
+import structure  # noqa: E402
 import review  # noqa: E402
 import server  # noqa: E402
 import tracker  # noqa: E402
@@ -294,18 +295,122 @@ class Intake(unittest.TestCase):
         with self.assertRaises(ws.WorkspaceError):
             intake.pass_step("test", "../x")
 
-    def test_site_structure_table_places_clusters_only(self):
+    ANSWER = """منطق دسته‌بندی…
+
+| keyword | page_title | section | target_url | parent_url | wave |
+|---|---|---|---|---|---|
+| كفش كوه | کفش | دسته | `/shoes/` | / | 1 |
+| کفش کوه زنانه | کفش زنانه | دسته | https://test.com/shoes/women/ | /shoes/ | موج ۲ |
+| راهنمای خرید کفش کوه | راهنمای کفش | بلاگ | /blog/shoe-guide/ | /blog/ | 3 |
+| کوله پشتی | - | سایر | - | - | - |
+| چادر | چادر | دسته | https://evil.example/ | / | 1 |
+| - | بلاگ | بلاگ | /blog/ | / | 1 |
+| - | صفحهٔ اصلی | صفحه اصلی | / | - | 1 |
+
+| از | به |
+|---|---|
+| راهنمای خرید کفش کوه | /shoes/ |
+"""
+
+    def site(self, text=None):
+        self.make(mode="new", gsc="no")
+        kw.import_text("test", "keyword,volume\nکفش کوه,900\nکفش کوه زنانه,300\nراهنمای خرید کفش کوه,200\nکوله پشتی,500\nچادر,100")
+        return structure.import_answer("test", text or self.ANSWER)
+
+    def page(self, title):
+        return next(r for r in structure.view("test")["rows"] if r["title"] == title)
+
+    def test_site_structure_comes_from_the_answer_table(self):
+        self.assertEqual(self.site(), {"placed": 3, "extra": 1, "skipped": 1, "rejected": 1})
+        self.assertEqual(len(kw.load("test")["keywords"]), 5)
+        site = structure.view("test")
+        self.assertEqual([(r["title"], r["label"], r["depth"], r["wave"], r["exists"]) for r in site["rows"]],
+                         [("صفحهٔ اصلی", "/", 0, 1, False), ("کفش", "/shoes/", 1, 1, False), ("کفش زنانه", "/shoes/women/", 2, 2, False), ("چادر", "/چادر/", 1, 1, False),
+                          ("بلاگ", "/blog/", 1, 1, False), ("راهنمای کفش", "/blog/shoe-guide/", 2, 3, False)])
+        # آدرس سایت دیگر پذیرفته نمی‌شود و خوشه‌اش برای تصمیم کاربر می‌ماند
+        self.assertEqual([(i["type"], [c["name"] for c in i["clusters"]]) for i in site["issues"] if i["type"] == "missing"], [("missing", ["چادر"])])
+        self.assertEqual([c["name"] for c in site["skipped"]], ["کوله پشتی"])
+        # همان جدول از بخش ورود دستی کلمات هم ساختار حساب می‌شود، نه عبارت تازه
+        self.assertEqual(server.KEYWORD_ACTIONS["import"]("test", {"text": self.ANSWER})["placed"], 3)
+        with self.assertRaises(ws.WorkspaceError):
+            structure.import_answer("test", "| keyword | target_url |\n|---|---|\n| ناشناخته | /x/ |")
+
+    def test_structure_is_done_only_when_approved(self):
         self.make(mode="new", gsc="no")
         kw.import_text("test", "کفش کوه\nکوله پشتی")
-        found = kw.import_text("test", "| keyword | section | target_url |\n|---|---|---|\n| كفش كوه | دسته | `/shoes/` |\n| عبارت ناشناخته | بلاگ | /blog/x/ |\n| کوله پشتی | دسته | https://evil.example/ |")
-        self.assertEqual([found[k] for k in ("added", "placed", "planned")], [0, 2, 3])
-        targets = {c["name"]: c["target_url"] for c in kw.view("test")["clusters"]}
-        self.assertEqual(targets["کفش کوه"], "/shoes/")
-        self.assertEqual(len(targets), 2)
-        self.assertNotIn("evil", targets["کوله پشتی"])
-        self.assertFalse(self.steps()["structure"]["done"])
+        pc.export_pack("test", {"playbook": "site-structure"})
         answers.add("test", "site-structure", "", "ساختار")
+        step = self.steps()["structure"]
+        self.assertEqual((step["tab"], step["done"], step["started"]), ("structure", False, False))
+        structure.approve("test")
         self.assertTrue(self.steps()["structure"]["done"])
+        self.assertEqual({r["label"] for r in structure.view("test")["rows"]}, {"/", "/کفش-کوه/", "/کوله-پشتی/"})
+        # خوشه‌ای که بعد از تأیید اضافه شده، مرحله را دوباره باز می‌کند
+        kw.import_text("test", "چادر")
+        self.assertIn("1 خوشهٔ تازه", self.steps()["structure"]["state"])
+        structure.place("test", [structure.view("test")["issues"][0]["clusters"][0]["id"]])
+        self.assertTrue(self.steps()["structure"]["done"])
+
+    def test_two_clusters_on_one_address_must_be_settled(self):
+        self.site("| keyword | target_url |\n|---|---|\n| کفش کوه | /shoes/ |\n| کفش کوه زنانه | /Shoes |\n| راهنمای خرید کفش کوه | /guide/ |\n| کوله پشتی | /bags/ |\n| چادر | /tents/ |")
+        issue = structure.view("test")["issues"][0]
+        self.assertEqual((issue["type"], len(issue["clusters"])), ("same_url", 2))
+        with self.assertRaises(ws.WorkspaceError):
+            structure.approve("test")
+        structure.save("test", {"key": issue["key"], "cluster": issue["clusters"][1]["id"], "url": "/shoes/women/"})
+        self.assertEqual(self.page("کفش کوه زنانه")["parent"], "/shoes/")
+        self.assertEqual(structure.approve("test")["pages"], 6)
+
+    def test_moving_a_page_takes_its_children_along(self):
+        self.site()
+        shoes = self.page("کفش")["key"]
+        for parent in (self.page("کفش زنانه")["key"], shoes):
+            with self.assertRaises(ws.WorkspaceError):
+                structure.save("test", {"key": shoes, "parent": parent})
+        for url in ("/blog", "boots", "//evil.example/"):
+            with self.assertRaises(ws.WorkspaceError):
+                structure.save("test", {"key": shoes, "url": url})
+        structure.save("test", {"key": shoes, "url": "/boots/", "wave": 3, "title": "بوت"})
+        self.assertEqual((self.page("کفش زنانه")["parent"], self.page("کفش زنانه")["label"]), ("/boots/", "/boots/women/"))
+        self.assertEqual([(i["title"], i["need"]) for i in structure.view("test")["issues"] if i["type"] == "late_parent"], [("بوت", 2)])
+        structure.drop_page("test", "/blog/")
+        self.assertEqual(self.page("راهنمای کفش")["parent"], "/")
+        structure.skip("test", [self.page("بوت")["clusters"][0]["id"]], True)
+        self.assertEqual(self.page("کفش زنانه")["parent"], "/")
+        self.assertNotIn("کفش کوه", [b["name"] for b in intake.briefs("test")])
+
+    def test_parent_loops_and_missing_parents_stay_visible(self):
+        self.site("| keyword | target_url | parent_url |\n|---|---|---|\n| کفش کوه | /a/ | /b/ |\n| کفش کوه زنانه | /b/ | /a/ |\n| چادر | /c/ | /gone/ |")
+        site = structure.view("test")
+        self.assertEqual(len(site["rows"]), 6)
+        self.assertEqual([(i["url"], i["titles"]) for i in site["issues"] if i["type"] == "lost_parent"], [("/gone/", ["چادر"])])
+
+    def test_briefs_follow_the_structure(self):
+        self.site()
+        self.assertEqual([(b["name"], b["wave"]) for b in intake.briefs("test")], [("کفش کوه", 1), ("چادر", 1), ("کفش کوه زنانه", 2), ("راهنمای خرید کفش کوه", 3)])
+        text = pc.build_pack("test", {"playbook": "category-brief", "cluster": self.page("کفش زنانه")["clusters"][0]["id"]})["markdown"]
+        self.assertIn("| صفحهٔ والد | کفش (`/shoes/`) |", text)
+        self.assertNotIn("کوله پشتی", text)
+        again = pc.build_pack("test", {"playbook": "site-structure"})["markdown"]
+        self.assertIn("با 4 خوشه", again)
+        self.assertIn("## ساختار فعلی سایت", again)
+
+    def test_structure_prompt_has_every_cluster(self):
+        self.make(mode="new", gsc="no")
+        words = ["".join(chr(0x628 + (i // 5**n) % 5) for n in range(4)) for i in range(120)]
+        kw.import_text("test", "keyword\n" + "\n".join(words))
+        pack = pc.build_pack("test", {"playbook": "site-structure"})
+        self.assertEqual(pack["markdown"].count("\n| M-"), len(kw.view("test")["clusters"]))
+        self.assertNotIn("ساختار فعلی سایت", pack["markdown"])
+        self.assertNotIn("ساختار فعلی سایت", " ".join(pack["missing"]))
+
+    def test_keyword_tables_in_long_answers(self):
+        self.make()
+        # جدول کپی‌شده از خود صفحهٔ مدل با Tab می‌آید و متن و جدول بعد از آن کلمه نیست
+        kw.import_text("test", "مقدمه\nkeyword\tcluster\nکفش\tکفش\nکوله\tکوله\nلینک‌ها:\nاز\tبه\nالف\tب")
+        self.assertEqual({k["keyword"] for k in kw.load("test")["keywords"].values()}, {"کفش", "کوله"})
+        kw.import_text("test", "| عبارت | توضیح |\n|---|---|\n| نمونه | x |\n\n| keyword | cluster |\n|---|---|\n| چادر | چادر |\n\nموج دوم\n\n| keyword | cluster |\n|---|---|\n| زیرانداز | چادر |")
+        self.assertEqual({k["keyword"] for k in kw.load("test")["keywords"].values()}, {"کفش", "کوله", "چادر", "زیرانداز"})
 
     def test_brief_queue_moves_on_after_an_answer(self):
         self.make(mode="new", gsc="no")

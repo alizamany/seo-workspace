@@ -8,6 +8,7 @@ import answers
 import clusters
 import keywords as kw
 import review
+import structure
 import workspace as ws
 
 EMPTY = "[خالی]"
@@ -117,26 +118,34 @@ def pass_step(slug: str, step: str) -> dict:
     return workflow(slug)
 
 
-def _briefs(items: list[dict]) -> list[dict]:
-    """خوشه‌هایی که بریف می‌خواهند: تأییدشده‌ها اول، بعد به ترتیب کیورد مپ. صفحه‌ای که اقدامی لازم ندارد نمی‌آید."""
+def _briefs(items: list[dict], waves: dict[str, int]) -> list[dict]:
+    """خوشه‌هایی که بریف می‌خواهند: تأییدشده‌ها اول، بعد موج ساخت، بعد ترتیب کیورد مپ. صفحه‌ای که اقدامی لازم ندارد نمی‌آید."""
     out = [{**{k: c[k] for k in ("id", "name", "section", "work_type", "target_url", "target_label", "url_status", "volume", "priority", "status", "brief_at")},
-            "ready": bool(c["brief_at"]) or c["status"] in clusters.STATUSES[2:]} for c in items]
-    return sorted((b for b in out if b["ready"] or b["work_type"] != "بدون اقدام"), key=lambda b: b["status"] == clusters.STATUSES[0])
+            "ready": bool(c["brief_at"]) or c["status"] in clusters.STATUSES[2:], "wave": waves.get(c["id"])} for c in items]
+    return sorted((b for b in out if b["ready"] or b["work_type"] != "بدون اقدام"), key=lambda b: (b["status"] == clusters.STATUSES[0], b["wave"] or 0))
 
 
 def briefs(slug: str) -> list[dict]:
-    return _briefs([c for c in kw.build(ws.load_project(slug), kw.load(slug))["clusters"] if c["bucket"] != "brand"])
+    project = ws.load_project(slug)
+    items = _pages(kw.build(project, kw.load(slug))["clusters"])
+    return _briefs(items, structure.status(slug, project, items)["waves"])
+
+
+def _pages(found: list[dict]) -> list[dict]:
+    """خوشه‌هایی که صفحه می‌گیرند."""
+    return [c for c in found if c["bucket"] != "brand" and not c["skip"]]
 
 
 def workflow(slug: str) -> dict:
     """مرحله‌های مسیر پروژه، از روی چیزی که واقعاً ذخیره شده است."""
     store, project = kw.load(slug), ws.load_project(slug)
-    items = [c for c in kw.build(project, store)["clusters"] if c["bucket"] != "brand"]
+    items = _pages(kw.build(project, store)["clusters"])
+    site = structure.status(slug, project, items)
     pending = [k for k in open_questions(slug) if (project["mode"] or "optimize") in QUESTIONS[k][2]]
     snaps, total = ws.list_snapshots(slug), len(store["keywords"])
     volumes = sum(k["volume"] is not None for k in store["keywords"].values())
     approved = sum(c["status"] != clusters.STATUSES[0] for c in items)
-    wanted = _briefs(items)
+    wanted = _briefs(items, site["waves"])
     ready = sum(b["ready"] for b in wanted)
     pages = review.load(slug)["pages"]
     reviewed = sum(bool(p.get("data")) for p in pages)
@@ -171,8 +180,9 @@ def workflow(slug: str) -> dict:
             step("rivals", "رقبا", "کلمات رقبا", "کلمات چند رقیب را ببینید و عبارت‌های مرتبطی را که در بانک ندارید اضافه کنید.", "keywords", rivals, rivals,
                  f"{rivals} رقیب بررسی شده" if rivals else "هنوز رقیبی بررسی نشده"),
             keyword_map,
-            step("structure", "ساختار سایت", "ساختار سایت", "Claude یا Gemini از روی کیورد مپ، دسته‌ها، منو و آدرس صفحه‌ها را پیشنهاد می‌دهد؛ جدول آدرس‌ها وارد کیورد مپ می‌شود.", "pack",
-                 made("site-structure"), False, "ساخته شده" if made("site-structure") else "هنوز ساخته نشده", "site-structure", needs=words),
+            step("structure", "ساختار سایت", "ساختار سایت", "هر صفحه کجای سایت می‌نشیند، چه آدرسی دارد و در کدام موج ساخته می‌شود. درخت را مرتب و بعد تأیید کنید.", "structure",
+                 items and site["done"], site["started"], "بانک کلمات هنوز خالی است" if not items else f"{site['missing']} خوشهٔ تازه هنوز در ساختار نیست" if site["approved"] and site["missing"]
+                 else f"{site['pages']} صفحه، {site['first']} صفحه در موج اول" if site["done"] else f"{site['pages']} صفحه، هنوز تأیید نشده" if site["started"] else "هنوز ساخته نشده", needs=words),
             brief,
             step("gsc", "سرچ کنسول", "راه‌اندازی و سرچ کنسول", "وقتی سایت بالا آمد، سرچ کنسول را وصل کنید تا داشبورد و پیگیری نتیجه‌ها فعال شود.", "launch", project["gsc"], False,
                  "وصل است" if project["gsc"] else "بعد از راه‌اندازی سایت"),

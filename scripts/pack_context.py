@@ -18,6 +18,7 @@ import normalize as nz
 import render_html
 import reportage
 import review
+import structure
 import workspace as ws
 
 SECTIONS = {
@@ -39,6 +40,7 @@ SECTIONS = {
     "cluster_brief": "خوشهٔ هدف",
     "keyword_map": "کیورد مپ",
     "map_issues": "تصمیم‌های باز کیورد مپ",
+    "site_structure": "ساختار فعلی سایت",
     "site_pages": "صفحه‌های موجود سایت",
     "keyword": "دادهٔ عبارت هدف",
     "page_queries": "عبارت‌های صفحهٔ هدف",
@@ -139,7 +141,7 @@ class Pack:
                     raise ws.WorkspaceError(f"این پلی‌بوک به {names[field]} نیاز دارد.")
         wanted = options.get("sections") or (self.book["sections"] if self.book else DEFAULT_SECTIONS)
         # بخش وابسته به ورودی، بدون آن ورودی معنایی ندارد
-        needs = {"keyword": self.query, "page_queries": self.url, "page_report": self.url, "page_content": self.url, "cluster_brief": self.cluster, "reportage": self.item}
+        needs = {"keyword": self.query, "page_queries": self.url, "page_report": self.url, "page_content": self.url, "cluster_brief": self.cluster, "reportage": self.item, "site_structure": structure.started(structure.load(slug))}
         self.sections = [s for s in SECTIONS if s in wanted and needs.get(s, True) and (self.project["gsc"] or s not in GSC_ONLY)]
         self.report = None
         self.scoped = bool(self.book and self.book["id"] == "page-review")
@@ -329,19 +331,34 @@ class Pack:
         if c["pages"]:
             parts.append("### صفحه‌هایی که الان دیده می‌شوند\n\n" + table(["صفحه", "سهم نمایش", "جایگاه", "کلیک"],
                          [[self.page(p["page"]), f"{p['share']}%", num(p["position"]), num(p["clicks"])] for p in c["pages"]]))
-        near = [o for o in self.map["clusters"] if o["topic"] == c["topic"] and o["id"] != c["id"]][: self.limit]
+        where = structure.place_of(self.project["slug"], self.project, self.map["clusters"], c["id"])
+        if where:
+            link = lambda n: f"{n['title']} ({self.page(n['url'])})"
+            path = [["نام صفحه در منو", where["node"]["title"]], ["صفحهٔ والد", link(where["parent"]) if where["parent"] else "-"], ["زیرصفحه‌ها", "، ".join(map(link, where["children"][:20])) or "-"], ["موج ساخت", num(where["node"]["wave"])]]
+            parts.append("### جای این صفحه در ساختار سایت (برای breadcrumb و لینک داخلی)\n\n" + table(["ویژگی", "مقدار"], path))
+        near = [o for o in self.map["clusters"] if o["topic"] == c["topic"] and o["id"] != c["id"] and not o["skip"]][: self.limit]
         if near:
             parts.append("### خوشه‌های هم‌موضوع (برای لینک داخلی؛ عبارت‌هایشان را در این صفحه هدف نگیر)\n\n" + table(["خوشه", "نوع صفحه", "صفحه", "وضعیت URL"],
                          [[o["name"], o["section"], self.page(o["target_url"]), o["url_status"]] for o in near]))
         return "\n\n".join(parts)
 
     def keyword_map(self):
-        rows = self.map["clusters"]
+        rows, whole = self.mapped(), bool(self.book and self.book["id"] in ("map-review", "site-structure"))
         return self.capped(rows, lambda items: table(
             ["شناسه", "خوشه", "عبارت‌ها", "موضوع", "نیت", "نوع صفحه", "صفحهٔ هدف", "وضعیت URL", "نوع کار", "حجم", "نمایش", "جایگاه", "اولویت", "اطمینان"],
             [[c["map_id"], c["name"], "، ".join(k["keyword"] for k in c["keywords"][:12]) + (f" و {len(c['keywords']) - 12} عبارت دیگر" if len(c["keywords"]) > 12 else ""),
               c["topic"], c["intent"], c["section"], self.page(c["target_url"]), c["url_status"], c["work_type"], num(c["volume"]), num(c["impressions"]),
-              num(c["position"]), num(c["priority"]), num(c["confidence"])] for c in items]), 400 if self.book and self.book["id"] == "map-review" else max(self.limit, 80)) if rows else None
+              num(c["position"]), num(c["priority"]), num(c["confidence"])] for c in items]), 400 if whole else max(self.limit, 80)) if rows else None
+
+    def mapped(self) -> list[dict]:
+        """خوشه‌ای که صفحه نمی‌گیرد فقط در بازبینی خود کیورد مپ دیده می‌شود."""
+        return [c for c in self.map["clusters"] if not c["skip"] or (self.book and self.book["id"] == "map-review")]
+
+    def site_structure(self):
+        rows = structure.view(self.project["slug"])["rows"]
+        names = {r["key"]: r["url"] for r in rows}
+        return self.capped(rows, lambda items: table(["خوشه", "نام صفحه", "نوع", "صفحه", "والد", "موج"],
+                           [["، ".join(c["name"] for c in r["clusters"]) or "-", r["title"], r["section"], self.page(r["url"]), self.page(names[r["parent"]]) if r["parent"] else "-", num(r["wave"])] for r in items]), 400)
 
     def map_issues(self):
         rows = self.map["issues"]
@@ -443,7 +460,7 @@ class Pack:
             "period": " تا ".join(view["current"]) if view else "نامشخص",
             "previous_period": " تا ".join(view["previous"]) if view else "نامشخص",
             "query": self.query, "url": self.url, "medium": self.medium, "cluster": self.cluster["name"] if self.cluster else "",
-            "section": self.cluster["section"] if self.cluster else "", "clusters_count": num(len(self.map["clusters"])),
+            "section": self.cluster["section"] if self.cluster else "", "clusters_count": num(len(self.mapped())), "structure": "1" if structure.started(structure.load(self.project["slug"])) else "",
             "losing_pages_count": num(len(self.data["pages"]["losers"])), "striking_count": num(len(self.data["striking"])),
             "cannibalization_count": num(len(self.data["cannibalization"])), "low_ctr_count": num(len(self.data["low_ctr"])),
         }
