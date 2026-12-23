@@ -71,7 +71,7 @@ def _work(run: dict, prompt: str) -> None:
                 break
         text = "".join(parts).strip()
         if status == "ok" and text:
-            answer, status = tasks.keep(run["slug"], run["playbook"], run["subject"], text, run["cluster"])["id"], "done"
+            answer, status = tasks.keep(run["slug"], run["playbook"], run["subject"], text, run["cluster"], by=models.PROVIDERS[run["provider"]]["title"])["id"], "done"
         elif status == "refused":
             status, message = "failed", "مدل به این درخواست جواب نداد. مدل دیگری را امتحان کنید."
         elif status == "cut":

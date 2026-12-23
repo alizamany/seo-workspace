@@ -10,6 +10,7 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +29,7 @@ import agent  # noqa: E402
 import answers  # noqa: E402
 import auto  # noqa: E402
 import clusters  # noqa: E402
+import connect as connector  # noqa: E402
 import fetch  # noqa: E402
 import intake  # noqa: E402
 import keywords as kw  # noqa: E402
@@ -43,6 +45,7 @@ import structure  # noqa: E402
 import review  # noqa: E402
 import runs  # noqa: E402
 import server  # noqa: E402
+import tasks  # noqa: E402
 import tracker  # noqa: E402
 import users  # noqa: E402
 import workspace as ws  # noqa: E402
@@ -1394,6 +1397,240 @@ class Models(unittest.TestCase):
         key = users.add_key("edit")
         users.remove("edit")
         self.assertEqual(rpc("ping", bearer=key)[0], 401)
+
+
+class Connector(unittest.TestCase):
+    """کانکتور Claude، ChatGPT و Gemini: ثبت برنامه، اجازهٔ کاربر، توکن، و اینکه تأیید کاربر دست نمی‌خورد."""
+    CLAUDE = "https://claude.ai/api/mcp/auth_callback"
+    GEMINI = [f"https://oauth-redirect{host}.googleusercontent.com/{path}/user_bound_custom-mcp-0a1b2c" for host in ("", "-sandbox", "-test") for path in "ra"]
+    VERIFIER = "v" * 50
+
+    def setUp(self):
+        for slug in ("fresh", "other"):
+            shutil.rmtree(TMP / "projects" / slug, ignore_errors=True)
+            ws.create_project({"slug": slug, "name": slug, "site_url": f"https://{slug}.example/", "language": "fa", "mode": "new", "gsc": "no"})
+            self.addCleanup(shutil.rmtree, TMP / "projects" / slug, True)
+        kw.import_text("fresh", "keyword,volume\nچادر کوه,900\nکیسه خواب,700")
+        drop = lambda: [(TMP / n).unlink(missing_ok=True) for n in (".users.json", ".sessions.json")]  # noqa: E731
+        drop()
+        self.addCleanup(drop)
+        users.ensure_first("server-password-1")
+        users.change("admin", {"username": "boss", "password": "my-own-password-9"})
+        self.ed = users.use_link(users.invite("editor", ["fresh"]), {"username": "edi", "password": "my-own-password-8"})
+        self.vio = users.use_link(users.invite("viewer", ["fresh"]), {"username": "vio", "password": "my-own-password-7"})
+        httpd, self.url = serve(server.Handler)
+        httpd.login = True
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+
+    def call(self, method, path, body=None, form=None, **headers):
+        """وضعیت، بدنه و هدرها. form یعنی application/x-www-form-urlencoded."""
+        data = urllib.parse.urlencode(form).encode() if form is not None else None if body is None else json.dumps(body).encode()
+        kind = "application/x-www-form-urlencoded" if form is not None else "application/json"
+        request = urllib.request.Request(self.url + path, data, {"Content-Type": kind, **{k.replace("_", "-"): v for k, v in headers.items()}}, method=method)
+        try:
+            with oauth.OPENER.open(request) as response:
+                status, raw, got = response.status, response.read(), response.headers
+        except urllib.error.HTTPError as exc:
+            with exc:
+                status, raw, got = exc.code, exc.read(), exc.headers
+        return status, json.loads(raw or b"null") if "json" in got.get("Content-Type", "") else raw.decode(), got
+
+    def register(self, *uris, **more):
+        return self.call("POST", "/oauth/register", {"redirect_uris": list(uris), "client_name": "Claude", **more})[:2]
+
+    def ask(self, client, uri=None, **more):
+        proof = base64.urlsafe_b64encode(hashlib.sha256(self.VERIFIER.encode()).digest()).rstrip(b"=").decode()
+        return {"client_id": client, "redirect_uri": uri or self.CLAUDE, "response_type": "code", "code_challenge": proof, "code_challenge_method": "S256", "state": "s&1", "resource": f"{self.url}/mcp", "scope": "projects", **more}
+
+    def allow(self, client, uri=None, cookie=None, **more):
+        status, got, _ = self.call("POST", "/api/connect/allow", self.ask(client, uri, **more), Cookie=f"sid={cookie or self.ed}")
+        self.assertEqual(status, 200, got)
+        return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(got["url"]).query))
+
+    def token(self, client, **form):
+        return self.call("POST", "/oauth/token", form={"client_id": client, **form})[:2]
+
+    def connect(self, uri=None, cookie=None):
+        client = self.register(uri or self.CLAUDE, token_endpoint_auth_method="none")[1]["client_id"]
+        status, pair = self.token(client, grant_type="authorization_code", code=self.allow(client, uri, cookie)["code"], redirect_uri=uri or self.CLAUDE, code_verifier=self.VERIFIER)
+        self.assertEqual(status, 200, pair)
+        return client, pair
+
+    def rpc(self, access, method="ping", **params):
+        return self.call("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, Authorization=f"Bearer {access}")
+
+    def tool(self, access, name, **args):
+        result = self.rpc(access, "tools/call", name=name, arguments=args)[1]["result"]
+        return result["isError"], result["content"][0]["text"]
+
+    def test_discovery_and_registration(self):
+        status, _, headers = self.call("POST", "/mcp", {})
+        about = re.search(r'resource_metadata="([^"]+)"', headers["WWW-Authenticate"])[1]
+        self.assertEqual((status, about), (401, f"{self.url}/.well-known/oauth-protected-resource/mcp"))
+        self.assertIn("invalid_token", self.rpc("sa_wrong")[2]["WWW-Authenticate"])
+        found = self.call("GET", about.removeprefix(self.url))[1]
+        self.assertEqual((found["resource"], found["authorization_servers"]), (f"{self.url}/mcp", [self.url]))
+        server_info = self.call("GET", "/.well-known/oauth-authorization-server")[1]
+        self.assertEqual((server_info["issuer"], server_info["code_challenge_methods_supported"]), (self.url, ["S256"]))
+        self.assertEqual(self.call("GET", "/.well-known/openid-configuration")[0], 404)
+        before = (TMP / ".users.json").read_text("utf-8")
+
+        good = {"Claude": [self.CLAUDE], "ChatGPT": ["https://chatgpt.com/connector_platform_oauth_redirect"], "Gemini": self.GEMINI, "": ["http://localhost:4100/callback"]}
+        for app, uris in good.items():
+            status, got = self.register(*uris)
+            self.assertEqual((status, got["redirect_uris"], bool(got["client_secret"])), (201, uris, True))
+            look = connector.look(self.ask(got["client_id"], uris[-1]), self.url)
+            self.assertEqual((look["app"], look["local"]), (app or "Claude", not app))
+        self.assertNotIn("client_secret", self.register(self.CLAUDE, token_endpoint_auth_method="none")[1])
+        self.assertEqual(self.register(self.CLAUDE, "https://evil.example/")[1]["redirect_uris"], [self.CLAUDE])
+        for bad in ("https://evil.example/api/mcp/auth_callback", "https://claude.ai.evil.example/api/mcp/auth_callback", "https://claude.ai/api/mcp/auth_callback/../x", "https://claude.ai/api/mcp/auth_callback\n",
+                    "https://oauth-redirect.googleusercontent.com/r/some-other-project", "http://localhost.evil.example/callback", "http://localhost@evil.example/", "javascript:alert(1)", "https://chatgpt.com/connector/oauth/a/b"):
+            self.assertEqual(self.register(bad)[1].get("error"), "invalid_redirect_uri", bad)
+        self.assertEqual(self.register(self.CLAUDE, self.GEMINI[0])[0], 400)  # دو برنامه در یک ثبت
+        for body in ([], {"redirect_uris": "x"}, {"redirect_uris": [1]}, {}):
+            self.assertEqual(self.call("POST", "/oauth/register", body)[0], 400)
+        self.assertEqual(self.call("POST", "/oauth/register", {"redirect_uris": [self.CLAUDE], "x": "y" * 70000})[0], 400)
+        kept, now = json.loads(before), json.loads((TMP / ".users.json").read_text("utf-8"))
+        self.assertEqual({**kept, "seal": 0}, {**now, "seal": 0})  # ثبت برنامه چیزی ذخیره نمی‌کند
+
+    def test_permission_page(self):
+        client = self.register(self.CLAUDE)[1]["client_id"]
+        status, _, headers = self.call("GET", "/oauth/authorize?" + urllib.parse.urlencode(self.ask(client)))
+        self.assertEqual((status, headers["Location"].startswith("/#/connect?client_id=")), (303, True))
+        look = lambda cookie="", **more: self.call("POST", "/api/connect/look", self.ask(client, **more), Cookie=f"sid={cookie}")[:2]  # noqa: E731
+        self.assertEqual(look()[0], 401)
+        self.assertEqual(look(self.ed), (200, {"app": "Claude", "local": False, "host": "claude.ai", "can": True, "projects": ["fresh"]}))
+        self.assertFalse(look(self.vio)[1]["can"])
+        self.assertEqual(self.call("POST", "/api/connect/allow", self.ask(client), Cookie=f"sid={self.vio}")[0], 403)
+        self.assertEqual(self.call("POST", "/api/connect/allow", self.ask(client), Cookie=f"sid={self.ed}", Origin="https://claude.ai")[0], 403)
+        for more in ({"uri": self.GEMINI[0]}, {"uri": "https://evil.example/"}, {"client_id": client[:-2] + "xx"}, {"client_id": "é"}, {"response_type": "token"}, {"code_challenge_method": "plain"}, {"code_challenge": ""}, {"resource": "https://other.example/mcp"}):
+            self.assertEqual(look(self.ed, **more)[0], 400, more)
+        back = self.allow(client)
+        self.assertEqual((back["state"], back["iss"], set(back)), ("s&1", self.url, {"code", "state", "iss"}))
+        refused = self.call("POST", "/api/connect/deny", self.ask(client), Cookie=f"sid={self.vio}")[1]["url"]
+        self.assertTrue(refused.startswith(self.CLAUDE + "?error=access_denied&state=s%261"))
+
+        # برنامهٔ لوکال هر بار پورت دیگری دارد، ولی مسیرش همان است
+        local = self.register("http://localhost:4100/callback")[1]["client_id"]
+        self.assertIn("code", self.allow(local, "http://localhost:51999/callback"))
+        self.assertEqual(self.call("POST", "/api/connect/look", self.ask(local, "http://localhost:4100/other"), Cookie=f"sid={self.ed}")[0], 400)
+
+    def test_codes_and_tokens(self):
+        made = self.register(self.CLAUDE)[1]
+        client = made["client_id"]
+        trade = lambda code, who=client, **more: self.token(who, **{"grant_type": "authorization_code", "code": code, "redirect_uri": self.CLAUDE, "code_verifier": self.VERIFIER, **more})  # noqa: E731
+        other = self.register(self.CLAUDE, client_name="Other")[1]["client_id"]
+        for more in ({"code_verifier": "x" * 50}, {"code_verifier": ""}, {"redirect_uri": "https://claude.com/api/mcp/auth_callback"}, {"who": other}):
+            self.assertEqual(trade(self.allow(client)["code"], **more)[1]["error"], "invalid_grant", more)
+        code = self.allow(client)["code"]
+        self.assertEqual(trade(code, client_secret="wrong"), (401, {"error": "invalid_client", "error_description": "Unknown client. Register again."}))
+        status, first = trade(code, client_secret=made["client_secret"])
+        self.assertEqual((status, first["token_type"], first["expires_in"]), (200, "Bearer", users.ACCESS_SECONDS))
+        self.assertEqual(trade(code)[1]["error"], "invalid_grant")  # کد یک‌بارمصرف است
+        late = self.allow(client)["code"]
+        connector._codes[users.digest(late)]["until"] = 0
+        self.assertEqual(trade(late)[1]["error"], "invalid_grant")
+        self.assertEqual(self.token(client, grant_type="password")[1]["error"], "unsupported_grant_type")
+        self.assertEqual(self.call("POST", "/oauth/token", {"grant_type": "refresh_token"})[0], 403)  # JSON پذیرفته نمی‌شود
+        saved = (TMP / ".users.json").read_text("utf-8")
+        for secret in (first["access_token"], first["refresh_token"]):
+            self.assertNotIn(secret, saved)
+
+        self.assertEqual(self.rpc(first["access_token"])[0], 200)
+        self.assertEqual(self.rpc(first["refresh_token"])[0], 401)
+        self.assertEqual(self.call("GET", "/api/state", Authorization=f"Bearer {first['access_token']}")[0], 401)
+        self.assertEqual(self.call("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "ping"}, Authorization=f"Bearer {first['access_token']}", Origin="https://claude.ai")[0], 200)
+
+        def shift(**change):
+            """گذشت زمان: زمان‌های ذخیره‌شده را عقب می‌برد."""
+            data = json.loads((TMP / ".users.json").read_text("utf-8"))
+            for entry in data["keys"].values():
+                for field, seconds in change.items():
+                    entry[field] = {k: v - seconds for k, v in entry[field].items()}
+            (TMP / ".users.json").write_text(json.dumps(data), "utf-8")
+        renew = lambda pair, who=client: self.token(who, grant_type="refresh_token", refresh_token=pair["refresh_token"])  # noqa: E731
+        shift(access=users.ACCESS_SECONDS + 1)
+        self.assertEqual(self.rpc(first["access_token"])[0], 401)
+        self.assertEqual(renew(first, other)[1]["error"], "invalid_grant")
+        basic = base64.b64encode(f"{client}:{made['client_secret']}".encode()).decode()
+        status, second, _ = self.call("POST", "/oauth/token", form={"grant_type": "refresh_token", "refresh_token": first["refresh_token"]}, Authorization=f"Basic {basic}")
+        self.assertEqual((status, self.rpc(second["access_token"])[0]), (200, 200))
+        self.assertEqual(renew(first)[0], 200)  # پاسخ قبلی شاید به برنامه نرسیده باشد
+        shift(spent=users.GRACE + 1)
+        self.assertEqual(renew(first)[1]["error"], "invalid_grant")  # توکن لو رفته؛ کل اتصال بسته می‌شود
+        self.assertEqual((self.rpc(second["access_token"])[0], renew(second)[0]), (401, 400))
+
+    def test_connections_follow_the_user(self):
+        listed = lambda cookie: self.call("GET", "/api/keys", Cookie=f"sid={cookie}")[1]["keys"]  # noqa: E731
+        client, pair = self.connect()
+        gemini = self.connect(self.GEMINI[0])[1]
+        self.assertEqual(sorted(k["app"] for k in listed(self.ed)), ["Claude", "Gemini"])
+        self.assertEqual(self.call("GET", "/api/state", Cookie=f"sid={self.ed}")[1]["apps"], ["Claude", "Gemini"])
+        self.assertEqual([p["project"] for p in json.loads(self.tool(pair["access_token"], "list_projects")[1])], ["fresh"])
+        self.assertTrue(self.tool(pair["access_token"], "get_task", project="other", task="site-structure")[0])
+        users.set_access("edi", "viewer", ["fresh"])
+        self.assertEqual(self.rpc(pair["access_token"])[0], 403)
+        users.set_access("edi", "editor", ["fresh"])
+        users.change("edi", {"username": "edit", "current": "my-own-password-8"})
+        self.assertEqual(self.rpc(pair["access_token"])[0], 200)
+        entry = next(k for k in listed(self.ed) if k["app"] == "Gemini")
+        self.call("POST", "/api/keys/drop", {"id": entry["id"]}, Cookie=f"sid={self.ed}")
+        self.assertEqual((self.rpc(gemini["access_token"])[0], self.rpc(pair["access_token"])[0]), (401, 200))
+        self.assertEqual(self.call("POST", "/oauth/revoke", form={"client_id": client, "token": pair["refresh_token"]})[0], 200)
+        self.assertEqual(self.rpc(pair["access_token"])[0], 401)
+        key = users.add_key("edit")
+        for _ in range(users.MAX_KEYS + 2):
+            last = users.grant("edit", "Claude", client)
+        self.assertEqual(len(users.keys("edit")), users.MAX_KEYS + 1)  # کلید ثابت در سقف کانکتورها حساب نمی‌شود
+        self.assertEqual([self.rpc(t)[0] for t in (key, last[0])], [200, 200])
+        users.use_link(users.reset("edit"), {"password": "a-new-password-5"})
+        self.assertEqual([self.rpc(t)[0] for t in (key, last[0])], [401, 401])
+        last = users.grant("edit", "Claude", client)
+        users.remove("edit")
+        self.assertEqual((self.rpc(last[0])[0], users.renew(last[1], client)), (401, None))
+
+    def test_an_app_never_undoes_an_approval(self):
+        access = self.connect("https://chatgpt.com/connector/oauth/abc-1")[1]["access_token"]
+        status = json.loads(self.tool(access, "project_status", project="fresh")[1])
+        self.assertEqual(status["next"]["title"], next(s["title"] for s in status["steps"] if not s["done"]))
+        self.assertIn("earlier steps of this project are still open", self.tool(access, "get_task", project="fresh", task="site-structure")[1])
+        save = lambda text, task="site-structure", **more: self.tool(access, "save_answer", project="fresh", task=task, text=text, **more)  # noqa: E731
+        self.assertIn("Imported table", save(Models.TABLE)[1])
+        news = lambda: self.call("GET", "/api/projects/fresh/news", Cookie=f"sid={self.ed}")[1]["last"]  # noqa: E731
+        self.assertEqual((news()["by"], news()["playbook"], "held" in news(), "text" in news()), ("ChatGPT", "site-structure", False, False))
+        self.assertEqual(self.call("GET", "/api/projects/other/news", Cookie=f"sid={self.ed}")[0], 403)
+
+        structure.approve("fresh")
+        before = structure.load("fresh")
+        failed, text = save(Models.TABLE.replace("/tent/", "/new-tent/"))
+        self.assertFalse(failed)
+        self.assertIn("NOT imported", text)
+        self.assertEqual(structure.load("fresh"), before)
+        self.assertTrue(news()["held"])
+        self.assertIn("/new-tent/", answers.load("fresh")[0]["text"])
+
+        # همین برای کیورد مپ: تا خوشه‌ای تأیید نشده جدول وارد می‌شود، بعد از آن نه
+        table = "| keyword | cluster | page_type |\n|---|---|---|\n| چادر کوه | چادر | دسته |\n| کیسه خواب | چادر | دسته |"
+        names = lambda: sorted(c["name"] for c in kw.view(slug)["clusters"])  # noqa: E731
+        users.set_access("edi", "editor", ["fresh", "other"])
+        slug = "other"
+        kw.import_text(slug, "keyword,volume\nچادر کوه,900\nکیسه خواب,700")
+        self.assertEqual(len(names()), 2)
+        merge = lambda: self.tool(access, "save_answer", project=slug, task="map-review", text=table)[1]  # noqa: E731
+        kw.approve(slug, [kw.view(slug)["clusters"][0]["id"]])
+        self.assertIn("NOT imported", merge())
+        self.assertEqual(len(names()), 2)
+        shutil.rmtree(TMP / "projects/other")
+        ws.create_project({"slug": slug, "name": slug, "site_url": "https://other.example/", "language": "fa", "mode": "new", "gsc": "no"})
+        kw.import_text(slug, "keyword,volume\nچادر کوه,900\nکیسه خواب,700")
+        self.assertIn("Imported table", merge())
+        self.assertEqual(names(), ["چادر"])
+
+        # جوابی که خود کاربر می‌چسباند خبر تازه حساب نمی‌شود
+        last = news()["id"]
+        tasks.keep("fresh", "site-structure", "", "متن دستی")
+        self.assertEqual(news()["id"], last)
 
 
 class OnPage(unittest.TestCase):

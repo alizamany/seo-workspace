@@ -22,7 +22,9 @@ RANK = {"viewer": 0, "editor": 1, "admin": 2}
 MIN_PASSWORD = 10
 SESSION_DAYS = 30
 INVITE_DAYS, RESET_DAYS = 7, 1
-KEY_DAYS, MAX_KEYS = 90, 10  # کلید برنامه‌ها بعد از ۹۰ روز بی‌استفاده باطل می‌شود
+KEY_DAYS, MAX_KEYS = 90, 10  # اتصال برنامه‌ها بعد از ۹۰ روز بی‌استفاده باطل می‌شود
+ACCESS_SECONDS = 3600
+GRACE = 120  # اگر پاسخ تمدید به برنامه نرسیده باشد، با همان توکن قبلی دوباره می‌پرسد
 MAX_FAILS, FAIL_WINDOW = 10, 900
 LOCAL = {"username": "", "name": "", "role": "admin", "projects": ["*"], "must_change": False}  # اجرای لوکال بدون ورود
 _lock = threading.RLock()
@@ -59,7 +61,7 @@ def _save_sessions(data: dict) -> None:
     ws.write_secret(ws.ROOT / ".sessions.json", {k: v for k, v in data.items() if v["until"] > time.time()})
 
 
-def _digest(token: str) -> str:
+def digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
@@ -139,7 +141,7 @@ def _open_session(username: str) -> str:
     token = secrets.token_urlsafe(32)
     with _lock:
         data = _sessions()
-        data[_digest(token)] = {"user": username, "until": time.time() + SESSION_DAYS * 86400}
+        data[digest(token)] = {"user": username, "until": time.time() + SESSION_DAYS * 86400}
         _save_sessions(data)
     return token
 
@@ -147,7 +149,7 @@ def _open_session(username: str) -> str:
 def who(token: str) -> dict | None:
     if not token:
         return None
-    key = _digest(token)
+    key = digest(token)
     session = _sessions().get(key)
     if not session or session["until"] < time.time():
         return None
@@ -166,13 +168,13 @@ def who(token: str) -> dict | None:
 def logout(token: str) -> None:
     with _lock:
         data = _sessions()
-        if data.pop(_digest(token), None):
+        if data.pop(digest(token), None):
             _save_sessions(data)
 
 
 def _close_sessions(username: str, keep: str = "") -> None:
     data = _sessions()
-    _save_sessions({k: v for k, v in data.items() if v["user"] != username or (keep and k == _digest(keep))})
+    _save_sessions({k: v for k, v in data.items() if v["user"] != username or (keep and k == digest(keep))})
 
 
 def can(user: dict, slug: str) -> bool:
@@ -223,14 +225,15 @@ def change(username: str, given: dict, token: str = "") -> dict:
         return public(fresh, user)
 
 
-# ---------- کلید برنامه‌ها (Antigravity) ----------
+# ---------- برنامه‌های وصل‌شده ----------
+# دو جور ورودی در data["keys"] هست: کلید ثابت (Antigravity) که نامش هش خود کلید است، و کانکتور OAuth (Claude، ChatGPT، Gemini) با app، access و refresh.
 
 def _live(data: dict) -> dict:
     return {k: v for k, v in data.get("keys", {}).items() if (v["used"] or v["at"]) > time.time() - KEY_DAYS * 86400}
 
 
 def keys(username: str) -> list[dict]:
-    return [{"id": k[:16], "at": v["at"], "used": v["used"]} for k, v in _live(_users()).items() if v["user"] == username]
+    return [{"id": k[:16], "at": v["at"], "used": v["used"], "app": v.get("app", "")} for k, v in _live(_users()).items() if v["user"] == username]
 
 
 def add_key(username: str) -> str:
@@ -239,9 +242,9 @@ def add_key(username: str) -> str:
     with _lock:
         data = _users()
         data["keys"] = _live(data)
-        if sum(v["user"] == username for v in data["keys"].values()) >= MAX_KEYS:
+        if sum(v["user"] == username and "app" not in v for v in data["keys"].values()) >= MAX_KEYS:
             raise ws.WorkspaceError("تعداد کلیدها زیاد است؛ یکی از قبلی‌ها را باطل کنید.")
-        data["keys"][_digest(token)] = {"user": username, "at": time.time(), "used": 0}
+        data["keys"][digest(token)] = {"user": username, "at": time.time(), "used": 0}
         _save(data)
     return token
 
@@ -254,10 +257,75 @@ def drop_key(username: str, key: str) -> dict:
         return {"ok": True}
 
 
+def seal() -> bytes:
+    """کلید امضای client_id کانکتورها؛ یک بار ساخته می‌شود."""
+    with _lock:
+        data = _users()
+        if "seal" not in data:
+            data["seal"] = secrets.token_hex(32)
+            _save(data)
+        return bytes.fromhex(data["seal"])
+
+
+def _issue(entry: dict) -> tuple[str, str]:
+    access, refresh, now = f"sa_{secrets.token_urlsafe(32)}", f"sr_{secrets.token_urlsafe(32)}", time.time()
+    entry["access"] = {**dict([(k, v) for k, v in entry["access"].items() if v > now][-5:]), digest(access): now + ACCESS_SECONDS}
+    entry["refresh"] = [*entry["refresh"][-2:], digest(refresh)]
+    entry["used"] = now
+    return access, refresh
+
+
+def grant(username: str, app: str, client: str) -> tuple[str, str]:
+    """اتصال تازهٔ یک برنامه. از سقف که بگذرد، اتصالی که دیرتر از همه استفاده شده کنار می‌رود."""
+    with _lock:
+        data = _users()
+        mine = sorted((k for k, v in _live(data).items() if v["user"] == username and "app" in v), key=lambda k: data["keys"][k]["used"])
+        data["keys"] = {k: v for k, v in _live(data).items() if k not in mine[:max(0, len(mine) - MAX_KEYS + 1)]}
+        entry = data["keys"][secrets.token_hex(32)] = {"user": username, "at": time.time(), "used": 0, "app": app, "client": digest(client), "access": {}, "refresh": [], "spent": {}}
+        pair = _issue(entry)
+        _save(data)
+        return pair
+
+
+def renew(token: str, client: str) -> tuple[str, str] | None:
+    """توکن تمدید یک‌بارمصرف است. استفادهٔ دیرهنگام از توکن مصرف‌شده یعنی لو رفته، و کل اتصال بسته می‌شود."""
+    mark = digest(token)
+    with _lock:
+        data = _users()
+        name, entry = next(((k, v) for k, v in _live(data).items() if "app" in v and (mark in v["refresh"] or mark in v["spent"]) and v["client"] == digest(client)), (None, None))
+        if not entry:
+            return None
+        if time.time() - entry["spent"].get(mark, time.time()) > GRACE:
+            del data["keys"][name]
+            _save(data)
+            return None
+        entry["refresh"] = [r for r in entry["refresh"] if r != mark]
+        entry["spent"] = {**dict(list(entry["spent"].items())[-4:]), mark: entry["spent"].get(mark, time.time())}
+        pair = _issue(entry)
+        _save(data)
+        return pair
+
+
+def cut(token: str, client: str) -> None:
+    """برنامه خودش اتصال را قطع کرده است."""
+    mark = digest(token)
+    with _lock:
+        data = _users()
+        data["keys"] = {k: v for k, v in data.get("keys", {}).items() if not ("app" in v and v["client"] == digest(client) and (mark in v["refresh"] or mark in v["access"]))}
+        _save(data)
+
+
+def _find_key(data: dict, mark: str) -> tuple[str, dict] | tuple[None, None]:
+    live = _live(data)
+    if mark in live and "app" not in live[mark]:
+        return mark, live[mark]
+    return next(((k, v) for k, v in live.items() if "app" in v and v["access"].get(mark, 0) > time.time()), (None, None))
+
+
 def who_key(token: str, login: bool) -> dict | None:
-    """صاحب کلید با نقش و پروژه‌های همین حالا؛ حذف یا محدود کردن کاربر فوراً روی کلیدش هم اثر دارد."""
-    digest, data = _digest(token), _users()
-    entry = _live(data).get(digest)
+    """صاحب کلید با نقش و پروژه‌های همین حالا؛ حذف یا محدود کردن کاربر فوراً روی برنامه‌هایش هم اثر دارد."""
+    data = _users()
+    name, entry = _find_key(data, digest(token))
     if not entry:
         return None
     user = data["users"].get(entry["user"]) if login else LOCAL
@@ -266,10 +334,10 @@ def who_key(token: str, login: bool) -> dict | None:
     if time.time() - entry["used"] > 3600:
         with _lock:
             data = _users()
-            if digest in data.get("keys", {}):
-                data["keys"][digest]["used"] = time.time()
+            if name in data.get("keys", {}):
+                data["keys"][name]["used"] = time.time()
                 _save(data)
-    return public(entry["user"], user)
+    return {**public(entry["user"], user), "app": entry.get("app") or "Antigravity"}
 
 
 # ---------- مدیریت کاربران ----------
@@ -285,7 +353,7 @@ def _link(entry: dict, days: int) -> str:
     token = secrets.token_urlsafe(24)
     data = _users()
     data["links"] = {k: v for k, v in data["links"].items() if v["until"] > time.time()}
-    data["links"][_digest(token)] = {**entry, "until": time.time() + days * 86400}
+    data["links"][digest(token)] = {**entry, "until": time.time() + days * 86400}
     _save(data)
     return token
 
@@ -312,7 +380,7 @@ def reset(username: str) -> str:
 
 
 def _find_link(data: dict, token: str) -> dict:
-    link = data["links"].get(_digest(str(token or "")))
+    link = data["links"].get(digest(str(token or "")))
     if not link or link["until"] < time.time():
         raise Denied("این لینک منقضی شده یا قبلاً استفاده شده است. از مدیر لینک تازه بگیرید.")
     return link
@@ -341,7 +409,7 @@ def use_link(token: str, given: dict) -> str:
             _close_sessions(username)
         else:
             raise Denied("این حساب دیگر وجود ندارد.")
-        del data["links"][_digest(token)]
+        del data["links"][digest(token)]
         _save(data)
         return _open_session(username)
 

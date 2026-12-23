@@ -1,9 +1,10 @@
-"""چیزی که بعد از جواب مدل لازم است: ذخیره در پروژه و وارد کردن جدولش. داشبورد، API مدل‌ها و Antigravity همین را صدا می‌زنند."""
+"""چیزی که بعد از جواب مدل لازم است: ذخیره در پروژه و وارد کردن جدولش. داشبورد، API مدل‌ها و کانکتورها همین را صدا می‌زنند."""
 from __future__ import annotations
 
 import re
 
 import answers
+import clusters
 import keywords as kw
 import pack_context
 import reportage
@@ -13,8 +14,8 @@ import workspace as ws
 IMPORTABLE = ("seed-ideas", "map-review", "site-structure")
 
 
-def keep(slug: str, playbook: str, subject: str, text: str, cluster: str = "") -> dict:
-    kept = answers.add(slug, playbook, subject, text)
+def keep(slug: str, playbook: str, subject: str, text: str, cluster: str = "", **source) -> dict:
+    kept = answers.add(slug, playbook, subject, text, cluster=cluster, **source)
     if cluster and playbook in pack_context.BRIEFS:
         kw.mark_brief(slug, cluster)
     return kept
@@ -28,6 +29,13 @@ def import_table(slug: str, playbook: str, text: str) -> dict:
     if not any(re.search(r"(^|[|\t])[\s*`]*keyword[\s*`]*([|\t]|$)", line, re.I) and re.search(r"[|\t]", line) for line in text.splitlines()):
         raise ws.WorkspaceError("جدولی با ستون keyword در جواب پیدا نشد.")
     return kw.import_text(slug, text)
+
+
+def settled(slug: str, playbook: str) -> bool:
+    """کاربر نتیجهٔ این مرحله را تأیید کرده است؛ جواب تازهٔ یک برنامه نباید خودکار جای آن را بگیرد."""
+    if playbook == "site-structure":
+        return bool(structure.load(slug)["approved_at"])
+    return any(c["status"] != clusters.STATUSES[0] for c in kw.view(slug)["clusters"] if c["bucket"] != "brand")
 
 
 def subject(slug: str, options: dict) -> str:

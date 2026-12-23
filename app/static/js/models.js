@@ -1,4 +1,4 @@
-import { api, busy, copy, el, field, num, toast } from './core.js';
+import { api, busy, el, field, num, toast } from './core.js';
 
 /** مدل‌هایی که بسته را می‌شود با آن‌ها اجرا کرد. open صفحهٔ گفت‌وگوی تازه با اشتراک خود کاربر است. */
 export const MODELS = {
@@ -7,6 +7,8 @@ export const MODELS = {
   gemini: { title: 'Gemini', chat: 'Gemini', open: 'https://gemini.google.com/app' },
   antigravity: { title: 'Antigravity', chat: 'Antigravity' },
 };
+/** نام همان برنامه در فهرست وصل‌شده‌ها (state.apps). */
+export const APPS = { claude: 'Claude', openai: 'ChatGPT', gemini: 'Gemini', antigravity: 'Antigravity' };
 export const model = () => { const kept = localStorage.getItem('model'); return MODELS[kept] ? kept : 'claude'; };
 
 /** انتخاب مدل؛ در همین مرورگر می‌ماند و همهٔ صفحه‌ها همان را نشان می‌دهند. */
@@ -51,26 +53,4 @@ export async function apiCards(reload) {
     draw(all[id]);
     return card;
   }));
-}
-
-const date = (seconds) => new Date(seconds * 1000).toLocaleDateString('fa-IR-u-ca-gregory', { day: 'numeric', month: 'long' });
-
-/** اتصال Antigravity: کلید همین کاربر و تنظیم آمادهٔ mcp_config.json. */
-export async function agentCard(reload) {
-  const card = el('section', { cls: 'panel form' });
-  const draw = async (token) => {
-    const { url, keys } = await api('GET', '/api/keys');
-    const config = token && JSON.stringify({ mcpServers: { 'seo-workspace': { serverUrl: url, headers: { Authorization: `Bearer ${token}` } } } }, null, 2);
-    card.replaceChildren(...[el('h2', {}, 'Antigravity'),
-      el('p', { cls: 'muted small' }, 'Antigravity خودش به این ابزار وصل می‌شود: تسک را با دادهٔ پروژه می‌گیرد، انجام می‌دهد و جواب را برمی‌گرداند. از اشتراک خودتان استفاده می‌کند و کلید API نمی‌خواهد.'),
-      config && el('div', { cls: 'notice', role: 'status' }, el('p', {}, el('strong', {}, 'همین حالا کپی کنید؛ کلید دوباره نمایش داده نمی‌شود.')),
-        el('ol', { cls: 'small steps-in' }, el('li', {}, 'در Antigravity از منوی «…» پنل عامل، MCP Servers و بعد Manage MCP Servers را باز کنید.'), el('li', {}, 'View raw config را بزنید و این متن را بگذارید. اگر سرور دیگری دارید، فقط بخش seo-workspace را به آن اضافه کنید.'), el('li', {}, 'ذخیره کنید و فهرست سرورها را تازه کنید.')),
-        el('pre', { cls: 'code', dir: 'ltr' }, config), el('div', {}, el('button', { cls: 'btn main', onclick: busy(async () => { await copy(config); toast('تنظیم کپی شد.'); }) }, 'کپی تنظیم'))),
-      keys.length > 0 && el('ul', { cls: 'keys small' }, keys.map((k) => el('li', {}, `کلید ${date(k.at)}، ${k.used ? `آخرین استفاده ${date(k.used)}` : 'هنوز استفاده نشده'} `,
-        el('button', { cls: 'link', onclick: busy(async () => { if (!confirm('این کلید باطل شود؟ برنامه‌ای که با آن وصل است قطع می‌شود.')) return; await api('POST', '/api/keys/drop', { id: k.id }); await reload(); await draw(); }) }, 'باطل کردن')))),
-      el('p', { cls: 'muted small' }, 'کلید همان پروژه‌هایی را باز می‌کند که حساب شما می‌بیند. با آن چیزی حذف یا تأیید نمی‌شود و سهمیه‌ای خرج نمی‌شود.'),
-      el('div', {}, el('button', { cls: `btn${keys.length ? '' : ' main'}`, onclick: busy(async () => { const { token: fresh } = await api('POST', '/api/keys/add'); await reload(); await draw(fresh); }) }, keys.length ? 'ساخت کلید تازه' : 'ساخت کلید اتصال'))].filter(Boolean));
-  };
-  await draw();
-  return card;
 }

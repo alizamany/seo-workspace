@@ -26,6 +26,7 @@ import fetch  # noqa: E402
 import actions  # noqa: E402
 import agent  # noqa: E402
 import answers  # noqa: E402
+import connect as connector  # noqa: E402
 import auto  # noqa: E402
 import intake  # noqa: E402
 import keywords  # noqa: E402
@@ -90,7 +91,7 @@ def state(_):
             "default_sections": pack_context.DEFAULT_SECTIONS, "jobs": fetch.JOBS, "keyword_jobs": fetch.KEYWORD_JOBS,
             "mcp": mcp_client.configured(), "signal": mcp_client.configured("seosignal"), "triboon": mcp_client.configured("triboon"), "logins": [k for k, v in ws.connections().items() if v.get("grant")], "languages": ws.LANGUAGES,
             "gsc_sections": sorted(pack_context.GSC_ONLY), "scoped_sections": pack_context.SCOPED_SECTIONS, "modes": ws.MODES, "questions": intake.questions(),
-            "models": models.connected(), "agent": bool(users.keys(REQUEST.user["username"]))}
+            "models": models.connected(), "apps": sorted({k["app"] or "Antigravity" for k in users.keys(REQUEST.user["username"])})}
 
 
 @route("GET", "/api/sites", "admin")
@@ -122,7 +123,7 @@ def model_change(params, provider):
 
 @route("GET", "/api/keys")
 def key_list(_):
-    """کلیدهای خود کاربر برای وصل شدن Antigravity به /mcp."""
+    """برنامه‌هایی که با حساب همین کاربر به /mcp وصل‌اند."""
     return {"url": f"{REQUEST.base}/mcp", "keys": users.keys(REQUEST.user["username"])}
 
 
@@ -130,6 +131,19 @@ def key_list(_):
 def key_change(params, action):
     name = REQUEST.user["username"]
     return {"token": users.add_key(name)} if action == "add" else users.drop_key(name, str(params.get("id") or ""))
+
+
+@route("POST", "/api/connect/(look|allow|deny)", "viewer")
+def connect_app(params, action):
+    """صفحهٔ «اجازهٔ اتصال» برای کانکتور Claude، ChatGPT و Gemini."""
+    if action == "deny":
+        return connector.deny(params, REQUEST.base)
+    can = users.RANK[REQUEST.user["role"]] >= users.RANK["editor"]
+    if action == "look":
+        return {**connector.look(params, REQUEST.base), "can": can, "projects": [p["name"] for p in mine(ws.list_projects())]}
+    if not can:
+        raise users.Denied("نقش شما اجازهٔ این کار را ندارد.")
+    return connector.allow(params, REQUEST.base, REQUEST.user["username"])
 
 
 @route("GET", "/api/login-result", "admin")
@@ -361,6 +375,11 @@ def kept_answers(params, slug):
     return {"answers": answers.view(slug, str(params.get("playbook") or ""))}
 
 
+@route("GET", "/api/projects/([^/]+)/news")
+def news(_, slug):
+    return {"last": answers.news(slug)}
+
+
 @route("POST", "/api/projects/([^/]+)/answers/(add|remove)")
 def keep_answer(params, slug, action):
     if action == "remove":
@@ -472,6 +491,11 @@ def export(params, slug):
 VERSION = hashlib.sha256(b"".join(p.read_bytes() for p in sorted(STATIC.rglob("*")) if p.suffix in (".js", ".css", ".html"))).hexdigest()[:12]
 
 
+# سندهای معرفی و درهای ورود کانکتورها؛ مقدار DOORS نوع محتوای لازم است
+ABOUT = {path + tail: made for path, made in (("/.well-known/oauth-protected-resource", connector.resource), ("/.well-known/oauth-authorization-server", connector.described)) for tail in ("", "/mcp")}
+DOORS = {"/oauth/register": "application/json", "/oauth/token": "application/x-www-form-urlencoded", "/oauth/revoke": "application/x-www-form-urlencoded"}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "SeoWorkspace"
 
@@ -489,9 +513,15 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if method == "GET" and parts.path == "/healthz":
                 return self.reply(200, {"ok": True})
-            if not self.trusted(method):
+            if not self.trusted(method, parts.path):
                 return self.reply(403, {"error": "درخواست از خارج از برنامه رد شد."})
             self.extra = {}
+            if method == "GET" and parts.path in ABOUT:
+                return self.reply(200, ABOUT[parts.path](self.base()))
+            if method == "GET" and parts.path == "/oauth/authorize":
+                return self.send(303, b"", MIME[".txt"], {"Location": f"/#/connect?{parts.query}"})
+            if method == "POST" and parts.path in DOORS:
+                return self.door(parts.path)
             if parts.path == "/mcp":
                 return self.agent(method)
             REQUEST.base, REQUEST.token, REQUEST.ip, REQUEST.set_session = self.base(), self.token(), self.address(), self.set_session
@@ -518,23 +548,50 @@ class Handler(BaseHTTPRequestHandler):
             self.log_error("%s: %r", self.path, exc)
             self.reply(500, {"error": f"خطای داخلی: {type(exc).__name__}. جزئیات در ترمینال."})
 
-    def trusted(self, method: str) -> bool:
+    def trusted(self, method: str, path: str) -> bool:
         """جلوی سایت‌های دیگر را می‌گیرد که از مرورگر کاربر به این سرور درخواست بفرستند."""
         port = self.server.server_address[1]
         hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         public = {h.strip() for h in ws.env("ALLOWED_HOSTS").split(",") if h.strip()}
         origins = {f"http://{h}" for h in hosts} | {f"https://{h}" for h in public}
+        if path == "/mcp" or path in DOORS:  # کوکی اینجا پذیرفته نمی‌شود، پس درخواست از این سایت‌ها خطری ندارد
+            origins |= connector.ORIGINS
         origin = self.headers.get("Origin")
         if self.headers.get("Host") not in hosts | public or (origin and origin not in origins):
             return False
-        return method == "GET" or self.headers.get("Content-Type", "").startswith("application/json")
+        return method == "GET" or self.headers.get("Content-Type", "").startswith(DOORS.get(path, "application/json"))
+
+    def door(self, path: str) -> None:
+        """ثبت، توکن و قطع اتصال کانکتورها. پاسخ خطا شکل استاندارد OAuth را دارد."""
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+            if not 0 <= size <= 65536:
+                raise connector.Refused("invalid_request", "The request is too large.")
+            raw = self.rfile.read(size)
+            if path == "/oauth/register":
+                try:
+                    given = json.loads(raw)
+                except ValueError:
+                    given = None
+                if not isinstance(given, dict):
+                    raise connector.Refused("invalid_client_metadata", "The body must be a JSON object.")
+                return self.reply(201, connector.register(given))
+            try:
+                form = {k: v[0] for k, v in parse_qs(raw.decode(), max_num_fields=40).items()}
+            except ValueError:
+                raise connector.Refused("invalid_request", "The form is not valid.") from None
+            answer = connector.token if path == "/oauth/token" else connector.revoke
+            return self.reply(200, answer(form, self.headers.get("Authorization") or ""))
+        except connector.Refused as exc:
+            self.log_error("%s: %s (%s)", path, exc.body["error"], str(self.headers.get("User-Agent") or "")[:80].encode("unicode_escape").decode())
+            return self.reply(exc.status, exc.body)
 
     def agent(self, method: str) -> None:
-        """MCP برای برنامه‌ها، فقط با کلید؛ کوکی مرورگر اینجا پذیرفته نمی‌شود."""
+        """MCP برای برنامه‌ها، فقط با کلید یا توکن کانکتور؛ کوکی مرورگر اینجا پذیرفته نمی‌شود."""
         kind, _, token = (self.headers.get("Authorization") or "").partition(" ")
         user = users.who_key(token.strip(), getattr(self.server, "login", False)) if kind.lower() == "bearer" and token else None
         if not user:
-            self.extra["WWW-Authenticate"] = "Bearer"
+            self.extra["WWW-Authenticate"] = connector.challenge(self.base(), bool(token))
             return self.reply(401, {"error": "کلید اتصال درست نیست یا باطل شده است."})
         if users.RANK[user["role"]] < users.RANK["editor"]:
             return self.reply(403, {"error": "نقش شما اجازهٔ این کار را ندارد."})

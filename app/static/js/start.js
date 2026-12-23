@@ -1,6 +1,7 @@
 import { api, busy, digits, el, go, num, toast } from './core.js';
 import { enter } from './flow.js';
-import { agentCard, apiCards } from './models.js';
+import { connectorCard } from './connect.js';
+import { apiCards } from './models.js';
 
 export async function start({ root, project, state }) {
   const { mode, steps, plan } = await api('GET', `/api/projects/${project.slug}/workflow`);
@@ -32,7 +33,7 @@ const SERVERS = {
 
 export async function connections({ root, state, reload }) {
   const admin = state.user.role === 'admin';
-  const [{ result: login }, cards, agent] = await Promise.all([admin ? api('GET', '/api/login-result').catch(() => ({})) : {}, admin && apiCards(reload), agentCard(reload)]);
+  const [{ result: login }, cards, connector] = await Promise.all([admin ? api('GET', '/api/login-result').catch(() => ({})) : {}, admin && apiCards(reload), connectorCard(reload)]);
   root.replaceChildren(el('h1', { style: 'margin-bottom:.4rem' }, 'اتصال‌ها'),
     el('p', { cls: 'muted', style: 'margin-bottom:1rem' }, admin ? 'اتصال پیش از ذخیره آزمایش می‌شود. آدرس و کلید فقط روی همین سرور می‌مانند و دیگر در صفحه نمایش داده نمی‌شوند.' : 'سرچ کنسول، سئو سیگنال و کلیدهای API را مدیر وصل می‌کند.'),
     login && el('div', { cls: `notice${login.ok ? '' : ' bad'}`, role: 'status' }, login.ok ? `وارد شدید و اتصال «${SERVERS[login.server].title}» آزمایش و ذخیره شد.` : login.message) || '',
@@ -59,7 +60,8 @@ export async function connections({ root, state, reload }) {
         el('div', { cls: 'row' }, el('button', { cls: 'btn main', onclick: connect(false) }, s.action || 'آزمایش و ذخیره'),
           known && !s.action && el('button', { cls: 'btn', onclick: connect(true) }, 'ورود دوباره')));
     })) || '',
-    el('h2', { cls: 'part-title', id: 'models' }, 'مدل‌ها'),
-    el('p', { cls: 'muted', style: 'margin-bottom:1rem' }, 'بدون هیچ‌کدام هم کار می‌کند: متن آماده را کپی و با اشتراک خودتان در Claude، ChatGPT یا Gemini اجرا می‌کنید.', admin && ' با کلید API، جواب همین‌جا ساخته می‌شود؛ فقط وقتی خودتان دکمه را بزنید. همکارها هم با همین کلید اجرا می‌کنند.'),
-    cards || '', el('div', { cls: 'agent' }, agent));
+    el('h2', { cls: 'part-title' }, 'هوش مصنوعی'),
+    el('p', { cls: 'muted', style: 'margin-bottom:1rem' }, 'بدون هیچ اتصالی هم کار می‌کند: متن آماده را کپی و در Claude، ChatGPT یا Gemini اجرا می‌کنید. با کانکتور این کپی لازم نیست.'),
+    connector,
+    ...(cards ? [el('h3', { cls: 'part-title' }, 'کلید API'), el('p', { cls: 'muted', style: 'margin-bottom:1rem' }, 'با کلید، جواب داخل خود ابزار ساخته می‌شود؛ فقط وقتی خودتان دکمه را بزنید. همکارها هم با همین کلید اجرا می‌کنند.'), cards] : []));
 }

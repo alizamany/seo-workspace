@@ -1,11 +1,12 @@
-import { SVG, api, app, el, go } from './core.js';
+import { SVG, api, app, el, go, link as address } from './core.js';
 import { account, firstSetup, join, signIn, users } from './account.js';
 import { actions } from './actions.js';
+import { consent } from './connect.js';
 import { dashboard } from './dashboard.js';
 import { data } from './data.js';
 import { keywords } from './keywords.js';
 import { map } from './map.js';
-import { pack, playbooks } from './pack.js';
+import { THEN, pack, playbooks } from './pack.js';
 import { guide, leave } from './flow.js';
 import { home as overview } from './home.js';
 import { docs } from './projects.js';
@@ -21,7 +22,7 @@ const gsc = (p) => p.gsc;
 const TABS = { start: ['شروع پروژه', start], intake: ['پرسش‌ها', intake, () => false], dashboard: ['داشبورد', dashboard, gsc], actions: ['اقدام‌ها', actions, gsc], review: ['بررسی صفحه‌ها', review, gsc], keywords: ['کلمات کلیدی', keywords], map: ['کیورد مپ', map], structure: ['ساختار سایت', structure, (p) => p.mode === 'new'], briefs: ['بریف‌ها', briefs, (p) => p.mode === 'new'], launch: ['راه‌اندازی', launch, () => false], reportage: ['رپورتاژ', reportage], playbooks: ['پلی‌بوک‌ها', playbooks], pack: ['بستهٔ زمینه', pack], docs: ['زمینه و قوانین', docs], data: ['داده‌ها', data, gsc] };
 // نقش «فقط دیدن» همین سه بخش را دارد؛ سرور هم جداگانه همین را اجرا می‌کند
 const VIEWER = ['dashboard', 'actions', 'review'];
-const PAGES = { home: [overview, 'viewer'], new: [newProject, 'admin'], connections: [connections, 'editor'], users: [users, 'admin'], account: [account, 'viewer'] };
+const PAGES = { home: [overview, 'viewer'], new: [newProject, 'admin'], connections: [connections, 'editor'], connect: [consent, 'viewer'], users: [users, 'admin'], account: [account, 'viewer'] };
 const RANK = { viewer: 0, editor: 1, admin: 2 };
 const allowed = (role) => RANK[state.user.role] >= RANK[role];
 const main = document.getElementById('main'), side = document.getElementById('side');
@@ -51,7 +52,7 @@ const sections = (project, tab, params) => Object.entries(TABS).filter(([key, [,
   .map(([key, [title]]) => el('a', { href: `#/${project.slug}/${key}${params.view ? `?${new URLSearchParams({ view: params.view })}` : ''}`, 'aria-current': key === tab ? 'page' : null }, icon(key), title));
 
 const links = () => {
-  const [on, off] = [true, false].map((yes) => [['سرچ کنسول', state.mcp], ['سئو سیگنال', state.signal], ['تریبون', state.triboon], ...[['GPT', state.models.openai], ['Gemini', state.models.gemini], ['Claude API', state.models.claude], ['Antigravity', state.agent]].filter(([, ok]) => ok)].filter(([, ok]) => Boolean(ok) === yes).map(([title]) => title).join('، '));
+  const [on, off] = [true, false].map((yes) => [['سرچ کنسول', state.mcp], ['سئو سیگنال', state.signal], ['تریبون', state.triboon], ...[...state.apps.map((name) => [name, true]), ['API مدل‌ها', Object.keys(state.models).length > 0]].filter(([, ok]) => ok)].filter(([, ok]) => Boolean(ok) === yes).map(([title]) => title).join('، '));
   return [on && el('small', {}, el('i', { cls: 'ok' }), `وصل: ${on}`), off && el('small', {}, el('i'), `وصل نیست: ${off}`)];
 };
 
@@ -120,7 +121,7 @@ async function render() {
   if (page) {
     main.replaceChildren(root);
     document.title = 'SEO Workspace';
-    try { return await page[0]({ root, state, reload }); } catch (error) { if (mine === serial) root.replaceChildren(el('div', { cls: 'notice bad' }, error.message)); }
+    try { return await page[0]({ root, state, reload, params }); } catch (error) { if (mine === serial) root.replaceChildren(el('div', { cls: 'notice bad' }, error.message)); }
     return;
   }
   const project = known;
@@ -133,12 +134,35 @@ async function render() {
     stage ? stage.head : el('div', { cls: 'head' }, el('div', {}, el('div', { cls: 'site' }, project.name), el('h1', {}, TABS[tab][0])),
       tab !== 'pack' && allowed('editor') && el('button', { cls: 'btn pack', onclick: () => go(slug, 'pack', view) }, 'Build Context Pack')),
     el('nav', { cls: 'tabs', 'aria-label': 'بخش‌های پروژه' }, sections(project, tab, params)), root, ...(stage ? [stage.dock] : []));
+  news();
   try {
     await TABS[tab][1]({ root, project, state, params, reload });
   } catch (error) {
     if (mine === serial) root.replaceChildren(el('div', { cls: 'notice bad' }, error.message));
   }
 }
+
+/** جوابی که از کانکتور رسیده؛ صفحهٔ باز بدون اجازهٔ کاربر عوض نمی‌شود تا کار نیمه‌تمامش از دست نرود. */
+let checked = 0;
+async function news() {
+  const { slug } = parse(), key = `news:${slug}`;
+  if (!state || !allowed('editor') || !state.projects.some((p) => p.slug === slug)) return;
+  checked = Date.now();
+  const { last } = await api('GET', `/api/projects/${slug}/news`).catch(() => ({}));
+  if (last === undefined || parse().slug !== slug) return;
+  main.querySelector('.news')?.remove();
+  const known = localStorage.getItem(key), done = () => localStorage.setItem(key, last?.id || '');
+  if (known === null) return done();
+  if (!last || last.id === known) return;
+  const book = state.playbooks.find((b) => b.id === last.playbook), [tab, step] = (!last.held && THEN[last.playbook]) || [];
+  const target = tab ? address(slug, tab, state.projects.find((p) => p.slug === slug).mode === 'new' ? { step } : {})
+    : address(slug, 'pack', { playbook: last.playbook, cluster: last.cluster, ...(/^https?:/.test(last.subject) ? { url: last.subject } : {}) });
+  const bar = el('div', { cls: 'notice news', role: 'status' }, el('span', {}, el('strong', {}, `جواب ${last.by} رسید: ${book?.title || 'تسک'}`), last.subject && [' برای ', el('bdi', {}, last.subject)], last.held && '. این مرحله را تأیید کرده‌اید، پس چیزی عوض نشد و فقط متنش ذخیره شد'),
+    el('span', { cls: 'row' }, el('button', { cls: 'btn main', onclick: () => { done(); bar.remove(); if (location.hash === target) render(); else location.hash = target; } }, 'دیدن'), el('button', { cls: 'link small', onclick: () => { done(); bar.remove(); } }, 'بستن')));
+  main.prepend(bar);
+}
+// کاربر از تب Claude یا ChatGPT برگشته است
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - checked > 2000) news(); });
 
 addEventListener('hashchange', () => { if (app.stale) return location.reload(); if (!state) { if (parse().slug === 'join') gate(); return; } if (state.user.must_change) return; render(); scrollTo(0, 0); });
 // نشست وسط کار تمام شده؛ فقط یک بار به صفحهٔ ورود می‌رود
