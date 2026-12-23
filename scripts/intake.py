@@ -136,6 +136,20 @@ def _pages(found: list[dict]) -> list[dict]:
     return [c for c in found if c["bucket"] != "brand" and not c["skip"]]
 
 
+_WP = "سایت را وصل کنید، پیش‌نمایش را ببینید و صفحه‌ها را انتخاب کنید؛ با تأیید شما دسته‌ها و برگه‌ها ساخته می‌شوند."
+SITE_HOW = {"woocommerce": _WP, "wordpress": _WP, "custom": "فهرست صفحه‌ها را به برنامه‌نویس یا مدل بدهید؛ بعد ابزار آدرس‌ها را در سایت باز می‌کند و می‌گوید کدام درست ساخته شده است.",
+            "none": "فهرست صفحه‌ها را همین حالا به طراح بدهید و بقیهٔ کار را جلو ببرید؛ سایت که بالا آمد اینجا بررسی یا وصلش کنید."}
+
+
+def _site_state(built: dict) -> str:
+    left = built["total"] - built["made"]
+    if built["done"]:
+        return f"موج‌های اول در سایت هست؛ {left} صفحه برای موج‌های بعد مانده" if left and built["made"] else "ساختار در سایت اجرا شده"
+    if built["made"] or built["connected"] or built["checked"]:
+        return f"{built['made']} از {built['total']} صفحه در سایت هست"
+    return {"": "هنوز معلوم نیست سایت با چه ساخته می‌شود", "none": "سایت هنوز بالا نیامده است", "custom": "سایت هنوز بررسی نشده است"}.get(built["platform"], "سایت هنوز وصل نیست")
+
+
 def workflow(slug: str) -> dict:
     """مرحله‌های مسیر پروژه، از روی چیزی که واقعاً ذخیره شده است."""
     import content  # content خودش از briefs همین فایل استفاده می‌کند
@@ -192,8 +206,8 @@ def workflow(slug: str) -> dict:
             step("structure", "ساختار سایت", "ساختار سایت", "هر صفحه کجای سایت می‌نشیند، چه آدرسی دارد و در کدام موج ساخته می‌شود. درخت را مرتب و بعد تأیید کنید.", "structure",
                  items and site["done"], site["started"], "بانک کلمات هنوز خالی است" if not items else f"{site['missing']} خوشهٔ تازه هنوز در ساختار نیست" if site["approved"] and site["missing"]
                  else f"{site['pages']} صفحه، {site['first']} صفحه در موج اول" if site["done"] else f"{site['pages']} صفحه، هنوز تأیید نشده" if site["started"] else "هنوز ساخته نشده", needs=words),
-            step("site", "ساخت در سایت", "پیاده‌سازی ساختار در سایت", "به چند پرسش جواب دهید، سایت را وصل کنید و پیش‌نمایش را ببینید؛ با تأیید شما دسته‌ها و صفحه‌ها ساخته می‌شوند.", "site", built["done"], built["made"] or built["platform"],
-                 "بانک کلمات هنوز خالی است" if not items else "ساختار در سایت اجرا شده" if built["done"] else f"{built['made']} از {built['total']} دسته و صفحه در سایت هست" if built["connected"] else "سایت هنوز وصل نیست", needs=words),
+            step("site", "ساخت در سایت", "پیاده‌سازی ساختار در سایت", SITE_HOW.get(built["platform"], "بگویید سایت با چه ساخته می‌شود؛ ادامهٔ کار با همان چیده می‌شود."), "site", built["done"], built["made"] or built["checked"],
+                 "بانک کلمات هنوز خالی است" if not items else _site_state(built), needs=words),
             brief, produce,
             step("gsc", "سرچ کنسول", "راه‌اندازی و سرچ کنسول", "وقتی سایت بالا آمد، سرچ کنسول را وصل کنید تا داشبورد و پیگیری نتیجه‌ها فعال شود.", "launch", project["gsc"], False,
                  "وصل است" if project["gsc"] else "بعد از راه‌اندازی سایت"),

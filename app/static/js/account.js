@@ -1,4 +1,4 @@
-import { api, busy, copy, el, field, table, toast } from './core.js';
+import { api, busy, copy, el, field, logo, table, toast } from './core.js';
 
 const input = (props) => el('input', { required: true, ...props });
 const secret = (label, auto, props = {}) => {
@@ -12,7 +12,7 @@ const name = (props = {}) => input({ dir: 'ltr', autocomplete: 'username', autoc
 function gate(root, title, intro, fields, action, work) {
   const problem = el('p', { cls: 'down', role: 'alert', hidden: true });
   const send = el('button', { cls: 'btn main', type: 'submit' }, action);
-  root.replaceChildren(el('div', { cls: 'gate' }, el('div', { cls: 'brand' }, 'SEO Workspace'),
+  root.replaceChildren(el('div', { cls: 'gate' }, el('div', { cls: 'brand' }, logo(), 'SEO Workspace'),
     el('form', { cls: 'panel form', onsubmit: async (e) => {
       e.preventDefault();
       send.disabled = true; problem.hidden = true;
@@ -29,7 +29,7 @@ export function signIn({ root, done }) {
 export async function join({ root, token, done }) {
   let info;
   try { info = await api('POST', '/api/link', { token }); } catch (error) {
-    return root.replaceChildren(el('div', { cls: 'gate' }, el('div', { cls: 'brand' }, 'SEO Workspace'), el('div', { cls: 'panel form' }, el('h1', {}, 'لینک باز نشد'), el('p', {}, error.message), el('a', { href: '#/', cls: 'btn' }, 'رفتن به صفحهٔ ورود'))));
+    return root.replaceChildren(el('div', { cls: 'gate' }, el('div', { cls: 'brand' }, logo(), 'SEO Workspace'), el('div', { cls: 'panel form' }, el('h1', {}, 'لینک باز نشد'), el('p', {}, error.message), el('a', { href: '#/', cls: 'btn' }, 'رفتن به صفحهٔ ورود'))));
   }
   const fresh = info.kind === 'invite';
   const full = el('input', { autocomplete: 'name', maxlength: 80 }), user = name(fresh ? {} : { value: info.username, readonly: true }), pass = secret('رمز (حداقل ۱۰ نویسه)', 'new-password', { minlength: 10 });

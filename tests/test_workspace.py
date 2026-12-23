@@ -17,6 +17,7 @@ import zipfile
 from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 from xml.etree import ElementTree
 
 REPO = Path(__file__).resolve().parent.parent
@@ -1350,6 +1351,8 @@ class Models(unittest.TestCase):
         key = call("POST", "/api/keys/add", {}, ed)[1]["token"]
         self.assertNotIn(key, (TMP / ".users.json").read_text("utf-8"))
         self.assertEqual(rpc("initialize", {"protocolVersion": "2025-06-18"}, bearer=key)[1]["result"]["protocolVersion"], "2025-06-18")
+        icons = rpc("initialize", {"protocolVersion": "2025-11-25"}, bearer=key)[1]["result"]["serverInfo"]["icons"]
+        self.assertTrue(all((server.STATIC / urllib.parse.urlsplit(i["src"]).path.lstrip("/")).is_file() for i in icons))
         self.assertEqual(rpc("initialize", {"protocolVersion": "2099-01-01"}, bearer=key)[1]["result"]["protocolVersion"], agent.VERSIONS[0])
         self.assertEqual(call("POST", "/mcp", {"jsonrpc": "2.0", "method": "notifications/initialized"}, bearer=key), (202, None))
         self.assertEqual(call("GET", "/mcp", bearer=key)[0], 405)
@@ -1734,6 +1737,44 @@ class FakeWordpress(BaseHTTPRequestHandler):
         pass
 
 
+class CustomSite(BaseHTTPRequestHandler):
+    """سایت اختصاصی که برنامه‌نویس ساخته است؛ soft یعنی آدرس ناموجود هم صفحه نشان می‌دهد."""
+    pages, soft, wall, robots, seen = {}, False, False, "User-agent: *\nDisallow: /private/", []
+
+    @classmethod
+    def reset(cls):
+        words = "چادر سبک برای کوه " * 30
+        page = lambda title, extra="", h1="<h1>چادر</h1>": f"<html><head><title>{title}</title>{extra}</head><body>{h1}<p>{words}</p></body></html>"
+        cls.pages = {"/": page("خانه"), "/tent/": page("خرید چادر"), "/tent/two/": page("چادر دو نفره", '<meta name="robots" content="noindex">', ""), "/about/": ("301", "/company/about/"), "/company/about/": page("درباره ما"),
+                     "/shop/کیسه-خواب/": page("کیسه خواب"), "/rent/": ("302", "/")}
+        cls.soft, cls.wall, cls.seen = False, False, []
+
+    def do_GET(self):
+        path, base = urllib.parse.unquote(self.path), f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.seen.append((self.command, path))
+        kind, found = "text/html; charset=utf-8", self.pages.get(path)
+        if self.wall:
+            status, found = 403, "no"
+        elif path == "/robots.txt":
+            status, kind, found = 200, "text/plain", self.robots
+        elif path == "/sitemap.xml":
+            status, kind, found = 200, "application/xml", "<urlset>" + "".join(f"<url><loc>{base}{urllib.parse.quote(p)}</loc></url>" for p in self.pages) + "</urlset>"
+        elif isinstance(found, tuple):
+            self.send_response(int(found[0]))
+            self.send_header("Location", base + found[1])
+            return self.end_headers()
+        else:
+            status = 200 if found or self.soft else 404
+            found = found or "<html><title>پیدا نشد</title><h1>اوه</h1></html>"
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.end_headers()
+        self.wfile.write(found.encode())
+
+    def log_message(self, *_):
+        pass
+
+
 class Site(unittest.TestCase):
     """از ساختار تأییدشده تا محتوای منتشرشده."""
     TREE = """| keyword | page_title | section | target_url | parent_url | wave |
@@ -1940,6 +1981,90 @@ Slug: tent
         self.assertEqual(rollout.build_attribute("site", "جنس"), {"created": False, "added": 0})
         self.assertFalse(FakeWordpress.attributes[0]["has_archives"])
 
+    def test_child_waits_for_its_parent_and_first_wave_is_enough(self):
+        self.link()
+        structure.approve("site")
+        cid, rows = self.ids["چادر دو نفره"], {r["title"]: r for r in rollout.plan("site")["rows"]}
+        content.take("site", cid, self.text(title="چادر دو نفره سبک"))
+        content.approve("site", [cid])
+        self.refuse("زیر «چادر» است", content.publish, "site", cid)  # وگرنه زیردسته در ریشهٔ سایت می‌نشست
+        self.assertFalse(any(r["kind"] == "product_cat" and r["name"] == "چادر دو نفره" for r in FakeWordpress.items.values()))
+        self.assertFalse(rollout.progress("site")["done"])
+        for name in ("چادر", "چادر دو نفره", "کیسه خواب", "درباره ما"):
+            rollout.build("site", rows[name]["key"])
+        state = rollout.progress("site")
+        self.assertEqual((state["done"], state["made"], state["total"], state["next_wave"]), (True, 4, 5, 2))
+        self.assertIn("1 صفحه برای موج‌های بعد", next(s["state"] for s in intake.workflow("site")["steps"] if s["id"] == "site"))
+        content.publish("site", cid)
+
+    def custom(self):
+        CustomSite.reset()
+        server, url = serve(CustomSite)
+        path = ws.project_dir("site") / "project.json"
+        ws.write_text(path, json.dumps({**json.loads(path.read_text("utf-8")), "site_url": url + "/"}))
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+        public = mock.patch.object(kw, "_check_public", lambda project, target: None if kw._own_url(project, target) else self.fail(target))
+        public.start()
+        self.addCleanup(public.stop)
+        structure.approve("site")
+        return url
+
+    def test_site_built_by_a_developer_is_checked_from_outside(self):
+        url = self.custom()
+        self.refuse("از ابتدا", rollout.check, "site", ["/tent/"])
+        keys = rollout.survey("site")["keys"]
+        seen = {}
+        for n in range(0, len(keys), rollout.BATCH):
+            seen.update(rollout.check("site", keys[n:n + rollout.BATCH])["seen"])
+        self.assertEqual(seen, {"/": "ok", "/tent/": "ok", "/tent/two/": "ok", "/alp/": "missing", "/sleeping-bag/": "missing", "/rent/": "missing", "/tent-guide/": "missing", "/about/": "moved"})
+        self.assertEqual({m for m, _ in CustomSite.seen}, {"GET"})
+        data = rollout.view("site")
+        pages = {r["title"]: r for r in data["pages"]}
+        self.assertEqual(pages["چادر دو نفره"]["seen"]["notes"], ["noindex دارد و در گوگل نمی‌آید", "H1 ندارد"])
+        self.assertEqual((pages["چادر"]["there"], pages["چادر"]["seen"]["notes"]), (True, []))
+        self.assertIn("صفحهٔ اصلی", pages["اجاره"]["seen"]["notes"][0])
+        self.assertTrue(pages["درباره ما"]["seen"]["to"].endswith("/company/about/"))
+        # همان صفحه با آدرس دیگر در نقشهٔ سایت هست؛ پیشنهاد می‌شود و خودکار چیزی عوض نمی‌شود
+        self.assertEqual((pages["کیسه خواب"]["like"], pages["چادر آلپ"]["like"]), (url + "/shop/کیسه-خواب/", ""))
+        self.assertEqual((data["probe"]["always"], data["probe"]["closed"], data["probe"]["more"]), (None, False, 0))
+        self.assertNotIn("robots", data["probe"])
+        self.assertEqual((data["progress"]["made"], data["progress"]["done"]), (2, False))
+        self.refuse("از همین سایت", rollout.same, "site", "/sleeping-bag/", "https://other.example/x/")
+        self.refuse("صفحهٔ دیگری", rollout.same, "site", "/sleeping-bag/", "/tent/")
+        rollout.same("site", "/sleeping-bag/", pages["کیسه خواب"]["like"])
+        rollout.same("site", "/about/", pages["درباره ما"]["seen"]["to"])
+        self.assertTrue(rollout.progress("site")["done"])  # موج ۱ کامل است
+        self.assertIn("/shop/", urllib.parse.unquote(next(c for c in kw.view("site")["clusters"] if c["name"] == "کیسه خواب")["target_url"]))
+        # صفحه‌ای که از سایت برداشته شود دیگر «هست» نیست
+        del CustomSite.pages["/tent/"]
+        rollout.check("site", ["/tent/"])
+        self.assertFalse(rollout.progress("site")["done"])
+
+    def test_site_that_answers_everything_or_refuses(self):
+        self.custom()
+        CustomSite.soft = True
+        rollout.survey("site")
+        self.assertEqual(rollout.check("site", ["/alp/", "/tent/"])["seen"], {"/alp/": "missing", "/tent/": "ok"})
+        self.assertTrue(rollout.view("site")["probe"]["always"])
+        CustomSite.wall = True
+        self.refuse("فایروال", rollout.survey, "site")
+
+    def test_platform_from_opening_answers_and_developer_file(self):
+        self.assertEqual(rollout.platform("site"), "")
+        intake.answer("site", {"platform": "اختصاصی با لاراول", "site_state": "تازه راه افتاده"})
+        data = rollout.view("site")
+        self.assertEqual((data["platform"], data["said"], data["answers"]["slugs"]), ("custom", True, "latin"))
+        rollout.answer("site", {"platform": "wordpress"})
+        self.assertEqual((rollout.view("site")["platform"], rollout.view("site")["said"]), ("wordpress", False))
+        pages, *_, rules = rollout.sheets("site")
+        self.assertEqual([r[2] for r in pages["rows"]][:3], ["صفحهٔ اصلی", "چادر", "چادر دو نفره"])
+        two = next(r for r in pages["rows"] if r[2] == "چادر دو نفره")
+        self.assertEqual((two[4], two[5]), ("چادر", "صفحهٔ اصلی ‹ چادر ‹ چادر دو نفره"))
+        self.assertTrue(two[3].startswith("http"))
+        self.assertGreater(len(rules["rows"]), 8)
+        with zipfile.ZipFile(io.BytesIO(content.handover("site"))) as pack:  # پیش از نوشتن متن هم فهرست کار آماده است
+            self.assertIn("site-pages.xlsx", pack.namelist())
+
     def test_answer_is_read_cleaned_and_held_until_approved(self):
         item = content.parse("بفرمایید:\n\n```markdown\n" + self.text(body="\nگارانتی [تکمیل شود: مدت] است.") + "```\nموفق باشید")
         self.assertEqual((item["title"], item["h1"], item["slug"], [i["name"] for i in item["images"]]), ("خرید چادر کوه", "چادر کوه", "tent", ["tent-photo"]))
@@ -1978,7 +2103,7 @@ Slug: tent
         content.approve("site", [cid])
         self.refuse("تصویر پیدا نشد", content.media, "site", "../project.json")
         with zipfile.ZipFile(io.BytesIO(content.handover("site"))) as pack:
-            self.assertEqual(sorted(n.split("/")[0] for n in pack.namelist()), ["images", "pages", "pages.csv"])
+            self.assertEqual(sorted(n.split("/")[0] for n in pack.namelist()), ["images", "pages", "pages.csv", "site-pages.xlsx"])
             page = pack.read(next(n for n in pack.namelist() if n.startswith("pages/"))).decode()
         self.assertIn(f'<img src="../images/{file}" alt="چادر کوه نارنجی">', page)
         self.assertNotIn("javascript:", page)
@@ -2095,7 +2220,7 @@ Slug: tent
         status, _, headers = ask("admin", f"{back}&user_login=mina&password={urllib.parse.quote(FakeWordpress.PASSWORD)}")
         self.assertEqual((status, headers["Location"]), (303, "/#/site/site"))
         self.assertEqual([bool((json.loads(ask("admin", "/api/projects/site/site")[1])["login"] or {}).get("ok")) for _ in range(2)], [True, False])
-        for path, name in (("/api/helper.zip", b"PK"), ("/api/projects/site/calendar.xlsx", b"PK"), ("/api/projects/site/handover.zip", b"PK")):
+        for path, name in (("/api/helper.zip", b"PK"), ("/api/projects/site/calendar.xlsx", b"PK"), ("/api/projects/site/pages.xlsx", b"PK"), ("/api/projects/site/handover.zip", b"PK")):
             status, data, headers = ask("editor", path)
             self.assertEqual((status, data[:2]), (200, name))
             self.assertIn("attachment", headers["Content-Disposition"])

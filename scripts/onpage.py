@@ -161,12 +161,27 @@ def parse(html: str, url: str) -> dict:
             "links": len(inside), "schema": sorted(set(page.schema)), "hreflang": sorted(set(page.hreflang))}
 
 
+REFUSED = (401, 403, 406, 418, 429, 503)
+
+
+def is_robot_check(html: str) -> bool:
+    return len(html) < 20_000 and bool(re.search(r"cf-chl|challenge-platform|captcha|arvancloud.{0,200}(cookie|challenge)", html[:20_000], re.I | re.S))
+
+
+def decode(body: bytes, kind: str) -> str:
+    charset = re.search(r"charset=[\"']?([\w-]+)", kind + " " + body[:2048].decode("latin-1"))
+    try:
+        return body.decode(charset[1] if charset else "utf-8", "replace")
+    except LookupError:
+        return body.decode("utf-8", "replace")
+
+
 def read(project: dict, url: str) -> dict:
     """محتوای زندهٔ صفحه. خطای فایروال با راه جایگزین گفته می‌شود."""
     try:
         body, headers, final = kw.download(project, url, MAX_HTML)
     except urllib.error.HTTPError as exc:
-        if exc.code in (401, 403, 406, 418, 429, 503):
+        if exc.code in REFUSED:
             raise ws.WorkspaceError(f"فایروال سایت درخواست این سرور را رد کرد (کد {exc.code}). کد صفحه را از مرورگر خودتان بچسبانید.") from None
         raise ws.WorkspaceError(f"صفحه با کد {exc.code} پاسخ داد.") from None
     except (OSError, EOFError, ValueError):
@@ -174,12 +189,8 @@ def read(project: dict, url: str) -> dict:
     kind = headers.get("Content-Type", "")
     if "html" not in kind:
         raise ws.WorkspaceError("این آدرس یک صفحهٔ HTML نیست.")
-    charset = re.search(r"charset=[\"']?([\w-]+)", kind + " " + body[:2048].decode("latin-1"))
-    try:
-        html = body.decode(charset[1] if charset else "utf-8", "replace")
-    except LookupError:
-        html = body.decode("utf-8", "replace")
-    if len(html) < 20_000 and re.search(r"cf-chl|challenge-platform|captcha|arvancloud.{0,200}(cookie|challenge)", html[:20_000], re.I | re.S):
+    html = decode(body, kind)
+    if is_robot_check(html):
         raise ws.WorkspaceError("سایت به‌جای صفحه، صفحهٔ بررسی ربات داد. کد صفحه را از مرورگر خودتان بچسبانید.")
     data = parse(html, final)
     data["robots"] += " " + headers.get("X-Robots-Tag", "").lower()

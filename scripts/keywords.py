@@ -573,10 +573,13 @@ def download(project: dict, url: str, limit: int = MAX_DOWNLOAD) -> tuple[bytes,
     return body, headers, final
 
 
-def read_sitemap(slug: str, url: str = "") -> dict:
-    project = ws.load_project(slug)
-    base = f"https://{_domain(project)}/" if project["site_url"].startswith("sc-domain:") else project["site_url"]
-    queue = [url.strip()] if url.strip() else [urljoin(base, n) for n in ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml")]
+def home_url(project: dict) -> str:
+    return f"https://{_domain(project)}/" if project["site_url"].startswith("sc-domain:") else project["site_url"]
+
+
+def sitemap_urls(project: dict, url: str = "") -> tuple[list[str], int]:
+    """(آدرس صفحه‌ها، تعداد نقشه‌هایی که باز نشد)؛ چیزی ذخیره نمی‌کند."""
+    queue = [url.strip()] if url.strip() else [urljoin(home_url(project), n) for n in ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml")]
     guessing, seen, pages, failed, last, blocked = not url.strip(), set(), [], 0, "", False
     while queue and len(seen) < 40 and len(pages) < MAX_PAGES:
         current = queue.pop(0)
@@ -601,7 +604,12 @@ def read_sitemap(slug: str, url: str = "") -> dict:
         raise ws.WorkspaceError("فایروال سایت درخواست این سرور را رد کرد. «گرفتن از سرچ کنسول» را بزنید، یا sitemap را در مرورگر خودتان باز کنید و محتوایش را پایین همین بخش بچسبانید.")
     if not pages:
         raise ws.WorkspaceError(f"در نقشهٔ سایت صفحه‌ای پیدا نشد{f' ({last})' if last else ''}. آدرس دقیق را بنویسید یا محتوای sitemap را پایین همین بخش بچسبانید.")
-    return {"found": len(pages), "added": add_pages(slug, pages), "failed": 0 if guessing else failed}
+    return pages, 0 if guessing else failed
+
+
+def read_sitemap(slug: str, url: str = "") -> dict:
+    pages, failed = sitemap_urls(ws.load_project(slug), url)
+    return {"found": len(pages), "added": add_pages(slug, pages), "failed": failed}
 
 
 # ---------- نما ----------

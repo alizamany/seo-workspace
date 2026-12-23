@@ -129,7 +129,14 @@ def _save(user: dict, args: dict) -> str:
 CALLS = {"list_projects": _list, "project_status": _status, "get_task": _task, "save_answer": _save}
 
 
-def handle(message: dict, user: dict) -> dict | None:
+def about(base: str) -> dict:
+    """نام و لوگوی کانکتور برای برنامه‌ای که آن را نشان می‌دهد (Implementation در MCP)."""
+    icon = lambda name, mime, size: {"src": f"{base}/icons/{name}", "mimeType": mime, "sizes": [size]}
+    return {"name": "seo-workspace", "title": "SEO Workspace", "version": "1.0.0",
+            **({"websiteUrl": base, "icons": [icon("connector.svg", "image/svg+xml", "any"), icon("connector-128.png", "image/png", "128x128"), icon("connector-512.png", "image/png", "512x512")]} if base else {})}
+
+
+def handle(message: dict, user: dict, base: str = "") -> dict | None:
     """یک پیام JSON-RPC. برای notification چیزی برنمی‌گرداند."""
     method, key, params = message.get("method"), message.get("id"), message.get("params")
     params = params if isinstance(params, dict) else {}
@@ -138,7 +145,7 @@ def handle(message: dict, user: dict) -> dict | None:
     reply = {"jsonrpc": "2.0", "id": key}
     if method == "initialize":
         asked = params.get("protocolVersion")
-        return {**reply, "result": {"protocolVersion": asked if asked in VERSIONS else VERSIONS[0], "capabilities": {"tools": {}}, "serverInfo": {"name": "seo-workspace", "version": "1.0.0"}, "instructions": GUIDE}}
+        return {**reply, "result": {"protocolVersion": asked if asked in VERSIONS else VERSIONS[0], "capabilities": {"tools": {}}, "serverInfo": about(base), "instructions": GUIDE}}
     if method == "ping":
         return {**reply, "result": {}}
     if method == "tools/list":

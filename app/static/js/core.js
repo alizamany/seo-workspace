@@ -51,6 +51,8 @@ export const SVG = (tag, props = {}, ...children) => {
 const fa = (digits) => new Intl.NumberFormat('fa-IR', { maximumFractionDigits: digits });
 export const num = (v, digits = 1) => (v === null || v === undefined ? '–' : fa(digits).format(v));
 export const signed = (v, suffix = '') => (v === null || v === undefined ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${num(Math.abs(v))}${suffix}`);
+/** نشان برنامه یا کانکتور؛ نامش کنارش نوشته می‌شود، پس برای صفحه‌خوان تزئینی است. */
+export const logo = (name = 'app', size = 28) => el('img', { cls: 'logo', src: `/icons/${name}.svg`, width: size, height: size, alt: '' });
 /** رقم‌های وسط متن فارسی می‌شوند، نه رقم‌های داخل آدرس و تاریخ. */
 export const digits = (text) => text.replace(/(?<![\w/.-])\d+(\.\d+)?(?![\w/-])/g, (n) => num(+n, 2));
 export const day = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('fa-IR-u-ca-gregory', { day: 'numeric', month: 'long' });

@@ -1,4 +1,4 @@
-import { SVG, api, app, el, go, link as address } from './core.js';
+import { SVG, api, app, el, go, link as address, logo } from './core.js';
 import { account, firstSetup, join, signIn, users } from './account.js';
 import { actions } from './actions.js';
 import { consent } from './connect.js';
@@ -66,7 +66,7 @@ function drawSide() {
   const link = (key, title, ...more) => el('a', { cls: 'act', href: `#/${key}`, 'aria-current': slug === key ? 'page' : null }, icon(key), el('span', {}, title, ...more));
   const menu = el('button', { cls: 'btn menu', 'aria-expanded': 'false', onclick: () => menu.setAttribute('aria-expanded', String(side.classList.toggle('open'))) }, 'پروژه‌ها');
   side.classList.remove('open');
-  side.replaceChildren(el('div', { cls: 'brand' }, 'SEO Workspace', menu), el('div', { cls: 'drawer' }, link('home', 'همهٔ پروژه‌ها'), allowed('admin') && link('new', 'پروژهٔ تازه'),
+  side.replaceChildren(el('div', { cls: 'brand' }, el('a', { href: '#/home', 'aria-label': 'SEO Workspace، همهٔ پروژه‌ها' }, logo(), 'SEO Workspace'), menu), el('div', { cls: 'drawer' }, link('home', 'همهٔ پروژه‌ها'), allowed('admin') && link('new', 'پروژهٔ تازه'),
     el('nav', { 'aria-label': 'پروژه‌ها' }, el('h2', {}, 'پروژه‌ها'), state.projects.map((p) => [
       el('a', { cls: 'proj', href: `#/${p.slug}/${home(p)}`, 'aria-current': p.slug === slug ? 'true' : null }, p.name, el('small', {}, p.site_url.replace(/^(sc-domain:|https?:\/\/)/, '').replace(/\/$/, ''))),
       p.slug === slug && el('div', { cls: 'sections' }, sections(p, tab, params))])),

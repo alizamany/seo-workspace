@@ -1,42 +1,62 @@
+import { pagesPanel } from './build.js';
 import { ago, api, busy, el, field, go, num, toast } from './core.js';
 import { chooser } from './models.js';
 
 const WP = ['woocommerce', 'wordpress'];
 const ROLES = { administrator: 'مدیر کل', shop_manager: 'مدیر فروشگاه', editor: 'ویرایشگر', author: 'نویسنده' };
 const SEO = { yoast: 'Yoast', rankmath: 'Rank Math' };
-const path = (url) => el('bdi', { cls: 'url small' }, url.replace(/^https?:\/\/[^/]+/, '') || '/');
 
-/** پیاده‌سازی ساختار: چند پرسش، وصل کردن سایت، پیش‌نمایش و ساخت با تأیید. */
-export async function site({ root, project, state, params }) {
+/** پیاده‌سازی ساختار: چند پرسش، وصل کردن سایت یا سپردن به برنامه‌نویس، و ساخت یا بررسی صفحه‌ها. */
+export async function site({ root, project, state, params, carry }) {
   const { slug } = project;
   const data = await api('GET', `/api/projects/${slug}/site`);
   const act = (action, body) => api('POST', `/api/projects/${slug}/site/${action}`, body);
-  const again = async () => { const y = scrollY; await site({ root, project, state, params }); scrollTo(0, y); };
+  const again = async (next) => { const y = scrollY; await site({ root, project, state, params, carry: next }); scrollTo(0, y); };
   const does = (work, message) => busy(async () => { const r = await work(); if (r === false) return; if (message) toast(typeof message === 'function' ? message(r) : message); await again(); });
-  const ask = (playbook) => () => go(slug, 'pack', { playbook, step: params.step || (project.mode === 'new' && 'site') });
+  const ask = (playbook) => async () => { await keep(); go(slug, 'pack', { playbook, step: params.step || (project.mode === 'new' && 'site') }); };
   const admin = state.user.role === 'admin', wordpress = WP.includes(data.platform), info = data.site;
   if (data.login) toast(data.login.message);
 
   // ---------- پرسش‌ها ----------
   const building = project.mode === 'new';
   const asked = data.questions.filter((q) => (building || q.id === 'platform') && !(q.id === 'platform' && info));
+  const chosen = (q) => q.options[data.answers[q.id]];
   const question = (q) => el('div', { cls: 'question' }, el('h3', {}, q.title), q.why && el('p', { cls: 'muted small' }, q.why),
-    el('div', { cls: 'pills' }, Object.entries(q.options).map(([key, title]) => el('button', { cls: 'pick', 'aria-pressed': String(data.answers[q.id] === key), onclick: does(() => act('answer', { [q.id]: key })) }, title, q.best === key && el('span', {}, 'پیشنهاد ما')))),
-    q.id === 'slugs' && data.odd_slugs > 0 && el('div', { cls: 'follow' }, el('p', {}, `${num(data.odd_slugs)} صفحهٔ ساخته‌نشده هنوز اسلاگ ${data.answers.slugs === 'latin' ? 'فارسی' : 'انگلیسی'} دارد. مدل فقط اسلاگ‌ها را عوض می‌کند و درخت همان می‌ماند.`), chooser('یک‌دست کردن', ask('site-slugs'))));
-  const answers = asked.length > 0 && el('section', { cls: 'panel' }, el('h2', {}, info ? 'انتخاب‌های شما' : 'چند پرسش پیش از ساخت'), asked.map(question));
+    el('div', { cls: 'pills' }, Object.entries(q.options).map(([key, title]) => el('button', { cls: 'pick', 'aria-pressed': String(data.answers[q.id] === key), onclick: does(async () => { await keep(); await act('answer', { [q.id]: key }); }) }, title, q.best === key && el('span', {}, 'پیشنهاد ما')))));
+  // پرسش‌های جواب‌داده‌شده در یک خط جمع می‌شوند تا کار اصلی صفحه بالا بیاید
+  const settled = asked.length > 0 && asked.every(chosen);
+  const answers = asked.length > 0 && (settled
+    ? el('details', { cls: 'panel chosen' }, el('summary', {}, el('strong', {}, 'انتخاب‌های شما'), ` ${asked.map((q) => `${q.short}: ${chosen(q)}`).join('، ')}`, data.said ? el('span', { cls: 'muted small' }, ' از پرسش‌های شروع پروژه') : '', ' ', el('span', { cls: 'link small' }, 'تغییر')), asked.map(question))
+    : el('section', { cls: 'panel' }, el('h2', {}, 'چند پرسش پیش از ساخت'), asked.map(question)));
 
   // ---------- ویژگی‌های محصول ----------
-  const lines = data.attributes.map((a) => ({ name: el('input', { value: a.name, 'aria-label': 'نام ویژگی' }), slug: el('input', { value: a.slug, dir: 'ltr', 'aria-label': 'اسلاگ' }), values: el('input', { value: a.values.join('، '), 'aria-label': 'مقدارها' }), for: a.for, id: a.id }));
-  const rows = el('tbody');
-  const drawRows = () => rows.replaceChildren(...lines.map((l) => el('tr', {}, el('td', {}, l.name), el('td', {}, l.slug), el('td', {}, l.values, l.for && el('div', { cls: 'muted small' }, `برای ${l.for}`)),
-    el('td', { cls: 'small' }, l.id ? el('span', { cls: 'up' }, 'در سایت') : el('button', { cls: 'link', onclick: () => { lines.splice(lines.indexOf(l), 1); drawRows(); } }, 'برداشتن')))));
+  const wants = building && data.platform === 'woocommerce' && data.answers.attributes === 'yes';
+  let stored = data.attributes, dirty = false, saving = null;
+  const status = el('span', { cls: 'muted small', 'aria-live': 'polite' });
+  /** هر تغییر خودش ذخیره می‌شود تا با رفتن به مدل یا پیش‌نمایش چیزی گم نشود. */
+  const keep = async () => {
+    await saving;
+    if (!dirty) return;
+    dirty = false;
+    const items = lines.map((l) => ({ name: l.name.value, slug: l.slug.value, values: l.values.value, for: l.for || '' })).filter((i) => i.name.trim());
+    saving = act('attributes', { items }).then(() => { stored = items.map((i) => ({ ...i, id: stored.find((s) => s.name === i.name)?.id })); status.textContent = `${num(items.length)} ویژگی ذخیره شد.`; }, (error) => { dirty = true; toast(error.message); });
+    await saving;
+  };
+  const line = (a = { name: '', slug: '', values: [] }) => {
+    const input = (value, label, more) => el('input', { value, 'aria-label': label, oninput: () => { dirty = true; }, onchange: keep, ...more });
+    return { name: input(a.name, 'نام ویژگی'), slug: input(a.slug, 'اسلاگ', { dir: 'ltr' }), values: input(a.values.join('، '), 'مقدارها', { placeholder: 'مقدارها با «،» جدا شوند' }), for: a.for, id: a.id };
+  };
+  const lines = data.attributes.map(line), rows = el('tbody'), grid = el('div', { cls: 'table map attrs' }, el('table', {}, el('thead', {}, el('tr', {}, ['ویژگی', 'اسلاگ انگلیسی', 'مقدارها', ''].map((h) => el('th', { scope: 'col' }, h)))), rows));
+  const drawRows = () => {
+    grid.hidden = !lines.length;
+    rows.replaceChildren(...lines.map((l) => el('tr', {}, el('td', {}, l.name), el('td', {}, l.slug), el('td', {}, l.values, l.for && el('div', { cls: 'muted small' }, `برای ${l.for}`)),
+      el('td', { cls: 'small' }, l.id ? el('span', { cls: 'up' }, 'در سایت') : el('button', { cls: 'link', onclick: () => { lines.splice(lines.indexOf(l), 1); dirty = true; drawRows(); keep(); } }, 'برداشتن')))));
+  };
   drawRows();
-  const attributes = building && data.platform === 'woocommerce' && data.answers.attributes === 'yes' && el('section', { cls: 'panel' }, el('header', {}, el('div', {}, el('h2', {}, 'ویژگی‌های محصول'),
-    el('p', { cls: 'muted small' }, 'مقدارها را با «،» جدا کنید. این‌ها همراه ساختار ساخته می‌شوند و بعد هنگام ثبت محصول انتخابشان می‌کنید.'))),
-  lines.length > 0 && el('div', { cls: 'table map attrs' }, el('table', {}, el('thead', {}, el('tr', {}, ['ویژگی', 'اسلاگ انگلیسی', 'مقدارها', ''].map((h) => el('th', { scope: 'col' }, h)))), rows)),
+  const attributes = wants && el('section', { cls: 'panel' }, el('header', {}, el('div', {}, el('h2', {}, 'ویژگی‌های محصول'),
+    el('p', { cls: 'muted small' }, 'برای فیلتر و مقایسهٔ محصول. همراه صفحه‌ها در سایت ساخته می‌شوند و بعد هنگام ثبت محصول انتخابشان می‌کنید.'))), grid,
   el('div', { cls: 'row', style: 'margin-top:.8rem' }, chooser(lines.length ? 'تکمیل' : 'پیشنهاد', ask('site-attributes')),
-    el('button', { cls: 'btn', onclick: () => { if (!lines.length) return act('attributes', { items: [{ name: 'ویژگی تازه' }] }).then(again); lines.push({ name: el('input'), slug: el('input', { dir: 'ltr' }), values: el('input') }); drawRows(); return null; } }, 'افزودن دستی'),
-    lines.length > 0 && el('button', { cls: 'btn main', onclick: does(() => act('attributes', { items: lines.map((l) => ({ name: l.name.value, slug: l.slug.value, values: l.values.value, for: l.for || '' })) }), (r) => `${num(r.count)} ویژگی ذخیره شد.`) }, 'ذخیرهٔ ویژگی‌ها')));
+    el('button', { cls: 'btn', onclick: () => { lines.push(line()); drawRows(); lines.at(-1).name.focus(); } }, 'افزودن دستی'), status));
 
   // ---------- اتصال وردپرس ----------
   const connection = () => {
@@ -67,69 +87,19 @@ export async function site({ root, project, state, params }) {
         el('div', {}, el('button', { cls: 'btn', onclick: does(() => act('connect', { url: url.value, user: user.value, password: pass.value }), 'سایت وصل شد.') }, 'آزمایش و اتصال')))));
   };
 
-  // ---------- پیش‌نمایش و ساخت ----------
-  const zone = el('div', { 'aria-live': 'polite' });
-  const blocked = !data.approved && 'اول ساختار سایت را تأیید کنید؛ چیزی که ساخته می‌شود همان درخت تأییدشده است.';
-  const TAG = { create: ['ساخته می‌شود', 'mid'], exists: ['در سایت هست', ''], later: ['همراه محتوایش', ''], skip: ['', ''] };
-  const openAt = (r) => (r.kind === 'product_cat' ? 'فوراً دیده می‌شود' : 'پیش‌نویس');
-  async function preview() {
-    const plan = await act('plan');
-    const fresh = plan.rows.filter((r) => r.action === 'create'), traits = data.answers.attributes === 'yes' ? data.attributes.filter((a) => !a.id) : [];
-    const cats = fresh.filter((r) => r.kind === 'product_cat').length, drafts = fresh.length - cats;
-    const says = [cats && `${num(cats)} دستهٔ محصول که همان لحظه در سایت باز می‌شوند (وردپرس برای دسته پیش‌نویس ندارد)`, drafts && `${num(drafts)} برگهٔ پیش‌نویس که فقط در پیشخوان دیده می‌شوند`, traits.length && `${num(traits.length)} ویژگی محصول`].filter(Boolean);
-    const cells = new Map();
-    const table = el('div', { cls: 'table map pages-tree' }, el('table', {}, el('thead', {}, el('tr', {}, ['صفحه', 'آدرس در سایت', 'در وردپرس', 'نتیجه'].map((h) => el('th', { scope: 'col' }, h)))),
-      el('tbody', {}, plan.rows.map((r) => {
-        const [text, level] = TAG[r.action], cell = el('td', {}, text && el('span', { cls: `tag ${level}` }, text), r.action === 'create' && el('div', { cls: 'muted small' }, openAt(r)));
-        cells.set(r.key, cell);
-        return el('tr', { cls: r.action === 'skip' ? 'dim' : null }, el('td', { cls: 'leaf', style: `--d:${r.depth}` }, el('div', {}, r.title, r.note && el('div', { cls: 'muted small' }, r.note))), el('td', { cls: 'goal' }, path(r.url)), el('td', {}, r.type), cell);
-      }))));
-    const total = fresh.length + traits.length;
-    const bar = el('i', { style: 'width:0' }), said = el('p', { cls: 'small' }), problems = el('ul', { cls: 'decide' });
-    let stop = false;
-    const start = el('button', { cls: 'btn main', onclick: async () => {
-      if (!confirm(`این‌ها در سایت ساخته شوند؟\n\n${says.map((t) => `• ${t}`).join('\n')}\n\nچیزی حذف یا بازنویسی نمی‌شود.`)) return;
-      start.replaceWith(el('button', { cls: 'btn', onclick: (e) => { stop = true; e.currentTarget.disabled = true; } }, 'توقف'));
-      let done = 0;
-      const failed = new Set(), jobs = [...fresh.map((r) => ({ name: r.title, key: r.key, up: r.after, run: () => act('build', { key: r.key }) })), ...traits.map((a) => ({ name: `ویژگی ${a.name}`, run: () => act('attribute', { name: a.name }) }))];
-      for (const job of jobs) {
-        if (stop) break;
-        said.textContent = `${num(done + 1)} از ${num(total)}: ${job.name}`;
-        try {
-          if (job.up && failed.has(job.up)) throw new Error('والدش ساخته نشد.');
-          await job.run();
-          cells.get(job.key)?.replaceChildren(el('span', { cls: 'up' }, '✓ ساخته شد'));
-        } catch (error) {
-          failed.add(job.key);
-          cells.get(job.key)?.replaceChildren(el('span', { cls: 'down' }, 'انجام نشد'));
-          problems.append(el('li', {}, el('p', {}, `«${job.name}»: ${error.message}`)));
-        }
-        done += 1;
-        bar.style.width = `${(done / total) * 100}%`;
-      }
-      const good = done - problems.children.length;
-      toast(problems.children.length ? `${num(good)} مورد ساخته شد و ${num(problems.children.length)} مورد نه.` : stop ? `متوقف شد؛ ${num(good)} مورد ساخته شد.` : 'همهٔ صفحه‌ها ساخته شدند.');
-      if (problems.children.length) { said.textContent = `${num(good)} مورد ساخته شد. بقیه را بعد از رفع مشکل دوباره پیش‌نمایش بگیرید و بسازید.`; return; }
-      await again();
-    } }, `تأیید و ساخت ${num(total)} مورد`);
-    implement.hidden = true;
-    zone.replaceChildren(el('section', { cls: 'panel' }, el('header', {}, el('div', {}, el('h2', {}, total ? 'این ساختار در سایت پیاده شود؟' : 'همهٔ دسته‌ها و صفحه‌ها در سایت هستند'),
-      total ? el('ul', { cls: 'plain' }, says.map((t) => el('li', {}, t))) : el('p', { cls: 'muted small' }, 'چیزی برای ساختن نمانده است.'), plan.later > 0 && el('p', { cls: 'muted small' }, `${num(plan.later)} مقاله و محصول وقتی محتوایشان آماده شد ساخته می‌شوند، تا صفحهٔ خالی در سایت نماند.`)),
-    el('div', { cls: 'row' }, el('button', { cls: 'link small', onclick: busy(preview) }, 'پیش‌نمایش دوباره'), total > 0 && start)), total > 0 && [el('div', { cls: 'progress' }, bar), said, problems], table));
-  }
+  // ---------- صفحه‌ها ----------
+  const finished = data.progress.done;
+  const pages = building && data.pages.length > 0 && pagesPanel({ slug, data, act, does, again, ask, builds: Boolean(info && admin), keep, carry, traits: () => (wants ? stored.filter((a) => !a.id) : []) });
 
-  const made = data.progress, finished = made.done;
-  const implement = building && info && admin && el('section', { cls: `panel${finished || blocked ? '' : ' spot'}` }, el('div', {}, el('h2', {}, finished ? 'ساختار در سایت پیاده شده است' : 'می‌خواهید این ساختار در سایت شما پیاده شود؟'),
-    el('p', { cls: 'small' }, blocked || (finished ? `${num(made.made)} دسته و صفحه در سایت هست. اگر درخت را عوض کردید، دوباره پیش‌نمایش بگیرید.` : 'اول پیش‌نمایش را می‌بینید: چه چیزی، با چه آدرسی و زیر کدام دسته ساخته می‌شود. تا تأیید نکنید چیزی در سایت عوض نمی‌شود.'))),
-  blocked ? el('button', { cls: 'btn main', onclick: () => go(slug, 'structure', { step: 'structure' }) }, 'رفتن به ساختار سایت') : el('button', { cls: `btn${finished ? '' : ' main'}`, onclick: busy(preview) }, 'دیدن پیش‌نمایش'));
-
-  // ---------- سایتی که ابزار به آن دسترسی ندارد ----------
-  const hand = (title) => el('section', { cls: 'panel' }, el('h2', {}, title), el('p', { style: 'margin:.3rem 0 .8rem' }, 'دستور کار کامل با درخت سایت، آدرس‌ها، ویژگی‌ها و متن‌های تأییدشده آماده می‌شود. آن را به Claude، GPT یا Antigravity بدهید که به کد یا پنل سایت دسترسی دارد، یا مستقیم به برنامه‌نویس. مدل اول نقشهٔ کار را نشان می‌دهد و پیش از تأیید شما چیزی نمی‌سازد.'),
-    el('div', { cls: 'row' }, chooser('سپردن اجرا', ask('site-build')), el('a', { cls: 'btn', href: `/api/projects/${slug}/handover.zip` }, 'دانلود محتوای تأییدشده (ZIP)')),
-    building && data.approved && !wordpress && el('div', { cls: 'row', style: 'margin-top:1rem' }, data.confirmed ? [el('span', { cls: 'up' }, '✓ گفته‌اید ساختار در سایت ساخته شده است.'), el('button', { cls: 'link small', onclick: does(() => act('confirm', { on: false })) }, 'هنوز نه')]
-      : el('button', { cls: 'btn', onclick: does(() => act('confirm', { on: true }), 'ثبت شد.') }, 'ساختار در سایت ساخته شد')));
-  const outside = data.platform === 'none' ? el('section', { cls: 'panel' }, el('h2', {}, 'سایت هنوز بالا نیامده است'), el('p', {}, 'تقویم، بریف و محتوا را همین حالا جلو ببرید؛ سایت که آماده شد اینجا وصلش کنید تا همه‌چیز یکجا در آن گذاشته شود.'))
-    : data.platform && !wordpress ? hand('اجرا را به مدل یا برنامه‌نویس بسپارید') : wordpress && el('details', { cls: 'hand' }, el('summary', {}, 'بدون اتصال: سپردن اجرا به مدل یا برنامه‌نویس'), hand('اجرا بیرون از این ابزار'));
+  // ---------- سپردن اجرا به برنامه‌نویس یا مدل ----------
+  const hand = (title) => el('section', { cls: 'panel' }, el('h2', {}, title), el('div', { cls: 'two', style: 'margin-top:.7rem' },
+    el('div', {}, el('h3', {}, 'برنامه‌نویس یا طراح'), el('p', { cls: 'small', style: 'margin:.2rem 0 .7rem' }, 'فایل Excel همهٔ صفحه‌ها را به ترتیب ساخت دارد: نام در منو، آدرس، والد، مسیر، عبارت اصلی و چک‌لیست فنی سئو. ZIP همان فایل را با متن و تصویرهای تأییدشده دارد.'),
+      el('div', { cls: 'row' }, el('a', { cls: 'btn main', href: `/api/projects/${slug}/pages.xlsx` }, 'دانلود Excel'), el('a', { cls: 'btn', href: `/api/projects/${slug}/handover.zip` }, 'دانلود ZIP'))),
+    el('div', {}, el('h3', {}, 'مدلی که به سایت دسترسی دارد'), el('p', { cls: 'small', style: 'margin:.2rem 0 .7rem' }, 'اگر مدل به کد یا پنل سایت دسترسی دارد، دستور کار کامل را به آن بدهید. اول نقشهٔ کار را نشان می‌دهد و پیش از تأیید شما چیزی نمی‌سازد.'), chooser('سپردن اجرا', ask('site-build')))),
+  building && data.approved && !info && data.platform !== 'none' && (!finished || data.confirmed) && el('p', { cls: 'small', style: 'margin-top:1rem' }, data.confirmed ? [el('span', { cls: 'up' }, '✓ گفته‌اید ساختار در سایت ساخته شده است. '), el('button', { cls: 'link', onclick: does(() => act('confirm', { on: false })) }, 'هنوز نه')]
+    : ['ابزار نمی‌تواند سایت را باز کند؟ ', el('button', { cls: 'link', onclick: does(() => act('confirm', { on: true }), 'ثبت شد.') }, 'خودم دیدم، ساختار ساخته شده است')]));
+  const outside = data.platform === 'none' ? hand('فهرست کار برای طراح سایت') : data.platform && !wordpress ? hand('اجرا را به برنامه‌نویس یا مدل بسپارید')
+    : wordpress && el('details', { cls: 'hand' }, el('summary', {}, 'بدون اتصال: سپردن اجرا به برنامه‌نویس یا مدل'), hand('اجرا بیرون از این ابزار'));
 
   const after = building && finished && wordpress && el('section', { cls: 'panel' }, el('h2', {}, 'کارهایی که در خود وردپرس می‌ماند'), el('ul', { cls: 'todo plain' }, [
     'دسته‌ها و برگه‌های اصلی را در منو بگذارید: نمایش ← فهرست‌ها، به همان ترتیب درخت.',
@@ -137,5 +107,5 @@ export async function site({ root, project, state, params }) {
     'در افزونهٔ سئو breadcrumb را روشن کنید و ببینید نقشهٔ سایت، دستهٔ محصول و برگه‌ها را دارد.',
     'در افزونهٔ سئو صفحه‌های برچسب و فیلتر محصول را noindex بگذارید تا صفحهٔ کم‌محتوا ایندکس نشود.'].map((t) => el('li', {}, t))));
   const log = data.log.length > 0 && el('details', { cls: 'panel' }, el('summary', {}, 'کارهایی که ابزار در سایت انجام داده'), el('ul', { cls: 'plain small', style: 'margin-top:.6rem' }, data.log.map((l) => el('li', {}, /^https?:/.test(l.url) ? el('a', { href: l.url, target: '_blank', rel: 'noreferrer' }, l.text) : l.text, el('span', { cls: 'muted' }, ` ${ago(l.at)}`)))));
-  root.replaceChildren(...[implement && !blocked && implement, zone, answers, attributes, wordpress && connection(), implement && blocked && implement, outside, after, log].filter(Boolean));
+  root.replaceChildren(...[answers, wordpress ? connection() : outside, attributes, pages, after, wordpress && outside, log].filter(Boolean));
 }

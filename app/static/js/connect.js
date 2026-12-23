@@ -1,4 +1,4 @@
-import { api, busy, copy, el, num, toast } from './core.js';
+import { api, busy, copy, el, logo, num, toast } from './core.js';
 import { MODELS, model } from './models.js';
 
 const NAME = 'SEO Workspace';
@@ -37,8 +37,8 @@ export async function connectorCard(reload) {
       !config && el('div', {}, el('button', { cls: 'btn main', onclick: busy(async () => { const { token: fresh } = await api('POST', '/api/keys/add'); await reload(); await draw(fresh); }) }, 'ساخت کلید اتصال')),
     ] : [
       el('div', { cls: 'address' }, el('code', { dir: 'ltr' }, url), el('button', { cls: 'btn main', onclick: busy(async () => { await copy(url); toast('آدرس کپی شد.'); }) }, 'کپی آدرس')),
-      steps(STEPS[app].list()), el('p', { cls: 'muted small' }, STEPS[app].note)];
-    card.replaceChildren(...[el('h2', {}, 'کانکتور'),
+      steps(STEPS[app].list()), el('p', { cls: 'small' }, 'اگر برنامه لوگو خواست: ', el('a', { href: '/icons/connector-512.png', download: 'seo-workspace-connector.png' }, 'دانلود لوگوی کانکتور (PNG)')), el('p', { cls: 'muted small' }, STEPS[app].note)];
+    card.replaceChildren(...[el('div', { cls: 'titled' }, logo('connector', 40), el('h2', {}, 'کانکتور')),
       el('p', { cls: 'muted small' }, 'برنامه با اشتراک خودتان کار می‌کند: تسک را با دادهٔ پروژه می‌گیرد و جواب را همین‌جا ذخیره می‌کند، بدون کپی و چسباندن. هیچ مرحله‌ای را تأیید یا حذف نمی‌کند، سهمیه خرج نمی‌کند و چیزی را که تأیید کرده‌اید عوض نمی‌کند.'),
       seg, ...how,
       keys.length > 0 && el('div', { cls: 'keys' }, el('h3', {}, 'وصل با حساب شما'), el('ul', { cls: 'small' }, keys.map((k) => el('li', {}, el('strong', {}, k.app || 'کلید Antigravity'), `، از ${date(k.at)}${k.used ? `، آخرین استفاده ${date(k.used)}` : '، هنوز استفاده نشده'} `,
@@ -51,7 +51,7 @@ export async function connectorCard(reload) {
 
 /** صفحه‌ای که Claude، ChatGPT یا Gemini کاربر را برای گرفتن اجازه به آن می‌فرستد. */
 export async function consent({ root, state, params }) {
-  const say = (title, ...body) => root.replaceChildren(el('div', { cls: 'gate' }, el('div', { cls: 'panel form' }, el('h1', {}, title), body)));
+  const say = (title, ...body) => root.replaceChildren(el('div', { cls: 'gate' }, el('div', { cls: 'panel form' }, logo('connector', 52), el('h1', {}, title), body)));
   let ask;
   try { ask = await api('POST', '/api/connect/look', params); } catch (error) { return say('اتصال انجام نشد', el('p', {}, error.message), el('div', {}, el('a', { cls: 'btn', href: '#/home' }, 'رفتن به پروژه‌ها'))); }
   const answer = (action) => busy(async () => { const { url } = await api('POST', `/api/connect/${action}`, params); location.replace(url); });

@@ -626,9 +626,12 @@ def _when(slug: str, cid: str) -> str:
 
 
 def _parent(slug: str, url: str, kind: str) -> int:
+    """شناسهٔ والد در وردپرس. والدی که باید باشد و نیست خطا می‌دهد، وگرنه زیردسته بی‌صدا در ریشهٔ سایت ساخته می‌شود."""
     rows = {r["key"]: r for r in structure.view(slug)["rows"]}
     up = (rows.get(structure.path_key(url)) or {}).get("parent")
     built = rollout.load(slug)["built"].get(up) or {}
+    if not built and up and up != "/" and rollout.kind_of(rows[up]["section"], _shop(slug), rows[up]["extra"]) == kind:
+        raise ws.WorkspaceError(f"این صفحه زیر «{rows[up]['title']}» است و آن هنوز در سایت نیست. اول آن را در «ساخت در سایت» بسازید.")
     return built["id"] if built.get("type") == kind else 0
 
 
@@ -709,15 +712,14 @@ def mark(slug: str, cid: str, url: str = "") -> dict:
 # ---------- تحویل برای سایتی که ابزار به آن دسترسی ندارد ----------
 
 def handover(slug: str) -> bytes:
-    """ZIP محتوای تأییدشده: یک جدول، یک HTML برای هر صفحه، و تصویرها."""
+    """ZIP برای برنامه‌نویس: فهرست صفحه‌ها و چک‌لیست فنی، یک HTML برای هر متن تأییدشده، و تصویرها."""
     out, sheet = io.BytesIO(), io.StringIO()
     writer = csv.writer(sheet)
     writer.writerow(["file", "page_type", "url", "slug", "h1", "title_tag", "meta_description", "primary_keyword", "excerpt", "cover_image", "images"])
     clean = lambda v: re.sub(r"^([=+@]|-(?!\d))", r"'\1", str(v or ""))
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as pack:
         rows = [r for r in _items(slug) if r["item"] and r["item"].get("approved_at")]
-        if not rows:
-            raise ws.WorkspaceError("هنوز متنی تأیید نشده است.")
+        pack.writestr("site-pages.xlsx", rollout.excel(slug))
         for n, row in enumerate(rows, 1):
             item, primary = row["item"], _with_primary(slug, row)["primary"]
             shots = {i["name"]: i for i in item["images"] if i.get("file")}

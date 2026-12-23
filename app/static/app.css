@@ -15,6 +15,7 @@ bdi.url,.ltr{direction:ltr;unicode-bidi:isolate}
 /* ستون پروژه‌ها */
 #side{background:var(--side);padding:1.1rem .8rem;position:sticky;top:0;height:100vh;overflow:auto}
 #side .brand{font-weight:700;font-size:1.05rem;padding:0 .7rem 1rem;display:flex;justify-content:space-between;align-items:center}
+#side .brand a{display:flex;gap:.6rem;align-items:center;padding:0;border-radius:8px}#side .brand a:hover{background:none}.logo{display:block;flex:none}.titled{display:flex;gap:.8rem;align-items:center}
 #side .drawer{display:flex;flex-direction:column;min-height:calc(100% - 3rem)}
 #side nav{flex:1;margin:1rem 0}
 #side h2{font-size:.8rem;font-weight:500;color:var(--soft);padding:0 .7rem .3rem}
@@ -113,7 +114,7 @@ td:has(>.btn.tail){text-align:end}
 /* ورود و حساب */
 .me{display:flex;align-items:center;gap:.5rem;padding-inline-end:.7rem}.me a{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 body.out{display:block}body.out #side{display:none}body.out main{max-width:none!important}
-.gate{max-width:420px;margin:12vh auto 0}.gate .brand{font-weight:700;font-size:1.05rem;padding:0 .2rem .9rem}.gate h1{font-size:1.35rem}.gate .panel{padding:1.5rem 1.6rem}.gate .btn.main{padding:.5rem 1.1rem}
+.gate{max-width:420px;margin:12vh auto 0}.gate .brand{font-weight:700;font-size:1.05rem;padding:0 .2rem .9rem;display:flex;gap:.6rem;align-items:center}.gate h1{font-size:1.35rem}.gate .panel{padding:1.5rem 1.6rem}.gate .btn.main{padding:.5rem 1.1rem}
 input[readonly]{background:var(--ground)!important}
 
 /* اقدام‌ها و نمای همهٔ پروژه‌ها */
@@ -252,3 +253,5 @@ main{padding:1rem}.hello{margin-top:.5rem}.hello h2{font-size:1.35rem}.composer 
 @media(max-width:1000px){main[data-width] .builder{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:1000px){.site,main[data-width] .site{grid-template-columns:1fr 1fr}.site>:first-child,.site .notes,.site .wide,main[data-width] .site .wide{grid-column:1/-1}.spark{display:none}.tasks>li{grid-template-columns:minmax(0,1fr)}.tasks>li>.gain:not(:has(strong)){order:2}.tasks .gain strong{display:inline;margin-inline-end:.4rem}.tasks .do{justify-content:flex-start;max-width:none}.finish{grid-template-columns:1fr}}
 @media(max-width:760px){.gate{margin-top:5vh}.seg.models button{padding:.3rem .55rem;font-size:.86rem}}
+.chosen>summary{line-height:1.7}.chosen[open]>summary{margin-bottom:.4rem}.choose{border-block:1px solid var(--line);padding:.9rem 0;margin-bottom:.8rem;display:grid;gap:.8rem}.choose h3{margin-bottom:.4rem}.chosen .link{margin-inline-start:.6rem}.check{display:flex;flex-direction:row;gap:.5rem;align-items:center}.check input,.leaf input{width:auto;flex:none}
+.pages-tree .leaf label{display:flex;flex-direction:row;gap:.5rem;align-items:center;cursor:pointer}.pages-tree td.small{min-width:150px}.pages-tree td.small .plain{margin:.2rem 0 0;padding:0;list-style:none}

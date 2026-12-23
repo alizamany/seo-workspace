@@ -52,7 +52,9 @@ import workspace as ws  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
 MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-        ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8"}
+        ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8"}
+ICONS = (".svg", ".png", ".ico")  # نشان‌ها عمومی‌اند؛ Claude، ChatGPT و مرورگرها از سایت خودشان می‌خوانندشان
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MAX_BODY = 20 * 1024 * 1024
 MIN_PASSWORD = 12
 ROUTES: list[tuple[str, re.Pattern, object]] = []
@@ -353,6 +355,10 @@ SITE_ACTIONS = {
     "answer": lambda s, p: rollout.answer(s, p),
     "confirm": lambda s, p: rollout.confirm(s, bool(p.get("on"))),
     "attributes": lambda s, p: rollout.set_attributes(s, _list(p, "items")),
+    # فقط باز کردن صفحه‌های عمومی سایت، مثل یک بازدیدکننده
+    "survey": lambda s, p: rollout.survey(s),
+    "check": lambda s, p: rollout.check(s, _list(p, "keys")),
+    "same": lambda s, p: rollout.same(s, str(p.get("key") or ""), str(p.get("url") or "")),
 }
 # این‌ها به سایت کارفرما وصل می‌شوند یا چیزی در آن می‌سازند
 SITE_ADMIN = {
@@ -381,6 +387,11 @@ def site_change(params, slug, action):
     return SITE_ADMIN[action](slug, params)
 
 
+@route("GET", "/api/projects/([^/]+)/pages.xlsx")
+def site_file(_, slug):
+    return File(rollout.excel(slug), XLSX, f"{slug}-site-pages-{date.today().isoformat()}.xlsx")
+
+
 @route("GET", "/api/helper.zip")
 def helper_zip(_):
     """افزونهٔ کمکی وردپرس، آمادهٔ «افزودن افزونه ← بارگذاری»."""
@@ -402,7 +413,7 @@ def calendar_change(params, slug):
 
 @route("GET", "/api/projects/([^/]+)/calendar.xlsx")
 def calendar_file(_, slug):
-    return File(schedule.excel(slug), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", f"{slug}-content-calendar-{date.today().isoformat()}.xlsx")
+    return File(schedule.excel(slug), XLSX, f"{slug}-content-calendar-{date.today().isoformat()}.xlsx")
 
 
 CONTENT_ACTIONS = {
@@ -679,7 +690,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/mcp" or path in DOORS:  # کوکی اینجا پذیرفته نمی‌شود، پس درخواست از این سایت‌ها خطری ندارد
             origins |= connector.ORIGINS
         origin = self.headers.get("Origin")
-        if self.headers.get("Host") not in hosts | public or (origin and origin not in origins):
+        if self.headers.get("Host") not in hosts | public:
+            return False
+        if method == "GET" and (path == "/favicon.ico" or path.startswith("/icons/")):
+            return True
+        if origin and origin not in origins:
             return False
         return method == "GET" or self.headers.get("Content-Type", "").startswith(DOORS.get(path, "application/json"))
 
@@ -720,7 +735,7 @@ class Handler(BaseHTTPRequestHandler):
         if method != "POST":
             self.extra["Allow"] = "POST"
             return self.reply(405, {"error": "فقط POST."})
-        answer = agent.handle(self.body(), user)
+        answer = agent.handle(self.body(), user, self.base())
         return self.reply(200, answer) if answer else self.send(202, b"", MIME[".txt"])
 
     def refusal(self, user: dict | None, role: str, slug: str, path: str) -> tuple | None:
@@ -801,7 +816,7 @@ class Handler(BaseHTTPRequestHandler):
         target = (base / name).resolve()
         if not target.is_relative_to(base.resolve()) or not target.is_file() or target.suffix not in MIME:
             return self.reply(404, {"error": "فایل پیدا نشد."})
-        extra = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(target.name)}"} if download else {}
+        extra = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(target.name)}"} if download else {"Cache-Control": "public, max-age=86400", "Access-Control-Allow-Origin": "*"} if target.suffix in ICONS else {}
         self.send(200, target.read_bytes(), MIME[target.suffix], extra)
 
     def reply(self, status: int, data: dict | File) -> None:
