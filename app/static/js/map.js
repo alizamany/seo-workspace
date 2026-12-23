@@ -13,22 +13,30 @@ const MAP_CSV = Object.entries({
   serp_checked: () => 'no', kw_ids: () => '', data_source: (c) => c.source, notes: (c) => c.notes,
 }).map(([title, raw]) => ({ title, raw }));
 
-export async function map({ root, project, params }) {
+export async function map({ root, project, state, params }) {
   const { slug } = project;
   const data = await api('GET', `/api/projects/${slug}/keywords`);
-  const again = async () => { const y = scrollY; await map({ root, project, params }); scrollTo(0, y); };
+  const again = async () => { const y = scrollY; await map({ root, project, state, params }); scrollTo(0, y); };
   const { clusters, issues, options } = data;
   const range = data.gsc_range ? `GSC ${data.gsc_range.join('..')}` : '';
   clusters.forEach((c) => { c.source = [c.impressions ? range : '', c.keywords.some((k) => k.sources.includes('seosignal')) ? 'SeoSignal' : ''].filter(Boolean).join(' | ') || 'فرض'; });
 
   const address = el('input', { dir: 'ltr', placeholder: 'خالی = پیدا کردن خودکار sitemap.xml', 'aria-label': 'آدرس نقشهٔ سایت' });
+  const pasted = el('textarea', { rows: 5, dir: 'ltr', 'aria-label': 'محتوای sitemap' });
+  const read = (action, body) => busy(async () => {
+    const r = await act(slug, action, body());
+    toast(r.warning || `${num(r.found)} صفحه خوانده شد؛ ${num(r.added)} مورد تازه بود.${r.failed ? ` ${num(r.failed)} نقشه خوانده نشد.` : ''}`);
+    await again();
+  });
   const pages = el('section', { cls: 'panel' }, el('header', {}, el('h2', {}, 'صفحه‌های سایت'), el('span', { cls: 'muted small' }, data.pages_known ? `${num(data.pages_known)} صفحه شناخته شده` : 'هنوز خوانده نشده')),
     el('p', { cls: 'muted small', style: 'margin-bottom:.5rem' }, 'با خواندن نقشهٔ سایت، برای صفحه‌هایی که وجود دارند ولی در گوگل دیده نمی‌شوند صفحهٔ تکراری پیشنهاد نمی‌شود.'),
-    project.sample ? null : el('div', { cls: 'row grow' }, address, el('button', { cls: 'btn', onclick: busy(async () => {
-      const r = await act(slug, 'sitemap', { url: address.value });
-      toast(`${num(r.found)} صفحه خوانده شد؛ ${num(r.added)} مورد تازه بود.${r.failed ? ` ${num(r.failed)} نقشه خوانده نشد.` : ''}`);
-      await again();
-    }) }, 'خواندن نقشهٔ سایت')));
+    project.sample ? null : [
+      el('div', { cls: 'row grow' }, address, el('button', { cls: 'btn', onclick: read('sitemap', () => ({ url: address.value })) }, 'خواندن نقشهٔ سایت'),
+        state.mcp && el('button', { cls: 'btn', onclick: read('pagesgsc', () => ({})) }, 'گرفتن از سرچ کنسول')),
+      el('details', { style: 'margin-top:.8rem' }, el('summary', {}, 'سایت اجازهٔ خواندن نمی‌دهد؟ محتوای sitemap را بچسبانید'),
+        el('div', { cls: 'form', style: 'margin-top:.6rem' }, el('p', { cls: 'muted small' }, 'sitemap را در مرورگر خودتان باز کنید، همه را انتخاب و کپی کنید و اینجا بچسبانید؛ یا فایل ذخیره‌شده‌اش را بدهید. چند sitemap را پشت سر هم هم می‌شود گذاشت.'),
+          pasted, el('input', { type: 'file', multiple: true, accept: '.xml,.txt,.html,.csv', 'aria-label': 'فایل sitemap', onchange: async (e) => { pasted.value = (await Promise.all([...e.target.files].map((f) => f.text()))).join('\n'); } }),
+          el('div', {}, el('button', { cls: 'btn main', onclick: read('pagestext', () => ({ text: pasted.value })) }, 'افزودن صفحه‌ها'))))]);
   if (!clusters.length) {
     return root.replaceChildren(el('section', { cls: 'panel' }, el('p', {}, 'کیورد مپ از بانک کلمات ساخته می‌شود و بانک کلمات این پروژه خالی است.'),
       el('button', { cls: 'btn main', style: 'margin-top:.6rem', onclick: () => go(slug, 'keywords') }, 'افزودن کلمات')), pages);

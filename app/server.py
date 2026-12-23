@@ -107,6 +107,8 @@ KEYWORD_ACTIONS = {
     "volumes": lambda s, p: keywords.fill_volumes(s),
     "import": lambda s, p: keywords.import_text(s, str(p.get("text") or "")),
     "sitemap": lambda s, p: keywords.read_sitemap(s, str(p.get("url") or "")),
+    "pagesgsc": lambda s, p: keywords.pages_from_gsc(s),
+    "pagestext": lambda s, p: keywords.pages_from_text(s, str(p.get("text") or "")),
     "cluster": lambda s, p: keywords.edit_cluster(s, str(p.get("id") or ""), p),
 }
 

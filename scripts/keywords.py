@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import gzip
+import html
 import io
 import ipaddress
 import json
@@ -11,8 +12,8 @@ import socket
 import threading
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
-from urllib.parse import urljoin, urlsplit
+from datetime import date, datetime, timedelta, timezone
+from urllib.parse import quote, urljoin, urlsplit
 
 import clusters
 import fetch
@@ -33,6 +34,7 @@ HEADERS = {
     "volume": ("volume", "search volume", "search_volume", "avg. monthly searches", "suchvolumen", "حجم", "حجم جستجو", "حجم جست‌وجو"),
     "cluster": ("cluster", "خوشه"), "section": ("section", "page_type", "نوع صفحه"), "target_url": ("target_url", "صفحه هدف", "صفحهٔ هدف"),
 }
+SKIP_FILES = re.compile(r"\.(jpe?g|png|webp|avif|gif|svg|pdf|mp4|css|js|xsl|xml(\.gz)?)(\?|$)", re.I)
 _lock = threading.RLock()
 
 
@@ -108,6 +110,12 @@ def move(slug: str, keys: list, cluster: str) -> dict:
         return {"ok": True}
 
 
+def canonical(url: str) -> str:
+    """یک شکل برای هر آدرس: بدون #، با حروف فارسی encode‌شده، تا صفحهٔ sitemap و سرچ کنسول یکی شمرده شوند."""
+    url = quote(nz.strip_fragment(url.strip()), safe="%/:?=&~+!$,;'@()*[]")
+    return re.sub(r"%[0-9a-fA-F]{2}", lambda m: m[0].upper(), url)
+
+
 def _own_url(project: dict, url: str) -> bool:
     parts, base = urlsplit(url), _domain(project)
     host = (parts.hostname or "").lower()
@@ -132,7 +140,7 @@ def _edit(project: dict, record: dict, changes: dict) -> None:
         url = str(changes["target_url"] or "").strip()
         if url and not url.startswith("/") and not _own_url(project, url):
             raise ws.WorkspaceError("صفحهٔ هدف باید آدرس کاملی از همین سایت باشد، یا برای صفحهٔ تازه مسیری که با / شروع می‌شود.")
-        record["target_url"] = url
+        record["target_url"] = canonical(url) if url.startswith("http") else url
     for name in [n for n, v in record.items() if v in ("", None)]:
         del record[name]
 
@@ -261,6 +269,17 @@ def fill_volumes(slug: str) -> dict:
 
 # ---------- سرچ کنسول ----------
 
+def _all_rows(data: dict, parse) -> tuple[list[dict], str]:
+    rows = data.get("top_rows", [])
+    if data.get("csv") and data.get("row_count", 0) > len(rows):
+        try:
+            text = mcp_client.download(data["csv"], MAX_DOWNLOAD).decode("utf-8-sig")
+            return [parse(r) for r in csv.DictReader(io.StringIO(text))], ""
+        except (ws.WorkspaceError, KeyError, ValueError):
+            return rows, f"فایل کامل گرفته نشد و فقط {len(rows)} ردیف پرنمایش وارد شد."
+    return rows, ""
+
+
 def from_gsc(slug: str, days: int = 90) -> dict:
     """همهٔ جفت‌های عبارت+صفحه از CSV کامل MarketMetrik؛ اگر CSV نیامد، ۲۰۰ ردیف اول."""
     project = ws.load_project(slug)
@@ -270,13 +289,8 @@ def from_gsc(slug: str, days: int = 90) -> dict:
     data = mcp_client.call(tool, args)
     if data.get("site_url") != project["site_url"]:
         raise ws.WorkspaceError("پاسخ MCP متعلق به این Property نبود و ذخیره نشد.")
-    rows, warning = data.get("top_rows", []), ""
-    if data.get("csv") and data.get("row_count", 0) > len(rows):
-        try:
-            rows = [{"query": r["query"], "page": r["page"], "clicks": int(float(r["clicks"])), "impressions": int(float(r["impressions"])), "position": float(r["position"])}
-                    for r in csv.DictReader(io.StringIO(mcp_client.download(data["csv"], MAX_DOWNLOAD).decode("utf-8-sig")))]
-        except (ws.WorkspaceError, KeyError, ValueError):
-            warning = f"فایل کامل گرفته نشد و فقط {len(rows)} ردیف پرنمایش وارد شد."
+    rows, warning = _all_rows(data, lambda r: {"query": r["query"], "page": r["page"], "clicks": int(float(r["clicks"])),
+                                               "impressions": int(float(r["impressions"])), "position": float(r["position"])})
     return {**load_gsc(slug, rows, data["range"]), "warning": warning}
 
 
@@ -286,7 +300,7 @@ def load_gsc(slug: str, rows: list[dict], span: list) -> dict:
     for row in rows:
         item = grouped.setdefault(nz.query_key(row["query"]), {"names": {}, "pages": {}})
         item["names"][row["query"]] = item["names"].get(row["query"], 0) + row["impressions"]
-        page = item["pages"].setdefault(nz.strip_fragment(row["page"]), {"clicks": 0, "impressions": 0, "_pos": 0.0})
+        page = item["pages"].setdefault(canonical(row["page"]), {"clicks": 0, "impressions": 0, "_pos": 0.0})
         page["clicks"] += row["clicks"]
         page["impressions"] += row["impressions"]
         page["_pos"] += (row["position"] or 0) * row["impressions"]
@@ -379,11 +393,39 @@ def add_pages(slug: str, urls: list[str]) -> int:
     project = ws.load_project(slug)
     with _lock:
         store = load(slug)
-        merged = list(dict.fromkeys(store["pages"] + [nz.strip_fragment(u) for u in urls if _own_url(project, u)]))[:MAX_PAGES]
+        merged = list(dict.fromkeys(store["pages"] + [canonical(u) for u in urls if _own_url(project, u)]))[:MAX_PAGES]
         added = len(merged) - len(store["pages"])
         store["pages"] = merged
         _save(slug, store)
         return added
+
+
+def pages_from_gsc(slug: str) -> dict:
+    """همهٔ صفحه‌هایی که در ۱۶ ماه اخیر دست‌کم یک بار در گوگل دیده شده‌اند."""
+    project = ws.load_project(slug)
+    if project.get("sample"):
+        raise ws.WorkspaceError("پروژهٔ نمونه به سرچ کنسول وصل نیست.")
+    end = date.today() - timedelta(days=fetch.GSC_LAG_DAYS)
+    span = [(end - timedelta(days=480)).isoformat(), end.isoformat()]
+    tool, args = fetch.build_job({**project, "country": ""}, "pages", {"current": span, "previous": span})
+    data = mcp_client.call(tool, args)
+    if data.get("site_url") != project["site_url"]:
+        raise ws.WorkspaceError("پاسخ MCP متعلق به این Property نبود و ذخیره نشد.")
+    rows, warning = _all_rows(data, lambda r: {"page": r["page"]})
+    return {"found": len(rows), "added": add_pages(slug, [r["page"] for r in rows]), "failed": 0, "warning": warning}
+
+
+def pages_from_text(slug: str, text: str) -> dict:
+    """sitemap چسبانده‌شده به هر شکل: کد XML، متن صفحهٔ sitemap در مرورگر، یا فهرست URL."""
+    project = ws.load_project(slug)
+    urls = [html.unescape(u).split("]]>")[0].rstrip(".,،;)") for u in re.findall(r"https?://[^\s<>\"']+", text)]
+    own = [u for u in dict.fromkeys(urls) if _own_url(project, u)]
+    pages = [u for u in own if not SKIP_FILES.search(u)]
+    if not pages and any(".xml" in u for u in own):
+        raise ws.WorkspaceError("این فهرستِ نقشه‌هاست، نه صفحه‌ها. هر نقشه (مثل category-sitemap.xml) را باز کنید و محتوای همان را بچسبانید.")
+    if not pages:
+        raise ws.WorkspaceError("آدرسی از دامنهٔ همین پروژه در متن پیدا نشد.")
+    return {"found": len(pages), "added": add_pages(slug, pages), "failed": 0}
 
 
 def _check_public(project: dict, url: str) -> None:
@@ -416,7 +458,7 @@ def read_sitemap(slug: str, url: str = "") -> dict:
     project = ws.load_project(slug)
     base = f"https://{_domain(project)}/" if project["site_url"].startswith("sc-domain:") else project["site_url"]
     queue = [url.strip()] if url.strip() else [urljoin(base, n) for n in ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml")]
-    guessing, seen, pages, failed, last = not url.strip(), set(), [], 0, ""
+    guessing, seen, pages, failed, last, blocked = not url.strip(), set(), [], 0, "", False
     while queue and len(seen) < 40 and len(pages) < MAX_PAGES:
         current = queue.pop(0)
         if current in seen:
@@ -426,6 +468,7 @@ def read_sitemap(slug: str, url: str = "") -> dict:
             body = _get(project, current).decode("utf-8", "replace")
         except (urllib.error.URLError, OSError, EOFError) as exc:
             last = f"کد {exc.code}" if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
+            blocked = blocked or getattr(exc, "code", 0) in (401, 403, 406, 418, 429, 503)
             failed += 1
             continue
         found = [re.sub(r"<!\[CDATA\[|\]\]>", "", u).replace("&amp;", "&").strip() for u in re.findall(r"<loc>(.*?)</loc>", body, re.S)]
@@ -434,9 +477,11 @@ def read_sitemap(slug: str, url: str = "") -> dict:
         if "<sitemapindex" in body:
             queue += found
         else:
-            pages += [u for u in found if not re.search(r"\.(jpe?g|png|webp|gif|svg|pdf|mp4)$", u, re.I)]
+            pages += [u for u in found if not SKIP_FILES.search(u)]
+    if not pages and blocked:
+        raise ws.WorkspaceError("فایروال سایت درخواست این سرور را رد کرد. «گرفتن از سرچ کنسول» را بزنید، یا sitemap را در مرورگر خودتان باز کنید و محتوایش را پایین همین بخش بچسبانید.")
     if not pages:
-        raise ws.WorkspaceError(f"در نقشهٔ سایت صفحه‌ای پیدا نشد{f' ({last})' if last else ''}. آدرس دقیق را بنویسید یا فهرست URLها را در بخش ورود دستی بچسبانید.")
+        raise ws.WorkspaceError(f"در نقشهٔ سایت صفحه‌ای پیدا نشد{f' ({last})' if last else ''}. آدرس دقیق را بنویسید یا محتوای sitemap را پایین همین بخش بچسبانید.")
     return {"found": len(pages), "added": add_pages(slug, pages), "failed": 0 if guessing else failed}
 
 

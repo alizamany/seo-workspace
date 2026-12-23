@@ -261,6 +261,31 @@ class Keywords(unittest.TestCase):
         kw.edit_cluster("test", item["id"], {"priority": 1})
         self.assertEqual(kw.view("test")["clusters"][0]["priority"], 1)
 
+    def test_pages_without_crawling(self):
+        xml = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://test.com/%da%a9%d8%aa/</loc><image:loc>https://test.com/a.jpg</image:loc></url></urlset>'
+        rendered = "URL Images Last Mod.\nhttps://test.com/کت/\t3\t2026-01-01\nhttps://test.com/b/ 0 2026-01-01\nhttps://other.com/c/"
+        self.assertEqual(kw.pages_from_text("test", xml)["added"], 1)
+        self.assertEqual(kw.pages_from_text("test", rendered), {"found": 2, "added": 1, "failed": 0})
+        self.assertEqual(kw.load("test")["pages"], ["https://test.com/%DA%A9%D8%AA/", "https://test.com/b/"])
+        with self.assertRaisesRegex(ws.WorkspaceError, "فهرستِ نقشه"):
+            kw.pages_from_text("test", "https://test.com/category-sitemap.xml")
+        httpd, url = serve(FakeMcp)
+        os.environ.update(MARKETMETRIK_MCP_URL=url, MARKETMETRIK_MCP_HEADER="X-Api-Key: k")
+        try:
+            self.assertEqual(kw.pages_from_gsc("test")["added"], 1)
+        finally:
+            httpd.shutdown()
+            del os.environ["MARKETMETRIK_MCP_URL"], os.environ["MARKETMETRIK_MCP_HEADER"]
+
+        def blocked(project, url):
+            raise urllib.error.HTTPError(url, 418, "", {}, None)
+        original, kw._get = kw._get, blocked
+        try:
+            with self.assertRaisesRegex(ws.WorkspaceError, "فایروال"):
+                kw.read_sitemap("test", "https://test.com/category-sitemap.xml")
+        finally:
+            kw._get = original
+
     def test_sitemap_index(self):
         files = {"https://test.com/sitemap.xml": b"<sitemapindex><loc>https://test.com/a.xml</loc></sitemapindex>",
                  "https://test.com/a.xml": "<urlset><loc>https://test.com/x/?a=1&amp;b=2</loc><loc>https://test.com/p.jpg</loc><loc>https://other.com/</loc></urlset>".encode()}
