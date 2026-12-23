@@ -42,6 +42,7 @@ export async function pack({ root, project, state, params }) {
     under = key === 'under';
     for (const b of e.currentTarget.parentNode.children) b.setAttribute('aria-pressed', String(b === e.currentTarget));
     explain();
+    outline();
     later();
   } }, title)));
   form.url.addEventListener('input', explain);
@@ -160,6 +161,7 @@ export async function pack({ root, project, state, params }) {
     const url = target();
     if (!scoped || (!force && briefed === url)) return;
     briefed = url;
+    flow.hidden = full.hidden = false;
     const data = await api('GET', `/api/projects/${slug}/review`);
     if (briefed !== url) return;
     const page = data.pages.find((p) => same(p.url) === same(url));
@@ -176,9 +178,11 @@ export async function pack({ root, project, state, params }) {
       await refresh();
     };
     if (!page?.report) {
+      flow.hidden = full.hidden = Boolean(live);
       return summary.replaceChildren(el('section', { cls: 'panel' }, el('h2', {}, under ? 'این محدوده هنوز بررسی نشده است' : 'این صفحه هنوز بررسی نشده است'),
         el('p', { style: 'margin:.3rem 0 .8rem' }, 'بدون بررسی، متن آماده عددی از خود این صفحه ندارد و جواب مدل کلی می‌شود. اول داده‌اش را از سرچ کنسول بگیرید.'),
-        live ? el('button', { cls: 'btn main', onclick: busy(check) }, under ? 'بررسی این محدوده' : 'بررسی همین صفحه') : el('p', { cls: 'muted' }, project.sample ? 'پروژهٔ نمونه به سرچ کنسول وصل نیست.' : 'برای بررسی، سرچ کنسول باید وصل باشد.')));
+        live ? el('div', { cls: 'row' }, el('button', { cls: 'btn main', onclick: busy(check) }, under ? 'بررسی این محدوده' : 'بررسی همین صفحه'),
+          el('button', { cls: 'link small', onclick: (e) => { flow.hidden = full.hidden = false; e.currentTarget.remove(); } }, 'ادامه بدون بررسی')) : el('p', { cls: 'muted' }, project.sample ? 'پروژهٔ نمونه به سرچ کنسول وصل نیست.' : 'برای بررسی، سرچ کنسول باید وصل باشد.')));
     }
     const { report } = page, [figures, ...top] = entries(report);
     summary.replaceChildren(el('section', { cls: 'panel' }, el('header', {}, el('div', {}, el('h2', {}, 'خلاصه برای شما ', scopeTag(page)), el('p', { cls: 'muted small' }, `${range(report.span.current)}، در مقایسه با ${range(report.span.previous)}`)),
@@ -187,7 +191,8 @@ export async function pack({ root, project, state, params }) {
   }
 
   // فهرست بخش‌ها: کلیک روی نام به همان بخش پیش‌نمایش می‌رود، × آن را از بسته برمی‌دارد
-  const usable = Object.entries(state.sections).filter(([key]) => project.gsc || !state.gsc_sections.includes(key));
+  // در بازبینی صفحه، بخش‌های کل سایت پیشنهاد نمی‌شوند
+  const usable = () => Object.entries(state.sections).filter(([key]) => (project.gsc || !state.gsc_sections.includes(key)) && (!scoped || state.scoped_sections[under ? 'under' : 'exact'].includes(key)));
   const toggle = (key, add) => { if (add) on.add(key); else on.delete(key); outline(); later(); };
   const jump = (title) => {
     const target = [...preview.querySelectorAll('details.part')].find((d) => d.dataset.title.startsWith(title));
@@ -198,10 +203,10 @@ export async function pack({ root, project, state, params }) {
   };
   function outline() {
     const empty = new Set(current?.missing || []);
-    chosen.replaceChildren(...usable.filter(([key]) => on.has(key)).map(([key, title]) => el('li', { cls: empty.has(title) ? 'empty' : null },
+    chosen.replaceChildren(...usable().filter(([key]) => on.has(key)).map(([key, title]) => el('li', { cls: empty.has(title) ? 'empty' : null },
       el('button', { cls: 'go', onclick: () => jump(title) }, title, empty.has(title) && el('small', {}, 'بدون داده')),
       el('button', { cls: 'x', 'aria-label': `برداشتن ${title}`, title: 'برداشتن از بسته', onclick: () => toggle(key, false) }, '×'))));
-    extra.replaceChildren(...usable.filter(([key]) => !on.has(key)).map(([key, title]) => el('button', { cls: 'pick', onclick: () => toggle(key, true) }, `+ ${title}`)));
+    extra.replaceChildren(...usable().filter(([key]) => !on.has(key)).map(([key, title]) => el('button', { cls: 'pick', onclick: () => toggle(key, true) }, `+ ${title}`)));
   }
 
   const full = el('details', { cls: 'full' }, el('summary', {}, el('strong', {}, 'متنی که برای مدل فرستاده می‌شود'), el('span', { cls: 'muted small' }, ' برای کنترل محتوا')), preview);
@@ -236,7 +241,25 @@ function readable(preview) {
     while (part.nextSibling && part.nextSibling.nodeName !== 'H2') part.append(part.nextSibling);
   }
   for (const grid of preview.querySelectorAll('table')) {
-    const rows = [...grid.tBodies[0]?.rows || []];
+    const rows = [...grid.tBodies[0]?.rows || []], heads = grid.tHead.rows[0].cells;
+    // «کلیک قبل | کلیک فعلی» یک ستون می‌شود: ۳۳۸ از ۵۵۸
+    for (let i = heads.length - 2; i >= 0; i -= 1) {
+      const name = heads[i].textContent.match(/^(.+) قبل$/)?.[1];
+      if (!name || heads[i + 1].textContent !== `${name} فعلی`) continue;
+      heads[i + 1].textContent = name;
+      heads[i].remove();
+      for (const row of rows) { row.cells[i + 1].append(el('span', { cls: 'muted small' }, ` از ${row.cells[i].textContent}`)); row.cells[i].remove(); }
+    }
+    // آدرس تکراری فقط یک بار نوشته می‌شود
+    let last = '';
+    for (const row of rows) {
+      const code = row.cells[0]?.querySelector('code');
+      if (!code) continue;
+      const path = code.textContent;
+      if (path === last) row.cells[0].replaceChildren(); else if (path === '/') code.textContent = 'صفحهٔ اصلی';
+      if (path === last) row.classList.add('again');
+      last = path;
+    }
     for (const cell of rows.flatMap((r) => [...r.cells])) {
       if (cell.textContent.length <= LONG) { cell.classList.add(cell.textContent.length < 20 ? 'tight' : 'mid'); continue; }
       const text = el('div', { cls: 'clamp', title: 'برای دیدن کامل کلیک کنید', onclick: () => text.classList.toggle('clamp') });

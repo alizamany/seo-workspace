@@ -76,6 +76,15 @@ def pattern(url: str) -> str:
     return f"^{fetch.re2_escape(url)}(#.*)?$"
 
 
+def covers(scope: str, url: str) -> bool:
+    """آیا این صفحه داخل محدودهٔ انتخاب‌شده است؟ www و / پایانی فرقی نمی‌کنند."""
+    page = _same(kw.canonical(url))
+    if not scope.endswith(UNDER):
+        return page == _same(kw.canonical(scope))
+    base = _same(kw.canonical(scope[:-len(UNDER)]))
+    return page == base or page.startswith((base + "/", base + "?"))
+
+
 def _known(slug: str) -> list[str]:
     store = kw.load(slug)
     urls = {p["page"] for k in store["keywords"].values() for p in k.get("pages", [])}

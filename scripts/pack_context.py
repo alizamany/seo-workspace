@@ -44,6 +44,9 @@ SECTIONS = {
 DEFAULT_SECTIONS = ["summary", "losing_pages", "zero_click", "striking", "cannibalization", "context", "rules", "agents"]
 GSC_ONLY = {"summary", "losing_pages", "zero_click", "losing_page_queries", "winning_pages", "losing_queries", "striking", "cannibalization", "low_ctr", "variants",
             "keyword", "page_queries", "page_report"}
+# بازبینی صفحه فقط بخش‌هایی را می‌پذیرد که به همان محدوده فیلتر می‌شوند؛ بقیه دربارهٔ کل سایت‌اند
+PAGE_SECTIONS = ["page_report", "page_queries", "striking", "low_ctr", "cannibalization", "context", "rules", "agents"]
+SCOPED_SECTIONS = {"exact": PAGE_SECTIONS, "under": ["losing_pages", "winning_pages", "losing_page_queries", "zero_click", *PAGE_SECTIONS]}
 INPUTS = {"query", "url", "cluster"}
 QUERIES_PER_PAGE = 5
 MAX_SITE_PAGES = 400
@@ -127,7 +130,22 @@ class Pack:
         # بخش وابسته به ورودی، بدون آن ورودی معنایی ندارد
         needs = {"keyword": self.query, "page_queries": self.url, "page_report": self.url, "cluster_brief": self.cluster}
         self.sections = [s for s in SECTIONS if s in wanted and needs.get(s, True) and (self.project["gsc"] or s not in GSC_ONLY)]
+        self.scoped = bool(self.book and self.book["id"] == "page-review")
+        if self.scoped:
+            allowed = SCOPED_SECTIONS["under" if self.url.endswith(review.UNDER) else "exact"]
+            self.sections = [s for s in self.sections if s in allowed]
+            self.narrow()
         self.task = self.book["task"] if self.book else str(options.get("task") or "").strip()
+
+    def narrow(self) -> None:
+        """همهٔ ردیف‌های صفحه‌دار به محدودهٔ انتخاب‌شده محدود می‌شوند."""
+        inside = lambda url: review.covers(self.url, url)
+        data = self.data
+        data["pages"] = {k: [r for r in v if inside(r["url"])] if isinstance(v, list) else v for k, v in data["pages"].items()}
+        for key in ("query_page", "striking", "low_ctr", "zero_click"):
+            data[key] = [r for r in data[key] if inside(r["page"])]
+        # صفحه‌های رقیب هر عبارت می‌مانند؛ بدون آن‌ها هم‌خوری معنا ندارد
+        data["cannibalization"] = [c for c in data["cannibalization"] if any(inside(p["page"]) for p in c["pages"])]
 
     # هر بخش یا متن برمی‌گرداند یا None (داده موجود نیست)
 
@@ -207,7 +225,8 @@ class Pack:
             cases = [c for c in cases if nz.query_key(c["query"]) == nz.query_key(self.query)]
         if not cases:
             return None
-        return self.source_note("query_page") + self.capped(cases, lambda items: table(
+        note = "فقط عبارت‌هایی آمده که محدودهٔ انتخاب‌شده هم برایشان دیده می‌شود؛ صفحه‌های دیگرِ هر عبارت، رقیب داخلی‌اند.\n\n" if self.scoped else ""
+        return note + self.source_note("query_page") + self.capped(cases, lambda items: table(
             ["عبارت", "شدت", "نمایش عبارت", "صفحه", "سهم نمایش", "جایگاه", "کلیک"],
             [[c["query"] if i == 0 else "〃", c["strength"] if i == 0 else "〃", num(c["impressions"]) if i == 0 else "〃",
               self.page(p["page"]), f"{num(p['share'])}%", num(p["position"]), num(p["clicks"])]
@@ -299,7 +318,7 @@ class Pack:
             return None
         target = nz.display_url(nz.strip_fragment(self.url)).rstrip("/")
         top = ((self.reviewed() or {}).get("data") or {}).get("top")
-        rows = top["rows"] if top else [r for r in self.data["query_page"]
+        rows = top["rows"] if top else self.data["query_page"] if self.scoped else [r for r in self.data["query_page"]
                 if target in (nz.strip_fragment(r["page_label"]).rstrip("/"), nz.short_page(nz.strip_fragment(r["page"]), self.project["site_url"]).rstrip("/"))]
         return self.capped(rows, lambda items: table(["عبارت", "کلیک", "نمایش", "CTR", "جایگاه"],
                            [[r["query"], num(r["clicks"]), num(r["impressions"]), f"{r['ctr']}%", num(r["position"])] for r in items])) if rows else None

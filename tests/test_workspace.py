@@ -227,6 +227,20 @@ class Intake(unittest.TestCase):
         self.assertIn("عبارت پرورودی", pack["markdown"])
         self.assertIn("فقط همین آدرس، بدون زیرصفحه‌ها", pack["markdown"])
 
+    def test_page_review_stays_in_scope(self):
+        dash = nz.build_dashboard("sample-site")
+        every = list(pc.SECTIONS)
+        for scope, url in (("exact", dash["pages"]["losers"][1]["url"]), ("under", "https://example.com/product-category/*")):
+            pack = pc.Pack("sample-site", {"playbook": "page-review", "url": url, "sections": every})
+            self.assertLessEqual(set(pack.sections), set(pc.SCOPED_SECTIONS[scope]))
+            seen = [r["url"] for r in pack.data["pages"]["losers"]] + [r["page"] for k in ("query_page", "striking", "low_ctr", "zero_click") for r in pack.data[k]]
+            self.assertTrue(seen)
+            self.assertTrue(all(review.covers(url, u) for u in seen), seen)
+            self.assertLess(len(pack.data["query_page"]), len(dash["query_page"]))
+            self.assertNotIn(pc.SECTIONS["page_queries"], pack.build()["missing"])
+        # پلی‌بوک‌های دیگر همچنان کل سایت را می‌بینند
+        self.assertEqual(len(pc.Pack("sample-site", {"playbook": "content-refresh"}).data["query_page"]), len(dash["query_page"]))
+
     def test_page_scope(self):
         self.make(mode="optimize")
         review.add("test", "/\n/*\n/blog/*\nhttps://test.com/blog?x=1*")
@@ -236,6 +250,9 @@ class Intake(unittest.TestCase):
         self.assertEqual(hits(urls[0]), ["https://test.com/"])
         self.assertEqual(len(hits(urls[1])), 5)
         self.assertEqual(hits(urls[2]), ["https://test.com/blog", "https://test.com/blog/x/"])
+        self.assertTrue(review.covers(urls[2], "https://www.test.com/blog/"))
+        self.assertFalse(review.covers(urls[2], "https://test.com/blogger/"))
+        self.assertFalse(review.covers(urls[0], "https://test.com/blog"))
 
 
 class Storage(unittest.TestCase):

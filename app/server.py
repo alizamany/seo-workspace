@@ -75,7 +75,7 @@ def state(_):
     return {"projects": ws.list_projects(), "playbooks": books, "sections": pack_context.SECTIONS,
             "default_sections": pack_context.DEFAULT_SECTIONS, "jobs": fetch.JOBS, "keyword_jobs": fetch.KEYWORD_JOBS,
             "mcp": mcp_client.configured(), "signal": mcp_client.configured("seosignal"), "languages": ws.LANGUAGES,
-            "gsc_sections": sorted(pack_context.GSC_ONLY), "modes": ws.MODES, "questions": intake.questions()}
+            "gsc_sections": sorted(pack_context.GSC_ONLY), "scoped_sections": pack_context.SCOPED_SECTIONS, "modes": ws.MODES, "questions": intake.questions()}
 
 
 @route("GET", "/api/sites")
