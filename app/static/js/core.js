@@ -20,6 +20,8 @@ export async function api(method, path, body) {
     if (response.status === 401) dispatchEvent(new Event('signedout'));
     throw error;
   }
+  // راهنمای مرحله بعد از هر تغییر پروژه به‌روز می‌شود؛ پیش‌نمایش بسته تغییری نیست
+  if (method !== 'GET' && !/\/(pack|workflow)$/.test(path)) dispatchEvent(new Event('changed'));
   return data;
 }
 
@@ -129,7 +131,8 @@ export const busy = (work) => async (event) => {
   try { await work(event); } catch (error) { toast(error.message); } finally { button.disabled = false; }
 };
 export const field = (title, input) => el('label', {}, el('span', {}, title), input);
-export const go = (slug, tab = 'dashboard', params = {}) => {
+export const link = (slug, tab = 'dashboard', params = {}) => {
   const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString();
-  location.hash = `#/${slug}/${tab}${query ? `?${query}` : ''}`;
+  return `#/${slug}/${tab}${query ? `?${query}` : ''}`;
 };
+export const go = (...place) => { location.hash = link(...place); };

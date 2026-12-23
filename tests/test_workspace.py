@@ -162,6 +162,70 @@ class Intake(unittest.TestCase):
             with self.assertRaises(ws.WorkspaceError):
                 blocked()
 
+    def steps(self):
+        return {s["id"]: s for s in intake.workflow("test")["steps"]}
+
+    def test_stages_follow_real_work(self):
+        self.make(mode="new", gsc="no")
+        steps = self.steps()
+        self.assertFalse(any(s["done"] for s in steps.values()))
+        self.assertEqual((steps["map"]["needs"], steps["keywords"]["needs"]), ("keywords", ""))
+        # جدول مدل بذر را کامل می‌کند، ولی تحقیق کلمه هنوز انجام نشده است
+        kw.import_text("test", "| keyword |\n|---|\n| کفش کوه |\n| کوله پشتی |")
+        steps = self.steps()
+        self.assertEqual([steps[k]["done"] for k in ("seeds", "keywords", "map")], [True, False, False])
+        original, mcp_client.call = mcp_client.call, lambda tool, args, server="marketmetrik": {"ok": True, "data": {
+            "keyword_list": [{"word": "کفش کوه مردانه", "search_volume": 500}], "domain_ctr": {"domain": ["https://www.rival.com/x", "test.com", "rival.com"]}}}
+        try:
+            kw.research("test", "کفش کوه", "similar")
+            self.assertEqual(kw.view("test")["rivals"], [{"host": "rival.com", "times": 1}])
+            self.assertEqual([self.steps()[k]["done"] for k in ("keywords", "rivals")], [True, False])
+            kw.research("test", "rival.com", "competitor")
+        finally:
+            mcp_client.call = original
+        self.assertTrue(self.steps()["rivals"]["done"])
+        ids = [c["id"] for c in kw.view("test")["clusters"]]
+        kw.edit_cluster("test", ids[0], {"status": "منتشرشده"})
+        self.assertEqual(kw.approve("test", ids + ["نیست"])["approved"], len(ids) - 1)
+        self.assertEqual({c["status"] for c in kw.view("test")["clusters"]}, {"منتشرشده", "تأییدشده"})
+        self.assertTrue(self.steps()["map"]["done"])
+
+    def test_stage_can_be_passed_and_returns_when_done(self):
+        self.make(mode="new", gsc="no")
+        self.assertTrue(intake.pass_step("test", "seeds")["steps"][1]["passed"])
+        self.assertFalse(self.steps()["keywords"]["passed"])
+        kw.import_text("test", "کفش کوه")
+        self.assertEqual([self.steps()["seeds"][k] for k in ("done", "passed")], [True, False])
+        with self.assertRaises(ws.WorkspaceError):
+            intake.pass_step("test", "../x")
+
+    def test_site_structure_table_places_clusters_only(self):
+        self.make(mode="new", gsc="no")
+        kw.import_text("test", "کفش کوه\nکوله پشتی")
+        found = kw.import_text("test", "| keyword | section | target_url |\n|---|---|---|\n| كفش كوه | دسته | `/shoes/` |\n| عبارت ناشناخته | بلاگ | /blog/x/ |\n| کوله پشتی | دسته | https://evil.example/ |")
+        self.assertEqual([found[k] for k in ("added", "placed", "planned")], [0, 2, 3])
+        targets = {c["name"]: c["target_url"] for c in kw.view("test")["clusters"]}
+        self.assertEqual(targets["کفش کوه"], "/shoes/")
+        self.assertEqual(len(targets), 2)
+        self.assertNotIn("evil", targets["کوله پشتی"])
+        self.assertFalse(self.steps()["structure"]["done"])
+        answers.add("test", "site-structure", "", "ساختار")
+        self.assertTrue(self.steps()["structure"]["done"])
+
+    def test_brief_queue_moves_on_after_an_answer(self):
+        self.make(mode="new", gsc="no")
+        kw.import_text("test", "keyword,volume\nکفش کوه,900\nکوله پشتی,500\nچادر,100")
+        chosen = next(c for c in kw.view("test")["clusters"] if c["name"] == "چادر")
+        kw.approve("test", [chosen["id"]])
+        self.assertEqual([b["name"] for b in intake.briefs("test")], ["چادر", "کفش کوه", "کوله پشتی"])
+        server.keep_answer({"playbook": "category-brief", "subject": "چادر", "text": "بریف", "cluster": chosen["id"]}, "test", "add")
+        flow = intake.workflow("test")
+        self.assertEqual([b["name"] for b in flow["next_briefs"]], ["کفش کوه", "کوله پشتی"])
+        self.assertIn("1 از 3", next(s for s in flow["steps"] if s["id"] == "brief")["state"])
+        # جواب پلی‌بوک دیگر، بریف خوشه حساب نمی‌شود
+        server.keep_answer({"playbook": "map-review", "text": "x", "cluster": flow["next_briefs"][0]["id"]}, "test", "add")
+        self.assertEqual(len(intake.workflow("test")["next_briefs"]), 2)
+
     def test_answers_are_kept_and_escaped(self):
         self.make()
         kept = answers.add("test", "page-review", self.URL, "# برنامه\n<img src=x onerror=1>")

@@ -1,8 +1,10 @@
 """پرسش‌های شروع پروژه و مرحله‌های هر مسیر. جواب‌ها در context.md نوشته می‌شوند تا در همهٔ بسته‌ها بیایند."""
 from __future__ import annotations
 
+import json
 import re
 
+import answers
 import clusters
 import keywords as kw
 import review
@@ -101,6 +103,31 @@ def _items(text: str) -> list[str]:
 
 # ---------- مرحله‌ها ----------
 
+def passed(slug: str) -> list[str]:
+    """مرحله‌هایی که کاربر خودش از آن‌ها گذشته است، چه کامل و چه نیمه‌کاره."""
+    path = ws.project_dir(slug) / "flow.json"
+    return json.loads(path.read_text("utf-8"))["passed"] if path.exists() else []
+
+
+def pass_step(slug: str, step: str) -> dict:
+    flow = workflow(slug)
+    if step not in [s["id"] for s in flow["steps"]]:
+        raise ws.WorkspaceError("این مرحله در مسیر پروژه نیست.")
+    ws.write_text(ws.project_dir(slug) / "flow.json", json.dumps({"passed": sorted({*passed(slug), step})}) + "\n")
+    return workflow(slug)
+
+
+def _briefs(items: list[dict]) -> list[dict]:
+    """خوشه‌هایی که بریف می‌خواهند: تأییدشده‌ها اول، بعد به ترتیب کیورد مپ. صفحه‌ای که اقدامی لازم ندارد نمی‌آید."""
+    out = [{**{k: c[k] for k in ("id", "name", "section", "work_type", "target_url", "target_label", "url_status", "volume", "priority", "status", "brief_at")},
+            "ready": bool(c["brief_at"]) or c["status"] in clusters.STATUSES[2:]} for c in items]
+    return sorted((b for b in out if b["ready"] or b["work_type"] != "بدون اقدام"), key=lambda b: b["status"] == clusters.STATUSES[0])
+
+
+def briefs(slug: str) -> list[dict]:
+    return _briefs([c for c in clusters.build(ws.load_project(slug), kw.load(slug))["clusters"] if c["bucket"] != "brand"])
+
+
 def workflow(slug: str) -> dict:
     """مرحله‌های مسیر پروژه، از روی چیزی که واقعاً ذخیره شده است."""
     store, project = kw.load(slug), ws.load_project(slug)
@@ -109,41 +136,58 @@ def workflow(slug: str) -> dict:
     snaps, total = ws.list_snapshots(slug), len(store["keywords"])
     volumes = sum(k["volume"] is not None for k in store["keywords"].values())
     approved = sum(c["status"] != clusters.STATUSES[0] for c in items)
-    briefs = sum(bool(c["brief_at"]) for c in items)
+    wanted = _briefs(items)
+    ready = sum(b["ready"] for b in wanted)
     pages = review.load(slug)["pages"]
     reviewed = sum(bool(p.get("data")) for p in pages)
+    looked = kw.history(slug)
+    rivals = sum(h["kind"] == "competitor" for h in looked)
+    searches = len(looked) - rivals
+    left = passed(slug)
+    answered = {a["playbook"] for a in answers.load(slug)}
 
-    def step(sid, title, why, tab, done, state, playbook=""):
-        return {"id": sid, "title": title, "why": why, "tab": tab, "done": bool(done), "state": state, "playbook": playbook}
+    def step(sid, short, title, how, tab, done, started, state, playbook="", needs=""):
+        """how: کاری که در همین مرحله باید کرد. needs: مرحله‌ای که بدون آن این یکی خالی است."""
+        return {"id": sid, "short": short, "title": title, "how": how, "tab": tab, "playbook": playbook, "needs": needs,
+                "done": bool(done), "started": bool(started), "passed": sid in left and not done, "state": state}
 
-    def packed(book):
-        return any(ws.EXPORTS.glob(f"{slug}-{book}-[0-9]*.md"))
-    context = step("context", "پرسش‌های شروع", "جواب‌ها در همهٔ بریف‌ها و گزارش‌ها استفاده می‌شوند", "intake", not ESSENTIAL & set(pending), f"{len(pending)} پرسش بی‌جواب" if pending else "کامل")
-    keyword_map = step("map", "خوشه‌بندی و کیورد مپ", "هر نیت فقط یک صفحهٔ هدف", "map", items and approved == len(items),
-                       f"{approved} از {len(items)} خوشه تأیید شده" if items else "پس از افزودن کلمات ساخته می‌شود")
-    brief = step("brief", "بریف صفحه‌ها", "بریف دسته‌بندی یا بلاگ از روی هر خوشه", "map", items and briefs == len(items),
-                 f"{briefs} از {len(items)} بریف ساخته شده" if items else "پس از کیورد مپ")
-    counted = f"{total} عبارت، {volumes} با حجم" if total else "بانک کلمات خالی است"
+    def made(book):
+        return book in answered or any(ws.EXPORTS.glob(f"{slug}-{book}-[0-9]*.md"))
+    words = "" if items else "keywords"
+    counted = f"{total} عبارت در بانک، {volumes} با حجم" if total else "بانک کلمات خالی است"
+    context = step("context", "پرسش‌ها", "پرسش‌های شروع", "به پرسش‌های بی‌جواب پاسخ دهید؛ جواب‌ها در همهٔ بریف‌ها و گزارش‌ها استفاده می‌شوند.", "intake",
+                   not ESSENTIAL & set(pending), len(pending) < len(QUESTIONS), f"{len(pending)} پرسش بی‌جواب" if pending else "همهٔ پرسش‌ها جواب دارند")
+    keyword_map = step("map", "کیورد مپ", "خوشه‌بندی و کیورد مپ", "هر خوشه یک صفحه می‌شود. خوشه‌ها را مرور کنید، اشتباه‌ها را خودتان یا با Claude اصلاح کنید و بعد تأیید کنید.", "map",
+                       items and approved == len(items), approved, f"{approved} از {len(items)} خوشه تأیید شده" if items else "بانک کلمات هنوز خالی است", needs=words)
+    brief = step("brief", "بریف‌ها", "بریف صفحه‌ها", "از خوشهٔ اول شروع کنید؛ بعد از ذخیرهٔ هر بریف، خوشهٔ بعدی پیشنهاد می‌شود.", "briefs",
+                 wanted and ready == len(wanted), ready, f"{ready} از {len(wanted)} بریف ساخته شده" if items else "بانک کلمات هنوز خالی است", needs=words)
     if project["mode"] == "new":
-        rivals = sum(h["kind"] == "competitor" for h in kw.history(slug))
         steps = [
             context,
-            step("seeds", "پیدا کردن عبارت‌های بذر", "Claude یا Gemini از روی اطلاعات کارفرما فهرست اولیه می‌دهد", "pack", packed("seed-ideas") or total, "انجام شده" if packed("seed-ideas") or total else "بستهٔ آماده بسازید", "seed-ideas"),
-            step("keywords", "تحقیق کلمات کلیدی", "حجم، عبارت‌های مرتبط و پرسش‌ها برای هر بذر", "keywords", total, counted),
-            step("rivals", "کلمات رقبا", "رقبا برای چه عبارت‌هایی دیده می‌شوند", "keywords", rivals, f"{rivals} رقیب بررسی شده" if rivals else "هنوز رقیبی بررسی نشده"),
+            step("seeds", "عبارت‌های بذر", "پیدا کردن عبارت‌های بذر", "Claude یا Gemini از روی اطلاعات کارفرما فهرست اولیهٔ کلمات را می‌سازد؛ جوابش را همین‌جا وارد کنید.", "pack",
+                 total or made("seed-ideas"), total, f"{total} عبارت در بانک کلمات" if total else "جواب مدل ذخیره شده" if made("seed-ideas") else "هنوز عبارتی وارد نشده", "seed-ideas"),
+            step("keywords", "تحقیق کلمه", "تحقیق کلمات کلیدی", "برای عبارت‌های بذر جست‌وجو کنید و عبارت‌های مناسب را به بانک اضافه کنید؛ برای بقیه حجم بگیرید.", "keywords",
+                 total and (searches or volumes), total, counted + (f"، {searches} جست‌وجو" if searches else "")),
+            step("rivals", "رقبا", "کلمات رقبا", "ببینید رقبا برای چه عبارت‌هایی دیده می‌شوند و موارد مرتبط را به بانک اضافه کنید.", "keywords", rivals, rivals,
+                 f"{rivals} رقیب بررسی شده" if rivals else "هنوز رقیبی بررسی نشده"),
             keyword_map,
-            step("structure", "ساختار سایت", "دسته‌ها، آدرس‌ها، منو و ترتیب ساخت صفحه‌ها", "pack", packed("site-structure"), "بسته ساخته شده" if packed("site-structure") else "پس از کیورد مپ", "site-structure"),
+            step("structure", "ساختار سایت", "ساختار سایت", "Claude یا Gemini از روی کیورد مپ، دسته‌ها، منو و آدرس صفحه‌ها را پیشنهاد می‌دهد؛ جدول آدرس‌ها وارد کیورد مپ می‌شود.", "pack",
+                 made("site-structure"), False, "ساخته شده" if made("site-structure") else "هنوز ساخته نشده", "site-structure", needs=words),
             brief,
-            step("gsc", "اتصال سرچ کنسول", "بعد از راه‌اندازی سایت؛ در تنظیمات پروژه روشن کنید", "docs", project["gsc"], "وصل است" if project["gsc"] else "بعد از راه‌اندازی"),
+            step("gsc", "سرچ کنسول", "راه‌اندازی و سرچ کنسول", "وقتی سایت بالا آمد، سرچ کنسول را وصل کنید تا داشبورد و پیگیری نتیجه‌ها فعال شود.", "launch", project["gsc"], False,
+                 "وصل است" if project["gsc"] else "بعد از راه‌اندازی سایت"),
         ]
     else:
         steps = [
             context,
-            step("gsc", "وضعیت کل سایت در سرچ کنسول", "مقایسهٔ دوره‌ای، افت‌ها و فرصت‌ها", "data" if project["gsc"] else "docs", snaps, f"{len(snaps)} اسنپ‌شات" if snaps else "هنوز داده‌ای نیست"),
-            step("review", "بررسی صفحه‌های مشکل‌دار", "روند، عبارت‌ها و وضعیت ایندکس هر صفحه", "review", pages and reviewed == len(pages),
+            step("gsc", "سرچ کنسول", "وضعیت کل سایت در سرچ کنسول", "دادهٔ سرچ کنسول را بگیرید تا افت‌ها و فرصت‌های سایت معلوم شود.", "data" if project["gsc"] else "launch", snaps, False,
+                 f"{len(snaps)} اسنپ‌شات" if snaps else "هنوز داده‌ای نیست"),
+            step("review", "صفحه‌ها", "بررسی صفحه‌های مشکل‌دار", "صفحه‌های مشکل‌دار را اضافه و بررسی کنید: روند، عبارت‌ها و وضعیت ایندکس.", "review", pages and reviewed == len(pages), reviewed,
                  f"{reviewed} از {len(pages)} صفحه بررسی شده" if pages else "صفحه‌ای انتخاب نشده"),
-            step("pages", "فهرست صفحه‌های سایت", "تا برای صفحه‌ای که هست، صفحهٔ تکراری پیشنهاد نشود", "map", store["pages"], f"{len(store['pages'])} صفحه" if store["pages"] else "هنوز خوانده نشده"),
-            step("keywords", "کلمات کلیدی", "کوئری‌های خود سایت، عبارت‌های مرتبط و کلمات رقیب", "keywords", total, counted),
+            step("pages", "فهرست صفحه‌ها", "فهرست صفحه‌های سایت", "آدرس صفحه‌های موجود را بگیرید تا برای صفحه‌ای که هست، صفحهٔ تکراری پیشنهاد نشود.", "map", store["pages"], False,
+                 f"{len(store['pages'])} صفحه" if store["pages"] else "هنوز خوانده نشده"),
+            step("keywords", "کلمات", "کلمات کلیدی", "کوئری‌های خود سایت را وارد کنید و عبارت‌های مرتبط و کلمات رقیب را اضافه کنید.", "keywords", total, total, counted),
             keyword_map, brief,
         ]
-    return {"mode": project["mode"], "steps": steps, "plan": "site-structure" if project["mode"] == "new" else "content-plan"}
+    return {"mode": project["mode"], "steps": steps, "plan": "site-structure" if project["mode"] == "new" else "content-plan",
+            "next_briefs": [{k: b[k] for k in ("id", "name", "section")} for b in wanted if not b["ready"]][:2]}

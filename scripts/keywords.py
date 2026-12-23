@@ -161,6 +161,18 @@ def edit_cluster(slug: str, cid: str, changes: dict) -> dict:
         return {"ok": True}
 
 
+def approve(slug: str, ids: list) -> dict:
+    """تأیید یکجای خوشه‌هایی که هنوز پیشنهادی‌اند؛ وضعیت‌های جلوتر عوض نمی‌شوند."""
+    with _lock:
+        store, wanted, count = load(slug), set(map(str, ids)), 0
+        for item in clusters.build(ws.load_project(slug), store)["clusters"]:
+            if item["id"] in wanted and item["status"] == clusters.STATUSES[0]:
+                store["clusters"].setdefault(item["id"], store["clusters"].pop(item["record"], {}))["status"] = clusters.STATUSES[1]
+                count += 1
+        _save(slug, store)
+        return {"approved": count}
+
+
 def mark_brief(slug: str, cid: str) -> None:
     with _lock:
         store = load(slug)
@@ -230,12 +242,26 @@ def research(slug: str, seed: str, kind: str, force: bool = False) -> dict:
     return {**saved, "rows": rows, "from_cache": not (force or not fresh), "quota": quota or load(slug)["quota"]}
 
 
-def history(slug: str) -> list[dict]:
-    out = []
-    for path in (ws.project_dir(slug) / "research").glob("*.json"):
-        data = json.loads(path.read_text("utf-8"))
-        out.append({"seed": data["seed"], "kind": data["kind"], "at": data["at"], "count": len(data["rows"])})
-    return sorted(out, key=lambda r: r["at"], reverse=True)[:20]
+def _researched(slug: str) -> list[dict]:
+    found = [json.loads(p.read_text("utf-8")) for p in (ws.project_dir(slug) / "research").glob("*.json")]
+    return sorted(found, key=lambda r: r["at"], reverse=True)
+
+
+def history(slug: str, found: list[dict] | None = None) -> list[dict]:
+    return [{"seed": r["seed"], "kind": r["kind"], "at": r["at"], "count": len(r["rows"])} for r in (_researched(slug) if found is None else found)]
+
+
+def seen_rivals(project: dict, found: list[dict]) -> list[dict]:
+    """دامنه‌هایی که در نتیجهٔ جست‌وجوهای همین پروژه کلیک می‌گیرند؛ از کش، بدون مصرف سهمیه."""
+    own, times = _domain(project), {}
+    for item in found:
+        if item["kind"] == "competitor":
+            continue
+        hosts = {re.sub(r"^(https?://)?(www\.)?", "", str(r).strip().lower()).split("/")[0] for r in item["rivals"]}
+        for host in hosts:
+            if "." in host and host != own:
+                times[host] = times.get(host, 0) + 1
+    return [{"host": h, "times": n} for h, n in sorted(times.items(), key=lambda t: (-t[1], t[0]))[:12]]
 
 
 def _needs_volume(store: dict) -> list[str]:
@@ -368,23 +394,32 @@ def import_text(slug: str, text: str) -> dict:
             raise ws.WorkspaceError("متن شبیه فهرست عبارت نیست. در هر سطر یک عبارت بنویسید یا جدولی با ستون keyword بگذارید.")
     with _lock:
         store = load(slug)
-        before, moved = len(store["keywords"]), 0
+        before, moved, planned = len(store["keywords"]), 0, {}
         for entry in entries:
-            key = _put(store, entry.get("keyword"), "import", _int(entry.get("volume")))
-            name = tidy(entry.get("cluster"))
-            if not key or not name:
-                continue
-            store["keywords"][key]["cluster"] = name
-            moved += 1
-            record, changes = store["clusters"].setdefault(f"m:{name}", {}), {}
+            name, changes = tidy(entry.get("cluster")), {}
             if entry.get("section") in clusters.SECTIONS:
                 changes["section"] = entry["section"]
             url = entry.get("target_url", "").strip("`<> ")
             if url.startswith("/") or (url and _own_url(project, url)):
                 changes["target_url"] = url
-            _edit(project, record, changes)
+            if changes and not name and "volume" not in entry:
+                # جدول ساختار سایت: فقط صفحهٔ خوشه‌های موجود را تعیین می‌کند و عبارت تازه‌ای نمی‌سازد
+                planned[nz.query_key(tidy(entry.get("keyword")))] = changes
+                continue
+            key = _put(store, entry.get("keyword"), "import", _int(entry.get("volume")))
+            if not key or not name:
+                continue
+            store["keywords"][key]["cluster"] = name
+            moved += 1
+            _edit(project, store["clusters"].setdefault(f"m:{name}", {}), changes)
+        placed = 0
+        for item in clusters.build(project, store)["clusters"] if planned else []:
+            changes = next((planned[k["key"]] for k in item["keywords"] if k["key"] in planned), None)
+            if changes:
+                _edit(project, store["clusters"].setdefault(item["id"], store["clusters"].pop(item["record"], {})), changes)
+                placed += 1
         _save(slug, store)
-        return {"added": len(store["keywords"]) - before, "clustered": moved, "pages": 0}
+        return {"added": len(store["keywords"]) - before, "clustered": moved, "placed": placed, "planned": len(planned), "pages": 0}
 
 
 # ---------- صفحه‌های سایت ----------
@@ -489,8 +524,8 @@ def read_sitemap(slug: str, url: str = "") -> dict:
 # ---------- نما ----------
 
 def view(slug: str) -> dict:
-    project, store = ws.load_project(slug), load(slug)
+    project, store, found = ws.load_project(slug), load(slug), _researched(slug)
     return {**clusters.build(project, store), "count": len(store["keywords"]), "needs_volume": len(_needs_volume(store)), "volume_batch": VOLUME_BATCH,
-            "pages_known": len(store["pages"]), "gsc_range": store["gsc_range"], "quota": store["quota"], "history": history(slug), "kinds": RESEARCH,
+            "pages_known": len(store["pages"]), "gsc_range": store["gsc_range"], "quota": store["quota"], "history": history(slug, found), "rivals": seen_rivals(project, found), "kinds": RESEARCH,
             "options": {"section": clusters.SECTIONS, "work_type": clusters.WORK_TYPES, "status": clusters.STATUSES}}
 

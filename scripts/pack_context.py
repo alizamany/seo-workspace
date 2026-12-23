@@ -47,6 +47,7 @@ SECTIONS = {
     "agents": "قوانین کلی (AGENTS.md)",
 }
 DEFAULT_SECTIONS = ["summary", "losing_pages", "zero_click", "striking", "cannibalization", "context", "rules", "agents"]
+BRIEFS = ("brief", "category-brief", "article-brief")  # بستهٔ این‌ها یا جوابشان، بریف خوشه را ساخته‌شده حساب می‌کند
 GSC_ONLY = {"summary", "losing_pages", "zero_click", "losing_page_queries", "winning_pages", "losing_queries", "winning_queries", "new_queries", "striking", "cannibalization", "low_ctr", "variants",
             "keyword", "page_queries", "page_report"}
 # بازبینی صفحه فقط بخش‌هایی را می‌پذیرد که به همان محدوده فیلتر می‌شوند؛ بقیه دربارهٔ کل سایت‌اند
@@ -503,7 +504,7 @@ def export_pack(slug: str, options: dict) -> dict:
     stem = f"{slug}-{options.get('playbook') or 'custom'}-{stamp}"
     ws.write_text(ws.EXPORTS / f"{stem}.md", pack["markdown"])
     ws.write_text(ws.EXPORTS / f"{stem}.html", render_html.page(pack["title"], pack["markdown"]))
-    if options.get("cluster") and options.get("playbook") in ("brief", "category-brief", "article-brief"):
+    if options.get("cluster") and options.get("playbook") in BRIEFS:
         kw.mark_brief(slug, options["cluster"])
     return {**pack, "files": [f"exports/{stem}.md", f"exports/{stem}.html"]}
 

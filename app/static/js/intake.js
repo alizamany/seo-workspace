@@ -1,4 +1,5 @@
 import { api, busy, el, field, go, num, toast } from './core.js';
+import { advance } from './flow.js';
 import { settingsForm } from './projects.js';
 
 const PATHS = {
@@ -41,12 +42,12 @@ export function newProject({ root, state, reload }) {
   const steps = [
     { title: 'این پروژه در چه وضعیتی است؟', help: 'پرسش‌ها و مرحله‌های بعدی با این جواب عوض می‌شوند.', body: () => cards(state, mode, (picked) => { mode = picked; form.mode(picked); step = 1; draw(); }) },
     { title: 'کدام سایت؟', body: () => [ideas, form.node], next: () => api('POST', '/api/projects/check', { ...form.read(), mode }) },
-    { title: 'از کسب‌وکار بگویید', help: 'هرچه را نمی‌دانید خالی بگذارید؛ بعداً از «شروع پروژه» کامل می‌شود.', body: () => el('div', { cls: 'form' }, about.fields(mode, pickKeys(true))) },
+    { title: 'از کسب‌وکار بگویید', help: 'هرچه را نمی‌دانید خالی بگذارید؛ بعداً در مرحلهٔ «پرسش‌ها» کامل می‌شود.', body: () => el('div', { cls: 'form' }, about.fields(mode, pickKeys(true))) },
     { get title() { return mode === 'new' ? 'کارفرما چه داده است؟' : 'تا امروز چه شده است؟'; }, help: 'این جواب‌ها در بریف‌ها و گزارش‌ها استفاده می‌شوند.', body: () => el('div', { cls: 'form' }, status.fields(mode, pickKeys(false))),
       next: async () => {
         const project = await api('POST', '/api/projects', { ...form.read(), mode, answers: { ...about.read(), ...status.read() } });
         await reload();
-        go(project.slug, 'start');
+        await advance(project.slug, 'context');
         report(project);
         return true;
       } },
@@ -81,8 +82,9 @@ export async function intake({ root, project, state, reload }) {
     const result = await api('POST', `/api/projects/${slug}/intake`, questions.read());
     if (!result.answered) throw new Error('هنوز به پرسشی جواب نداده‌اید.');
     await reload();
-    go(slug, 'start');
-    toast(`${num(result.answered)} جواب ذخیره شد.`);
+    const { steps } = await api('GET', `/api/projects/${slug}/workflow`);
+    if (steps[0].done) await advance(slug, 'context'); else await intake({ root, project, state, reload });
+    toast(`${num(result.answered)} جواب ذخیره شد.${steps[0].done ? '' : ' پرسش‌های باقی‌مانده همین‌جا هستند.'}`);
     report(result);
   }) }, 'ذخیرهٔ جواب‌ها'))] : el('p', {}, 'همهٔ پرسش‌ها جواب دارند. ', el('button', { cls: 'link', onclick: () => go(slug, 'docs') }, 'ویرایش جواب‌ها'))));
 }

@@ -1,8 +1,8 @@
 import { api, busy, csv, el, field, go, num, table, toast } from './core.js';
+import { openBrief } from './flow.js';
 import { act } from './keywords.js';
 
 const ISSUES = { cannibalization: 'هم‌خوری', intent_mismatch: 'نوع صفحهٔ نامناسب', homepage_targeting: 'صفحهٔ اصلی رتبه دارد', shared_url: 'صفحهٔ مشترک', no_data: 'بدون داده' };
-const BRIEFS = { بلاگ: 'article-brief', دسته: 'category-brief' };
 const PRIORITY = { 3: 'بالا', 2: 'متوسط', 1: 'کم' };
 const list = (c) => c.keywords.map((k) => k.keyword);
 // نام و ترتیب ستون‌ها با اسکیل kw-url-mapping یکی است تا content-calendar مستقیم بخواند
@@ -28,7 +28,7 @@ export async function map({ root, project, state, params }) {
     toast(r.warning || `${num(r.found)} صفحه خوانده شد؛ ${num(r.added)} مورد تازه بود.${r.failed ? ` ${num(r.failed)} نقشه خوانده نشد.` : ''}`);
     await again();
   });
-  const pages = el('section', { cls: 'panel' }, el('header', {}, el('h2', {}, 'صفحه‌های سایت'), el('span', { cls: 'muted small' }, data.pages_known ? `${num(data.pages_known)} صفحه شناخته شده` : 'هنوز خوانده نشده')),
+  const pagesBody = [el('header', {}, el('h2', {}, 'صفحه‌های سایت'), el('span', { cls: 'muted small' }, data.pages_known ? `${num(data.pages_known)} صفحه شناخته شده` : 'هنوز خوانده نشده')),
     el('p', { cls: 'muted small', style: 'margin-bottom:.5rem' }, 'با خواندن نقشهٔ سایت، برای صفحه‌هایی که وجود دارند ولی در گوگل دیده نمی‌شوند صفحهٔ تکراری پیشنهاد نمی‌شود.'),
     project.sample ? null : [
       el('div', { cls: 'row grow' }, address, el('button', { cls: 'btn', onclick: read('sitemap', () => ({ url: address.value })) }, 'خواندن نقشهٔ سایت'),
@@ -36,13 +36,16 @@ export async function map({ root, project, state, params }) {
       el('details', { style: 'margin-top:.8rem' }, el('summary', {}, 'سایت اجازهٔ خواندن نمی‌دهد؟ محتوای sitemap را بچسبانید'),
         el('div', { cls: 'form', style: 'margin-top:.6rem' }, el('p', { cls: 'muted small' }, 'sitemap را در مرورگر خودتان باز کنید، همه را انتخاب و کپی کنید و اینجا بچسبانید؛ یا فایل ذخیره‌شده‌اش را بدهید. چند sitemap را پشت سر هم هم می‌شود گذاشت.'),
           pasted, el('input', { type: 'file', multiple: true, accept: '.xml,.txt,.html,.csv', 'aria-label': 'فایل sitemap', onchange: async (e) => { pasted.value = (await Promise.all([...e.target.files].map((f) => f.text()))).join('\n'); } }),
-          el('div', {}, el('button', { cls: 'btn main', onclick: read('pagestext', () => ({ text: pasted.value })) }, 'افزودن صفحه‌ها'))))]);
+          el('div', {}, el('button', { cls: 'btn main', onclick: read('pagestext', () => ({ text: pasted.value })) }, 'افزودن صفحه‌ها'))))]];
+  // سایتی که هنوز بالا نیامده صفحه‌ای برای خواندن ندارد
+  const pages = project.gsc || data.pages_known ? el('section', { cls: 'panel' }, pagesBody) : el('details', { cls: 'panel' }, el('summary', {}, 'سایت از قبل صفحه‌هایی دارد؟ فهرستشان را بدهید'), el('div', { style: 'margin-top:.8rem' }, pagesBody.slice(1)));
   if (!clusters.length) {
     return root.replaceChildren(el('section', { cls: 'panel' }, el('p', {}, 'کیورد مپ از بانک کلمات ساخته می‌شود و بانک کلمات این پروژه خالی است.'),
-      el('button', { cls: 'btn main', style: 'margin-top:.6rem', onclick: () => go(slug, 'keywords') }, 'افزودن کلمات')), pages);
+      el('button', { cls: 'btn main', style: 'margin-top:.6rem', onclick: () => go(slug, 'keywords', { step: params.step && 'keywords' }) }, 'افزودن کلمات')), pages);
   }
 
-  const brief = (c) => go(slug, 'pack', { playbook: BRIEFS[c.section] || 'brief', cluster: c.id });
+  const guided = project.mode === 'new' || params.step;
+  const brief = (c) => openBrief(slug, c, guided && 'brief');
   const save = (c, changes) => act(slug, 'cluster', { id: c.id, ...changes });
   const choose = (c, name, values) => el('select', {}, el('option', { value: '' }, `خودکار (${c[name]})`), values.map((v) => el('option', { value: v }, v)));
   const editor = (c) => {
@@ -70,10 +73,20 @@ export async function map({ root, project, state, params }) {
   let step = 60;
   const visible = () => clusters.filter((c) => (!section.value || c.section === section.value) && (!work.value || c.work_type === work.value) && (!status.value || c.status === status.value)
     && `${c.name} ${c.topic} ${c.target_label} ${list(c).join(' ')}`.includes(text.value.trim()));
+  // تأیید یکجا فقط همان ردیف‌هایی را می‌گیرد که با فیلتر فعلی مانده‌اند
+  const approve = el('button', { cls: 'btn main', onclick: busy(async () => {
+    const waiting = visible().filter((c) => c.status === options.status[0]);
+    if (!confirm(`${num(waiting.length)} خوشه تأیید شود؟`)) return;
+    const r = await act(slug, 'approve', { ids: waiting.map((c) => c.id) });
+    toast(`${num(r.approved)} خوشه تأیید شد.`);
+    await again();
+  }) });
+  const count = () => { const n = visible().filter((c) => c.status === options.status[0]).length; approve.hidden = !n; approve.textContent = `تأیید ${n === clusters.length ? 'همهٔ' : ''} ${num(n)} خوشه`; };
   const draw = () => {
     const rows = visible();
+    count();
     const small = (c, name, entries) => el('select', { 'aria-label': `${name === 'status' ? 'وضعیت' : 'اولویت'} ${c.name}`, onchange: async (e) => {
-      try { await save(c, { [name]: e.target.value }); c[name] = e.target.value; toast('ذخیره شد.'); } catch (error) { toast(error.message); }
+      try { await save(c, { [name]: e.target.value }); c[name] = e.target.value; count(); toast('ذخیره شد.'); } catch (error) { toast(error.message); }
     } }, entries.map(([value, title]) => el('option', { value, selected: String(c[name]) === String(value) }, title)));
     const head = ['خوشه', 'نیت', 'صفحهٔ هدف', 'نوع کار', 'حجم', 'نمایش', 'جایگاه', 'اولویت', 'وضعیت', ''];
     box.replaceChildren(rows.length ? el('div', { cls: 'table map' }, el('table', {}, el('thead', {}, el('tr', {}, head.map((h) => el('th', { scope: 'col' }, h)))),
@@ -100,6 +113,6 @@ export async function map({ root, project, state, params }) {
     el('header', {}, el('div', {}, el('h2', {}, 'کیورد مپ'), el('p', { cls: 'muted small' }, `${num(clusters.length)} خوشه، ${num(fresh)} صفحهٔ تازهٔ پیشنهادی، ${num(issues.length)} تصمیم باز. پیشنهادها با واژه‌ها و سرچ کنسول ساخته شده‌اند، نه SERP.`)),
       el('div', { cls: 'row' }, el('button', { cls: 'link small', onclick: () => csv('keyword-map', MAP_CSV, visible()) }, 'خروجی keyword-map.csv'),
         issues.length > 0 && el('button', { cls: 'link small', onclick: () => csv('map-issues', issueCsv, issues) }, 'خروجی map-issues.csv'),
-        el('button', { cls: 'btn pack', onclick: () => go(slug, 'pack', { playbook: 'map-review' }) }, 'بازبینی با Claude'))),
+        el('button', { cls: 'btn pack', onclick: () => go(slug, 'pack', { playbook: 'map-review', step: params.step }) }, 'بازبینی با Claude'), approve)),
     el('div', { cls: 'row inline', style: 'margin-bottom:.7rem' }, text, section, work, status), box), pages);
 }

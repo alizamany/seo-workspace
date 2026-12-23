@@ -1,19 +1,25 @@
-import { api, busy, el, go, num, toast } from './core.js';
+import { api, busy, digits, el, go, num, toast } from './core.js';
+import { enter } from './flow.js';
 
 export async function start({ root, project, state }) {
   const { mode, steps, plan } = await api('GET', `/api/projects/${project.slug}/workflow`);
-  const next = steps.find((s) => !s.done);
+  const next = steps.find((s) => !s.done && !s.passed), at = steps.indexOf(next);
   const task = el('textarea', { rows: 2, 'aria-label': 'تسک', placeholder: 'مثلاً: برای سه دستهٔ اصلی Title و Meta تازه پیشنهاد بده', onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } } });
   const send = () => { if (task.value.trim()) go(project.slug, 'pack', { task: task.value.trim().slice(0, 1500) }); else task.focus(); };
   const books = state.playbooks.filter((b) => (!b.mode || b.mode === mode) && !b.required.length).slice(0, 4);
-  root.replaceChildren(el('section', { cls: 'hello' }, el('h2', {}, `برای ${project.name} چه کار کنیم؟`),
+  // پروژهٔ از صفر یک کار مشخص دارد: ادامه از همان مرحله‌ای که مانده است
+  const resume = mode === 'new' && next && el('section', { cls: 'panel spot' }, el('div', {}, el('p', { cls: 'muted small' }, `مرحلهٔ ${num(at + 1)} از ${num(steps.length)}`), el('h2', {}, next.title), el('p', {}, next.how), next.started && el('p', { cls: 'muted small' }, digits(next.state))),
+    el('button', { cls: 'btn main', onclick: () => enter(project.slug, next) }, next.started || at ? 'ادامهٔ کار' : 'شروع'));
+  const hello = el('section', { cls: 'hello' }, el('h2', {}, `برای ${project.name} چه کار کنیم؟`),
     el('div', { cls: 'composer' }, task, el('div', { cls: 'row spread' }, el('span', { cls: 'muted small' }, 'با داده‌های پروژه بسته می‌شود تا در Claude یا Gemini بگذارید.'), el('button', { cls: 'btn main', onclick: send }, 'ساخت بسته'))),
-    el('div', { cls: 'pills' }, books.map((b) => el('button', { cls: 'pick', title: b.description, onclick: () => go(project.slug, 'pack', { playbook: b.id }) }, b.title)))),
+    el('div', { cls: 'pills' }, books.map((b) => el('button', { cls: 'pick', title: b.description, onclick: () => go(project.slug, 'pack', { playbook: b.id }) }, b.title))));
+  const list = el('ol', { cls: 'steps' }, steps.map((s) => el('li', { cls: s.done ? 'done' : s === next ? 'next' : null },
+    el('div', {}, el('strong', {}, s.title), el('p', { cls: 'muted small' }, s.how)),
+    el('span', { cls: 'small' }, digits(s.done ? `انجام شد: ${s.state}` : s.passed ? `رد شده: ${s.state}` : s.state)),
+    el('button', { cls: `btn${s === next && !resume ? ' main' : ''}`, 'aria-label': `رفتن به ${s.title}`, onclick: () => enter(project.slug, s) }, s.done ? 'مرور' : s.passed ? 'تکمیل' : s === next ? 'ادامه' : 'رفتن'))));
+  root.replaceChildren(resume || hello,
   !mode && el('div', { cls: 'notice' }, 'مسیر این پروژه مشخص نیست: از صفر شروع می‌شود یا بهینه‌سازی سایت موجود است؟ ', el('button', { cls: 'link', onclick: () => go(project.slug, 'intake') }, 'انتخاب مسیر')) || '',
-  el('ol', { cls: 'steps' }, steps.map((s) => el('li', { cls: s.done ? 'done' : s === next ? 'next' : null },
-    el('div', {}, el('strong', {}, s.title), el('p', { cls: 'muted small' }, s.why)),
-    el('span', { cls: 'small' }, (s.done ? `انجام شد: ${s.state}` : s.state).replace(/\d+/g, (n) => num(+n))),
-    el('button', { cls: `btn${s === next ? ' main' : ''}`, 'aria-label': `رفتن به ${s.title}`, onclick: () => go(project.slug, s.tab, s.playbook ? { playbook: s.playbook } : {}) }, s.done ? 'مرور' : 'شروع')))),
+  list, resume ? hello : '',
   plan === 'content-plan' ? el('p', {}, el('button', { cls: 'link', onclick: () => go(project.slug, 'pack', { playbook: plan }) }, 'ساخت برنامهٔ ۹۰روزه از همین داده‌ها')) : '');
 }
 

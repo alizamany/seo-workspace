@@ -165,6 +165,16 @@ def workflow(_, slug):
     return intake.workflow(slug)
 
 
+@route("GET", "/api/projects/([^/]+)/briefs")
+def briefs(_, slug):
+    return {"items": intake.briefs(slug)}
+
+
+@route("POST", "/api/projects/([^/]+)/workflow")
+def pass_step(params, slug):
+    return intake.pass_step(slug, str(params.get("step") or ""))
+
+
 @route("GET", "/api/projects/([^/]+)/intake")
 def open_questions(_, slug):
     return {"open": intake.open_questions(slug)}
@@ -243,6 +253,7 @@ KEYWORD_ACTIONS = {
     "pagesgsc": lambda s, p: keywords.pages_from_gsc(s),
     "pagestext": lambda s, p: keywords.pages_from_text(s, str(p.get("text") or "")),
     "tracker": lambda s, p: tracker.add_all(s, [i for i in _list(p, "ids") if own_tracker(s, str(i))]),
+    "approve": lambda s, p: keywords.approve(s, _list(p, "ids")),
     "cluster": lambda s, p: keywords.edit_cluster(s, str(p.get("id") or ""), p),
 }
 
@@ -298,7 +309,10 @@ def kept_answers(params, slug):
 def keep_answer(params, slug, action):
     if action == "remove":
         return answers.remove(slug, str(params.get("id") or ""))
-    return answers.add(slug, *(str(params.get(k) or "") for k in ("playbook", "subject", "text")))
+    kept = answers.add(slug, *(str(params.get(k) or "") for k in ("playbook", "subject", "text")))
+    if params.get("cluster") and params.get("playbook") in pack_context.BRIEFS:
+        keywords.mark_brief(slug, str(params["cluster"]))
+    return kept
 
 
 @route("GET", "/api/projects/([^/]+)/tracker")
@@ -325,13 +339,17 @@ def create(params):
     project = ws.create_project(params)
     answers = params.get("answers")
     result = intake.answer(project["slug"], answers) if isinstance(answers, dict) else {}
+    if project["mode"]:
+        intake.pass_step(project["slug"], "context")  # همین حالا پرسیده شد؛ بی‌جواب‌ها در همان مرحله می‌مانند
     auto.wake.set()
     return {**project, **result}
 
 
 @route("PUT", "/api/projects/([^/]+)", "admin")
 def update(params, slug):
-    return ws.update_project(slug, params)
+    project = ws.update_project(slug, params)
+    auto.wake.set()  # سرچ کنسولی که تازه وصل شده منتظر دور بعد نمی‌ماند
+    return project
 
 
 @route("GET", "/api/projects/([^/]+)/dashboard", "viewer")
