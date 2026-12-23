@@ -60,5 +60,5 @@ async function render() {
   }
 }
 
-addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
+addEventListener('hashchange', () => { if (!state) return; render(); scrollTo(0, 0); });
 reload().then(render).catch((error) => main.replaceChildren(el('div', { cls: 'notice bad' }, error.message)));
