@@ -74,7 +74,7 @@ def re2_escape(text: str) -> str:
     return re.sub(r"([\\.+*?()|\[\]{}^$])", r"\\\1", text)
 
 
-def fetch(slug: str, job: str, span: dict, query: str = "", force: bool = False) -> dict:
+def fetch(slug: str, job: str, span: dict, query: str = "", force: bool = False, auto: bool = False) -> dict:
     project = ws.load_project(slug)
     if project.get("sample"):
         raise ws.WorkspaceError("پروژهٔ نمونه دادهٔ ساختگی دارد و به MCP وصل نمی‌شود. یک پروژهٔ تازه بسازید.")
@@ -90,7 +90,7 @@ def fetch(slug: str, job: str, span: dict, query: str = "", force: bool = False)
         raise ws.WorkspaceError("پاسخ MCP متعلق به این Property نبود و ذخیره نشد.")
     kind = {"daily_current": "daily", "daily_previous": "daily",
             "keyword_current": "keyword", "keyword_previous": "keyword"}.get(job, job)
-    extra = {"query": query.strip()} if kind == "keyword" else {}
+    extra = {**({"query": query.strip()} if kind == "keyword" else {}), **({"auto": True} if auto else {})}
     snap = ws.save_snapshot(slug, kind, tool, args, data, "mcp", **extra)
     return {"job": job, "from_cache": False, "fetched_at": snap["meta"]["fetched_at"], "warnings": _warnings(data)}
 

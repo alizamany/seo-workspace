@@ -84,6 +84,21 @@ summary{cursor:pointer}
 .findings{list-style:none;margin:0 0 1rem;padding:0}.findings li{display:grid;grid-template-columns:96px minmax(0,1fr);gap:.8rem;padding:.6rem 0;border-top:1px solid var(--line);align-items:start}
 .findings .tag{text-align:center}
 
+/* ورود و حساب */
+.me{display:flex;align-items:center;gap:.5rem;padding-inline-end:.7rem}.me a{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+body.out{display:block}body.out #side{display:none}body.out main{max-width:none!important}
+.gate{max-width:420px;margin:12vh auto 0}.gate .brand{font-weight:700;font-size:1.05rem;padding:0 .2rem .9rem}.gate h1{font-size:1.35rem}.gate .panel{padding:1.5rem 1.6rem}.gate .btn.main{padding:.5rem 1.1rem}
+input[readonly]{background:var(--ground)!important}
+
+/* اقدام‌ها و نمای همهٔ پروژه‌ها */
+.tasks{list-style:none;margin:0;padding:0}.tasks>li{display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:1.2rem;padding:1rem 0;border-top:1px solid var(--line);align-items:start}.tasks>li:first-child{border-top:0}
+.tasks .gain strong{display:block;font-size:1.35rem;line-height:1.4}.tasks .do{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;justify-content:flex-end;max-width:330px}
+.why{list-style:none;margin:.3rem 0 0;padding:0}.why li{display:flex;gap:.6rem;align-items:baseline;padding:.12rem 0;font-size:.92rem}.why .tag{flex:none;min-width:96px;text-align:center}
+.finish{display:grid;grid-template-columns:170px minmax(0,1fr) auto auto;gap:.7rem;align-items:end;margin-top:.8rem}
+.site{display:grid;grid-template-columns:minmax(0,1.3fr) 120px 120px 180px minmax(0,2fr);gap:1.4rem;align-items:start}.site .big{display:block;font-size:1.35rem;line-height:1.4}.site .wide{grid-column:2/5}.site h2 a{color:inherit;text-decoration:none}.site h2 a:hover{text-decoration:underline}.spark{width:180px}.notes p{margin-bottom:.2rem}
+main[data-width=narrow] .site{grid-template-columns:minmax(0,1.3fr) 110px 110px minmax(0,2fr)}main[data-width=narrow] .spark{display:none}main[data-width=narrow] .site .wide{grid-column:2/4}
+.reading{margin-top:.9rem;padding-top:.9rem;border-top:1px solid var(--line)}.reading .three{margin:.6rem 0}.heads{list-style:none;padding:0;margin:.4rem 0}
+
 /* نوار سنجه‌ها */
 .figures{display:grid;grid-template-columns:repeat(4,1fr);margin-bottom:1.1rem;background:var(--paper);border:1px solid var(--line);border-radius:16px}
 .figures.flat{margin:.6rem 0;border:0}.figures.flat>div{padding:.3rem 1rem}.figures>div{padding:1rem 1.3rem}
@@ -177,3 +192,5 @@ main{padding:1rem}.hello{margin-top:.5rem}.hello h2{font-size:1.35rem}.composer 
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 @media(max-width:760px){.width{display:none}}
 @media(max-width:1000px){main[data-width] .builder{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:1000px){.site,main[data-width] .site{grid-template-columns:1fr 1fr}.site>:first-child,.site .notes,.site .wide,main[data-width] .site .wide{grid-column:1/-1}.spark{display:none}.tasks>li{grid-template-columns:minmax(0,1fr)}.tasks>li>.gain:not(:has(strong)){order:2}.tasks .gain strong{display:inline;margin-inline-end:.4rem}.tasks .do{justify-content:flex-start;max-width:none}.finish{grid-template-columns:1fr}}
+@media(max-width:760px){.gate{margin-top:5vh}}

@@ -1,22 +1,19 @@
 """سرور داشبورد، فقط با کتابخانهٔ استاندارد. پیش‌فرض 127.0.0.1 و بدون رمز است.
 
-با HOST=0.0.0.0 (روی سرور، پشت پروکسی HTTPS) ورود با رمز اجباری می‌شود.
+با HOST=0.0.0.0 (روی سرور، پشت پروکسی HTTPS) ورود با حساب کاربری اجباری می‌شود.
 
     python app/server.py
 """
 from __future__ import annotations
 
 import argparse
-import base64
 import hashlib
-import hmac
 import json
 import os
 import re
 import secrets
 import sys
 import threading
-import time
 import webbrowser
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,7 +23,9 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import fetch  # noqa: E402
+import actions  # noqa: E402
 import answers  # noqa: E402
+import auto  # noqa: E402
 import intake  # noqa: E402
 import keywords  # noqa: E402
 import mcp_client  # noqa: E402
@@ -36,6 +35,7 @@ import pack_context  # noqa: E402
 import review  # noqa: E402
 import reportage  # noqa: E402
 import tracker  # noqa: E402
+import users  # noqa: E402
 import workspace as ws  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -44,13 +44,14 @@ MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", 
 MAX_BODY = 20 * 1024 * 1024
 MIN_PASSWORD = 12
 ROUTES: list[tuple[str, re.Pattern, object]] = []
-REQUEST = threading.local()  # base: نشانی عمومی برنامه در همین درخواست
+REQUEST = threading.local()  # base: نشانی عمومی برنامه، user: کاربر، token: نشست، ip
 LOGIN: dict[str, dict] = {}
 
 
-def route(method: str, pattern: str):
+def route(method: str, pattern: str, role: str = "editor"):
+    """role حداقل نقش است؛ public یعنی بدون ورود. مسیرهای پروژه‌ای جدا هم بررسی می‌شوند که پروژه برای کاربر باز باشد."""
     def register(handler):
-        ROUTES.append((method, re.compile(f"^{pattern}$"), handler))
+        ROUTES.append((method, re.compile(f"^{pattern}$"), handler, role, pattern.startswith("/api/projects/([^/]+)")))
         return handler
     return register
 
@@ -73,21 +74,25 @@ def span_from(params: dict) -> dict:
     return fetch.periods(days, params.get("compare") or "previous")
 
 
-@route("GET", "/api/state")
+def mine(projects: list[dict]) -> list[dict]:
+    return [p for p in projects if users.can(REQUEST.user, p["slug"])]
+
+
+@route("GET", "/api/state", "viewer")
 def state(_):
     books = [{k: v for k, v in b.items() if k != "task"} for b in pack_context.load_playbooks()]
-    return {"projects": ws.list_projects(), "playbooks": books, "sections": pack_context.SECTIONS,
+    return {"user": REQUEST.user, "projects": mine(ws.list_projects()), "playbooks": books, "sections": pack_context.SECTIONS,
             "default_sections": pack_context.DEFAULT_SECTIONS, "jobs": fetch.JOBS, "keyword_jobs": fetch.KEYWORD_JOBS,
             "mcp": mcp_client.configured(), "signal": mcp_client.configured("seosignal"), "triboon": mcp_client.configured("triboon"), "logins": [k for k, v in ws.connections().items() if v.get("grant")], "languages": ws.LANGUAGES,
             "gsc_sections": sorted(pack_context.GSC_ONLY), "scoped_sections": pack_context.SCOPED_SECTIONS, "modes": ws.MODES, "questions": intake.questions()}
 
 
-@route("GET", "/api/sites")
+@route("GET", "/api/sites", "admin")
 def sites(_):
     return {"sites": mcp_client.call("gsc_list_sites", {}).get("sites", [])}
 
 
-@route("POST", "/api/connections/([a-z]+)")
+@route("POST", "/api/connections/([a-z]+)", "admin")
 def connect(params, server):
     try:
         return {"sites": mcp_client.connect(server, str(params.get("url") or ""), str(params.get("header") or ""))}
@@ -95,10 +100,64 @@ def connect(params, server):
         return {"login": oauth.begin(server, need.url, need.challenge, f"{REQUEST.base}/oauth/callback")}
 
 
-@route("GET", "/api/login-result")
+@route("GET", "/api/login-result", "admin")
 def login_result(_):
     """نتیجهٔ آخرین ورود مرورگری، فقط یک بار. در نشانی نمی‌آید تا لینک ساختگی نتواند پیام جعلی نشان دهد."""
     return {"result": LOGIN.pop("result", None)}
+
+
+# ---------- حساب کاربری ----------
+
+@route("POST", "/api/login", "public")
+def login(params):
+    REQUEST.set_session(users.login(str(params.get("username") or ""), str(params.get("password") or ""), REQUEST.ip))
+    return {"ok": True}
+
+
+@route("POST", "/api/link", "public")
+def open_link(params):
+    """لینک دعوت یا رمز تازه. بدون رمز فقط اطلاعات لینک را می‌دهد."""
+    token = str(params.get("token") or "")
+    if not params.get("password"):
+        return users.link_info(token)
+    REQUEST.set_session(users.use_link(token, params))
+    return {"ok": True}
+
+
+@route("POST", "/api/logout", "viewer")
+def logout(_):
+    users.logout(REQUEST.token)
+    REQUEST.set_session("")
+    return {"ok": True}
+
+
+@route("POST", "/api/account", "viewer")
+def account(params):
+    if not REQUEST.user["username"]:
+        raise ws.WorkspaceError("در اجرای لوکال حساب کاربری لازم نیست.")
+    return users.change(REQUEST.user["username"], params, REQUEST.token)
+
+
+@route("GET", "/api/users", "admin")
+def user_list(_):
+    return users.listing()
+
+
+USER_ACTIONS = {
+    "invite": lambda p, name: {"token": users.invite(str(p.get("role") or ""), p.get("projects"), p.get("note"))},
+    "cancel": lambda p, name: users.cancel_invite(str(p.get("id") or "")),
+    "reset": lambda p, name: {"token": users.reset(name)},
+    "access": lambda p, name: users.set_access(name, str(p.get("role") or ""), p.get("projects")),
+    "remove": lambda p, name: users.remove(name),
+}
+
+
+@route("POST", "/api/users/(invite|cancel|reset|access|remove)", "admin")
+def user_action(params, action):
+    name = str(params.get("username") or "")
+    if action == "remove" and name == REQUEST.user["username"]:
+        raise ws.WorkspaceError("حساب خودتان را نمی‌توانید حذف کنید.")
+    return USER_ACTIONS[action](params, name)
 
 
 @route("GET", "/api/projects/([^/]+)/workflow")
@@ -116,21 +175,43 @@ def answer(params, slug):
     return intake.answer(slug, params)
 
 
-@route("GET", "/api/projects/([^/]+)/review")
+@route("GET", "/api/overview", "viewer")
+def overview(_):
+    return {"projects": auto.overview(mine(ws.list_projects()))}
+
+
+@route("GET", "/api/projects/([^/]+)/actions", "viewer")
+def action_list(_, slug):
+    return actions.view(slug)
+
+
+@route("POST", "/api/projects/([^/]+)/actions")
+def action_change(params, slug):
+    return actions.change(slug, params)
+
+
+@route("POST", "/api/projects/([^/]+)/actions/measure")
+def action_measure(params, slug):
+    return actions.measure(slug, str(params.get("id") or ""))
+
+
+@route("GET", "/api/projects/([^/]+)/review", "viewer")
 def review_pages(_, slug):
     return review.view(slug)
 
 
-@route("GET", "/api/projects/([^/]+)/review/detail")
+@route("GET", "/api/projects/([^/]+)/review/detail", "viewer")
 def review_detail(params, slug):
     return review.detail(slug, str(params.get("url") or ""))
 
 
-@route("POST", "/api/projects/([^/]+)/review/(add|remove|fetch)")
+@route("POST", "/api/projects/([^/]+)/review/(add|remove|fetch|content)")
 def review_action(params, slug, action):
     url = str(params.get("url") or "")
     if action == "add":
         return review.add(slug, str(params.get("text") or ""))
+    if action == "content":
+        return review.read_content(slug, url, str(params.get("text") or ""))
     return review.remove(slug, url) if action == "remove" else review.fetch_page(slug, url, str(params.get("baseline") or "previous"))
 
 
@@ -145,6 +226,11 @@ def _list(params: dict, name: str) -> list:
     return params[name]
 
 
+def own_tracker(slug: str, project_id: str) -> bool:
+    """پایش سایت‌های دیگر حساب سئو سیگنال فقط برای مدیر باز است."""
+    return REQUEST.user["role"] == "admin" or any(p["id"] == project_id for p in tracker.suggest(slug)["mine"])
+
+
 KEYWORD_ACTIONS = {
     "research": lambda s, p: keywords.research(s, str(p.get("seed") or ""), str(p.get("kind") or ""), bool(p.get("force"))),
     "add": lambda s, p: keywords.add(s, _list(p, "items"), "tracker" if p.get("source") == "tracker" else "seosignal"),
@@ -156,7 +242,7 @@ KEYWORD_ACTIONS = {
     "sitemap": lambda s, p: keywords.read_sitemap(s, str(p.get("url") or "")),
     "pagesgsc": lambda s, p: keywords.pages_from_gsc(s),
     "pagestext": lambda s, p: keywords.pages_from_text(s, str(p.get("text") or "")),
-    "tracker": lambda s, p: tracker.add_all(s, _list(p, "ids")),
+    "tracker": lambda s, p: tracker.add_all(s, [i for i in _list(p, "ids") if own_tracker(s, str(i))]),
     "cluster": lambda s, p: keywords.edit_cluster(s, str(p.get("id") or ""), p),
 }
 
@@ -198,7 +284,7 @@ def media_categories(_):
     return {"categories": reportage.categories()}
 
 
-@route("GET", "/api/tracker")
+@route("GET", "/api/tracker", "admin")
 def tracked_sites(_):
     return {"sites": tracker.sites() if mcp_client.configured("seosignal") else []}
 
@@ -217,34 +303,38 @@ def keep_answer(params, slug, action):
 
 @route("GET", "/api/projects/([^/]+)/tracker")
 def tracked(params, slug):
-    return tracker.suggest(slug, bool(params.get("force")))
+    found = tracker.suggest(slug, bool(params.get("force")))
+    return found if REQUEST.user["role"] == "admin" else {**found, "others": []}
 
 
 @route("GET", "/api/projects/([^/]+)/tracker/([0-9]+)")
 def tracked_rows(_, slug, project_id):
+    if not own_tracker(slug, project_id):
+        raise users.Denied("این پایش برای سایت دیگری است.")
     return {"rows": tracker.rows(slug, project_id)}
 
 
-@route("POST", "/api/projects/check")
+@route("POST", "/api/projects/check", "admin")
 def check(params):
     ws.check_new(params)
     return {"ok": True}
 
 
-@route("POST", "/api/projects")
+@route("POST", "/api/projects", "admin")
 def create(params):
     project = ws.create_project(params)
     answers = params.get("answers")
     result = intake.answer(project["slug"], answers) if isinstance(answers, dict) else {}
+    auto.wake.set()
     return {**project, **result}
 
 
-@route("PUT", "/api/projects/([^/]+)")
+@route("PUT", "/api/projects/([^/]+)", "admin")
 def update(params, slug):
     return ws.update_project(slug, params)
 
 
-@route("GET", "/api/projects/([^/]+)/dashboard")
+@route("GET", "/api/projects/([^/]+)/dashboard", "viewer")
 def dashboard(params, slug):
     return normalize.build_dashboard(slug, params.get("view", ""))
 
@@ -316,21 +406,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"ok": True})
             if not self.trusted(method):
                 return self.reply(403, {"error": "درخواست از خارج از برنامه رد شد."})
-            if not self.authorized():
-                return self.send(401, "رمز لازم است.".encode(), MIME[".txt"], {"WWW-Authenticate": 'Basic realm="SEO Workspace", charset="UTF-8"'})
-            REQUEST.base = self.base()
+            self.extra = {}
+            REQUEST.base, REQUEST.token, REQUEST.ip, REQUEST.set_session = self.base(), self.token(), self.address(), self.set_session
+            user = REQUEST.user = users.who(REQUEST.token) if getattr(self.server, "login", False) else users.LOCAL
+            query = {k: v[0] for k, v in parse_qs(parts.query).items()} if method == "GET" else {}
             if method == "GET" and parts.path == "/oauth/callback":
-                return self.login_done({k: v[0] for k, v in parse_qs(parts.query).items()})
+                return self.login_done(query)
             if method == "GET" and not parts.path.startswith("/api/"):
                 return self.static(unquote(parts.path))
-            params = {k: v[0] for k, v in parse_qs(parts.query).items()} if method == "GET" else self.body()
-            for verb, pattern, handler in ROUTES:
+            for verb, pattern, handler, role, scoped in ROUTES:
                 match = pattern.match(parts.path)
                 if match and verb == method:
-                    return self.reply(200, handler(params, *match.groups()))
+                    if role != "public":
+                        refused = self.refusal(user, role, match[1] if scoped else "", parts.path)
+                        if refused:
+                            return self.reply(*refused)
+                    return self.reply(200, handler(query if method == "GET" else self.body(), *match.groups()))
             self.reply(404, {"error": "مسیر پیدا نشد."})
         except ws.WorkspaceError as exc:
-            self.reply(400, {"error": str(exc)})
+            self.reply(getattr(exc, "status", 0) if isinstance(exc, (users.Denied, users.TooMany)) else 400, {"error": str(exc)})
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as exc:  # noqa: BLE001 - خطای پیش‌بینی‌نشده باید در ترمینال دیده شود
@@ -348,33 +442,45 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return method == "GET" or self.headers.get("Content-Type", "").startswith("application/json")
 
+    def refusal(self, user: dict | None, role: str, slug: str, path: str) -> tuple | None:
+        if not user:
+            return 401, {"error": "وارد حساب خود شوید."}
+        if user["must_change"] and path not in ("/api/state", "/api/account", "/api/logout"):
+            return 403, {"error": "اول نام کاربری و رمز خودتان را بگذارید."}
+        if users.RANK[user["role"]] < users.RANK[role]:
+            return 403, {"error": "نقش شما اجازهٔ این کار را ندارد."}
+        if slug and not users.can(user, slug):
+            return 403, {"error": "این پروژه برای حساب شما باز نیست."}
+        return None
+
+    def cookie_name(self) -> str:
+        return "__Host-sid" if self.base().startswith("https") else "sid"
+
+    def token(self) -> str:
+        pairs = (part.strip().partition("=") for part in (self.headers.get("Cookie") or "").split(";"))
+        return next((value for name, _, value in pairs if name == self.cookie_name()), "")
+
+    def set_session(self, token: str) -> None:
+        safe = "; Secure" if self.cookie_name().startswith("__Host-") else ""
+        self.extra["Set-Cookie"] = f"{self.cookie_name()}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={users.SESSION_DAYS * 86400 if token else 0}{safe}"
+
+    def address(self) -> str:
+        """پشت Traefik، آخرین نشانی X-Forwarded-For را خود پراکسی می‌نویسد."""
+        return (self.headers.get("X-Forwarded-For") or "").split(",")[-1].strip() or self.client_address[0]
+
     def base(self) -> str:
         host = self.headers.get("Host")  # در trusted بررسی شده است
         public = {h.strip() for h in ws.env("ALLOWED_HOSTS").split(",")}
         return f"{'https' if host in public else 'http'}://{host}"
 
     def login_done(self, params: dict) -> None:
+        if self.refusal(REQUEST.user, "admin", "", ""):
+            return self.send(303, b"", MIME[".txt"], {"Location": "/"})
         try:
             LOGIN["result"] = {"ok": True, "server": mcp_client.finish_login(params)}
         except ws.WorkspaceError as exc:
             LOGIN["result"] = {"ok": False, "message": str(exc)}
         self.send(303, b"", MIME[".txt"], {"Location": "/#/connections"})
-
-    def authorized(self) -> bool:
-        expected = getattr(self.server, "password", "")
-        if not expected:
-            return True
-        scheme, _, token = self.headers.get("Authorization", "").partition(" ")
-        if scheme.lower() != "basic":
-            return False
-        try:
-            given = base64.b64decode(token, validate=True).partition(b":")[2]
-        except ValueError:
-            given = b""
-        if hmac.compare_digest(given, expected.encode()):
-            return True
-        time.sleep(1)  # کند کردن حدس رمز
-        return False
 
     def body(self) -> dict:
         try:
@@ -389,6 +495,15 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def static(self, path: str) -> None:
+        """فایل‌های برنامه عمومی‌اند و داده‌ای ندارند؛ خروجی‌ها فقط برای کسی که پروژه‌اش را می‌بیند."""
+        if path.startswith("/exports/"):
+            made = re.fullmatch(r"/exports/([a-z0-9-]+)-\d{8}-\d{6}\.(md|html)", path)
+            books = {b["id"] for b in pack_context.load_playbooks()} | {"custom"}
+            # نام فایل برای پروژه‌هایی مثل shop و shop-category شاید دوپهلو باشد؛ همهٔ صاحب‌های ممکن بررسی می‌شوند
+            owners = [p["slug"] for p in ws.list_projects() if made and made[1].startswith(p["slug"] + "-") and made[1][len(p["slug"]) + 1:] in books]
+            refused = next(filter(None, (self.refusal(REQUEST.user, "editor", slug, path) for slug in owners or [""])), None)
+            if refused or not owners:
+                return self.reply(*(refused or (404, {"error": "فایل پیدا نشد."})))
         base, name, download = (ws.EXPORTS, path[9:], True) if path.startswith("/exports/") else (STATIC, path.lstrip("/") or "index.html", False)
         target = (base / name).resolve()
         if not target.is_relative_to(base.resolve()) or not target.is_file() or target.suffix not in MIME:
@@ -397,7 +512,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, target.read_bytes(), MIME[target.suffix], extra)
 
     def reply(self, status: int, data: dict) -> None:
-        self.send(status, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+        self.send(status, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8", getattr(self, "extra", None))
 
     def send(self, status: int, content: bytes, mime: str, extra: dict | None = None) -> None:
         self.send_response(status)
@@ -417,7 +532,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def server_password() -> str:
-    """رمز از APP_PASSWORD، یا یک رمز تصادفی که بار اول ساخته و فقط همان بار در لاگ چاپ می‌شود."""
+    """رمز اولین ورود با نام کاربری admin: از APP_PASSWORD، یا تصادفی که فقط بار اول در لاگ چاپ می‌شود."""
     password = ws.env("APP_PASSWORD")
     path = ws.ROOT / ".password"
     if not password and path.exists():
@@ -426,7 +541,7 @@ def server_password() -> str:
         password = secrets.token_urlsafe(18)
         with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as handle:
             handle.write(password)
-        print(f"رمز ورود ساخته شد (نام کاربری دلخواه): {password}", flush=True)
+        print(f"رمز اولین ورود ساخته شد (نام کاربری admin): {password}", flush=True)
     if len(password) < MIN_PASSWORD:
         sys.exit(f"APP_PASSWORD باید حداقل {MIN_PASSWORD} نویسه باشد.")
     return password
@@ -446,8 +561,11 @@ def main() -> None:
     except OSError:
         sys.exit(f"پورت {options.port} در حال استفاده است. با --port عدد دیگری بدهید.")
     if host not in ("127.0.0.1", "localhost"):
-        server.password = server_password()
+        users.ensure_first(server_password())
+        server.login = True
         options.no_browser = True
+    if ws.env("AUTO_FETCH", "1") != "0":
+        threading.Thread(target=auto.loop, daemon=True).start()
     url = f"http://127.0.0.1:{options.port}/"
     print(f"SEO Workspace: {url}\nبرای توقف Ctrl+C", flush=True)
     if not options.no_browser:

@@ -14,6 +14,7 @@ import fetch
 import keywords as kw
 import mcp_client
 import normalize as nz
+import onpage
 import workspace as ws
 
 WINDOW = 28              # روز؛ چهار هفتهٔ کامل
@@ -221,6 +222,34 @@ def fetch_page(slug: str, url: str, baseline: str = "previous") -> dict:
     return {"ok": True}
 
 
+def read_content(slug: str, url: str, text: str = "") -> dict:
+    """محتوای خود صفحه: از آدرس زنده، یا از کدی که کاربر چسبانده است."""
+    project = ws.load_project(slug)
+    if url.endswith(UNDER):
+        raise ws.WorkspaceError("محتوا فقط برای یک آدرس خوانده می‌شود، نه برای زیرصفحه‌ها.")
+    if url not in [p["url"] for p in load(slug)["pages"]]:
+        raise ws.WorkspaceError("این صفحه در فهرست بررسی نیست.")
+    if project.get("sample") and not text:
+        raise ws.WorkspaceError("پروژهٔ نمونه سایت واقعی ندارد؛ کد یک صفحه را بچسبانید.")
+    content = onpage.from_text(url, text) if text else onpage.read(project, url)
+    with _lock:
+        data = load(slug)
+        for page in data["pages"]:
+            if page["url"] == url:
+                page["content"] = content
+        _save(slug, data)
+    return {"ok": True}
+
+
+def content_view(page: dict, full: dict | None) -> dict | None:
+    content = page.get("content")
+    if not content:
+        return None
+    rows = full["groups"]["all"] + full["groups"]["lost"] if full else []
+    return {**{k: content[k] for k in ("at", "source", "title", "meta", "words", "links", "schema", "images", "no_alt")}, "heads": content["heads"],
+            "findings": onpage.check(content, page["url"], rows), "coverage": onpage.coverage(content, rows)}
+
+
 # ---------- تحلیل عددی ----------
 
 def _total(rows: list[dict], span: list[str]) -> dict:
@@ -384,7 +413,8 @@ def detail(slug: str, url: str) -> dict:
     page = next((p for p in load(slug)["pages"] if p["url"] == url), None)
     if not page:
         raise ws.WorkspaceError("این صفحه در فهرست بررسی نیست.")
-    return {"report": report(page, nz.build_dashboard(slug), ws.load_project(slug)["brand_terms"])}
+    full = report(page, nz.build_dashboard(slug), ws.load_project(slug)["brand_terms"])
+    return {"report": full, "content": content_view(page, full)}
 
 
 def _light(full: dict | None) -> dict | None:
@@ -396,6 +426,7 @@ def view(slug: str) -> dict:
     project, data, dashboard = ws.load_project(slug), load(slug), nz.build_dashboard(slug)
     mine = {_same(p["url"]) for p in data["pages"]}
     losing = [{"url": kw.canonical(r["url"]), "label": r["label"], "delta": r["clicks_delta"]} for r in dashboard["pages"]["losers"] if _same(r["url"]) not in mine]
+    reports = {p["url"]: report(p, dashboard, project["brand_terms"]) for p in data["pages"]}
     kept = {_same(a["subject"]) for a in answers.load(slug) if a["playbook"] == "page-review"}
-    return {"pages": [{"url": p["url"], "answered": _same(p["url"]) in kept, "label": nz.display_url(p["url"].removesuffix("*")), "under": p["url"].endswith(UNDER), "note": p["note"], "report": _light(report(p, dashboard, project["brand_terms"]))} for p in data["pages"]],
+    return {"pages": [{"url": p["url"], "answered": _same(p["url"]) in kept, "label": nz.display_url(p["url"].removesuffix("*")), "under": p["url"].endswith(UNDER), "note": p["note"], "report": _light(reports[p["url"]]), "content": content_view(p, reports[p["url"]])} for p in data["pages"]],
             "losing": losing[:8], "baselines": {k: v for k, v in BASELINES.items() if k != "start" or project["work_started"]}, "work_started": project["work_started"]}

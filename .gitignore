@@ -7,3 +7,5 @@ exports/*
 projects/*
 !projects/sample-site/
 .connections.json*
+.users.json*
+.sessions.json*

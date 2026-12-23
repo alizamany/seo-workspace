@@ -57,12 +57,16 @@ def save_connection(server: str, url: str, header: str, grant: dict | None = Non
         if replaces is not None and data.get(server, {}).get("grant") != replaces:
             return
         data[server] = {"url": url, "header": header, **({"grant": grant} if grant else {})}
-        path = ROOT / ".connections.json"
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.unlink(missing_ok=True)
-        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as handle:
-            json.dump(data, handle)
-        tmp.replace(path)
+        write_secret(ROOT / ".connections.json", data)
+
+
+def write_secret(path: Path, data: dict) -> None:
+    """نوشتن اتمیک فایلی که فقط صاحب برنامه اجازهٔ خواندنش را دارد."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as handle:
+        json.dump(data, handle, ensure_ascii=False)
+    tmp.replace(path)
 
 
 def write_text(path: Path, text: str) -> None:
@@ -115,7 +119,7 @@ def project_dir(slug: str) -> Path:
 def load_project(slug: str) -> dict:
     data = json.loads((project_dir(slug) / "project.json").read_text("utf-8"))
     return {"country": "", "brand_terms": [], "language": "fa", "min_impressions": 30, "mode": "", "gsc": True,
-            "work_started": "", "seeds": [], "competitors": [], **data, "slug": slug}
+            "work_started": "", "seeds": [], "competitors": [], "auto_fetch": True, **data, "slug": slug}
 
 
 def list_projects() -> list[dict]:
@@ -162,7 +166,10 @@ def _clean_settings(data: dict) -> dict:
         raise WorkspaceError("حداقل نمایش باید عدد باشد.") from None
     return {"name": name, "site_url": site, "language": language, "country": country,
             "brand_terms": [t.strip() for t in terms if t.strip()], "min_impressions": minimum,
-            "mode": mode, "gsc": gsc, "work_started": started, **{k: [str(v) for v in data.get(k) or []] for k in ("seeds", "competitors")}}
+            "mode": mode, "gsc": gsc, "work_started": started, "auto_fetch": data.get("auto_fetch", True) not in (False, "", "no"), **{k: [str(v) for v in data.get(k) or []] for k in ("seeds", "competitors")}}
+
+
+RESERVED = ("new", "connections", "home", "account", "users", "join")  # صفحه‌های خود برنامه
 
 
 def check_new(data: dict) -> tuple[str, dict]:
@@ -170,7 +177,7 @@ def check_new(data: dict) -> tuple[str, dict]:
     slug = str(data.get("slug", "")).strip()
     if not SLUG_RE.match(slug):
         raise WorkspaceError("شناسهٔ پوشه فقط حروف کوچک انگلیسی، عدد و خط تیره می‌پذیرد؛ مثل my-client.")
-    if slug in ("new", "connections"):
+    if slug in RESERVED:
         raise WorkspaceError("این نام برای خود برنامه رزرو شده است.")
     settings = _clean_settings(data)
     if (PROJECTS / slug).exists():

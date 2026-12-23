@@ -3,7 +3,7 @@ title: بازبینی یک صفحه
 description: یک صفحهٔ مشکل‌دار را از روی روند، عبارت‌ها و ایندکس تحلیل می‌کند و برنامهٔ اصلاح می‌دهد
 order: 1
 mode: optimize
-sections: page_report, losing_queries, winning_queries, new_queries, page_queries, striking, cannibalization, context, rules, agents
+sections: page_report, page_content, losing_queries, winning_queries, new_queries, page_queries, striking, cannibalization, context, rules, agents
 required: url
 ---
 صفحهٔ {{url}} در سایت {{site}} مشکل دارد. از روی بخش «بررسی صفحه» علت محتمل را پیدا کن و برنامهٔ اصلاح بده.
@@ -17,6 +17,6 @@ required: url
 7. تصمیم: نگه‌داری، تقویت، بازنویسی، یا ادغام. ادغام و ریدایرکت را فقط با شاهد و به شکل پیشنهاد بنویس.
 8. چه چیزی را، چند هفته بعد از اصلاح، باید سنجید تا معلوم شود کار نتیجه داده است.
 
-اگر به محتوای صفحه یا SERP زنده دسترسی نداری، بگو و متن صفحه را بخواه؛ دربارهٔ محتوای آن حدس نزن.
+اگر بخش «محتوای فعلی صفحه» داده دارد، پیشنهادها را بر همان متن و تیترها بنا کن و نشان بده هر تغییر کجای صفحه می‌نشیند. اگر ندارد، متن صفحه را بخواه و حدس نزن. SERP زنده در بسته نیست؛ اگر به آن دسترسی نداری، بگو.
 
 اگر کانکتور MarketMetrik در دسترس است، از اسکیل `data-traffic-drop` استفاده کن.

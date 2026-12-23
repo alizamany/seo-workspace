@@ -73,12 +73,26 @@ export function detail(r, { name, started }) {
   return { nodes: [why, words.node, pages && pages.node, r.weeks.length > 1 && el('section', { cls: 'panel' }, el('header', {}, el('h2', {}, 'روند'), metric), plot)].filter(Boolean), open: words.open };
 }
 
+const mark = (yes) => el('span', { cls: yes ? 'up' : 'down' }, yes ? 'هست' : 'نیست');
+const COVER = [{ title: 'عبارت', cell: (r) => el('bdi', { cls: 'q' }, r.query), raw: (r) => r.query }, { title: 'نمایش', n: 1, cell: (r) => num(r.impressions), raw: (r) => r.impressions }, { title: 'جایگاه', n: 1, cell: (r) => num(r.position), raw: (r) => r.position },
+  ...[['title', 'Title'], ['h1', 'H1'], ['heads', 'تیترهای دیگر'], ['body', 'متن']].map(([key, title]) => ({ title, cell: (r) => mark(r[key]), raw: (r) => (r[key] ? 'هست' : 'نیست') }))];
+
+/** محتوای خود صفحه: یافته‌ها، عبارت‌هایی که در صفحه نیستند، و ساختار تیترها. */
+function pageContent(c, name) {
+  return el('details', { cls: 'full' }, el('summary', {}, el('strong', {}, 'محتوای صفحه: '), c.findings.length ? `${num(c.findings.length)} یافته` : 'ایراد روشنی دیده نشد', el('span', { cls: 'muted small' }, ` (${c.source === 'live' ? 'از آدرس زنده' : 'از کد چسبانده‌شده'}، ${ago(c.at)})`)),
+    el('div', { cls: 'three' }, [['Title', c.title], ['Meta Description', c.meta]].map(([title, text]) => el('div', {}, el('h3', {}, title), el('p', { dir: 'auto' }, text || 'ندارد'), text && el('p', { cls: 'muted small' }, `${num(text.length)} نویسه`))),
+      el('div', {}, el('h3', {}, 'در یک نگاه'), el('p', {}, `${num(c.words)} واژه، ${num(c.links)} لینک داخلی، ${num(c.images)} تصویر`), el('p', { cls: 'muted small' }, `اسکیما: ${c.schema.join('، ') || 'ندارد'}`))),
+    findings({ findings: c.findings }),
+    c.coverage.length > 0 && el('div', {}, el('h3', {}, 'عبارت‌های پرنمایش در صفحه هستند؟'), listing(COVER, c.coverage, { empty: '', name: `${name}-content`, step: 10 }), el('p', { cls: 'muted small' }, 'فقط بودن واژه‌ها سنجیده می‌شود. عبارتی را اضافه کنید که به نیت همین صفحه می‌خورد.')),
+    c.heads.length > 0 && el('details', { style: 'margin-top:.8rem' }, el('summary', {}, `ساختار تیترها (${num(c.heads.length)})`), el('ul', { cls: 'heads' }, c.heads.map((h) => el('li', { style: `margin-inline-start:${(h.level - 1) * 1.2}rem` }, el('span', { cls: 'muted small' }, `H${h.level} `), h.text)))));
+}
+
 export async function review({ root, project, state }) {
-  const { slug } = project;
+  const { slug } = project, edit = state.user.role !== 'viewer';
   const data = await api('GET', `/api/projects/${slug}/review`);
   const again = () => review({ root, project, state });
   const act = (action, body) => api('POST', `/api/projects/${slug}/review/${action}`, body);
-  const live = state.mcp && project.gsc && !project.sample;
+  const live = edit && state.mcp && project.gsc && !project.sample;
   const baseline = el('select', {}, Object.entries(data.baselines).map(([k, v]) => el('option', { value: k, selected: k === (data.baselines.start ? 'start' : 'previous') }, v)));
   const scope = el('select', {}, Object.entries(SCOPES).map(([k, v]) => el('option', { value: k }, v)));
   const lines = el('textarea', { rows: 3, dir: 'auto', placeholder: '/shop/example/ | افت کلیک از مهر' });
@@ -105,22 +119,34 @@ export async function review({ root, project, state }) {
     const load = () => { ready ||= api('GET', `/api/projects/${slug}/review/detail?${new URLSearchParams({ url: page.url })}`).then(({ report }) => { const d = detail(report, { name: slug, started: data.work_started }); more.replaceChildren(...d.nodes); return d; }); return ready; };
     const box = r && el('details', { ontoggle: (e) => { if (e.currentTarget.open) load().catch((error) => toast(error.message)); } }, el('summary', {}, el('strong', {}, `همهٔ جزئیات: علت تغییر، ${num(r.count)} عبارت و روند`)), more);
     const show = async (tab) => { box.open = true; (await load()).open(tab); };
+    const code = el('textarea', { rows: 4, dir: 'ltr', placeholder: '<!doctype html>…', 'aria-label': 'کد صفحه' });
+    const paste = el('details', { cls: 'small', hidden: true }, el('summary', {}, 'چسباندن کد صفحه'), el('p', { style: 'margin:.4rem 0' }, 'صفحه را در مرورگر باز کنید، Ctrl+U (در مک Cmd+Option+U) را بزنید، همه را کپی کنید و اینجا بچسبانید.'), code,
+      el('button', { cls: 'btn', style: 'margin-top:.5rem', onclick: busy(async () => { if (!code.value.trim()) return code.focus(); await act('content', { url: page.url, text: code.value }); toast('محتوای صفحه ذخیره شد.'); return again(); }) }, 'ذخیرهٔ محتوا'));
+    const problem = el('p', { cls: 'down small', role: 'alert' });
+    const read = edit && !page.under && el('div', { cls: 'reading' }, page.content && pageContent(page.content, slug),
+      el('div', { cls: 'row small' }, !project.sample && el('button', { cls: page.content ? 'link' : 'btn', onclick: busy(async () => {
+        problem.textContent = '';
+        try { await act('content', { url: page.url }); } catch (error) { problem.textContent = error.message; paste.hidden = false; paste.open = true; return; }
+        toast('محتوای صفحه خوانده شد.');
+        await again();
+      }) }, page.content ? 'خواندن دوبارهٔ محتوا' : 'خواندن محتوای صفحه'), !page.content && el('span', { cls: 'muted' }, 'Title، تیترها و متن را می‌خواند و با عبارت‌های سرچ کنسول می‌سنجد.'),
+      el('button', { cls: 'link', onclick: () => { paste.hidden = false; paste.open = true; code.focus(); } }, 'چسباندن کد صفحه')), problem, paste);
     return el('section', { cls: 'panel' }, el('header', {}, el('h2', {}, pageLink(page.url.replace(/\*$/, ''), page.label), ' ', scopeTag(page)), el('div', { cls: 'row' },
       live && el('button', { cls: `btn${r ? '' : ' main'}`, onclick: busy(async () => { await act('fetch', { url: page.url, baseline: baseline.value }); await again(); }) }, r ? 'بررسی دوباره' : 'بررسی این صفحه'),
-      r && el('button', { cls: 'btn pack', onclick: () => go(slug, 'pack', { playbook: 'page-review', url: page.url }) }, page.answered ? 'دیدن برنامهٔ اصلاح' : 'گرفتن برنامهٔ اصلاح'),
-      el('button', { cls: 'link small', onclick: busy(async () => { await act('remove', { url: page.url }); await again(); }) }, 'حذف از فهرست'))),
+      r && edit && el('button', { cls: 'btn pack', onclick: () => go(slug, 'pack', { playbook: 'page-review', url: page.url }) }, page.answered ? 'دیدن برنامهٔ اصلاح' : 'گرفتن برنامهٔ اصلاح'),
+      edit && el('button', { cls: 'link small', onclick: busy(async () => { await act('remove', { url: page.url }); await again(); }) }, 'حذف از فهرست'))),
     page.note && el('p', {}, `شرح مشکل: ${page.note}`),
-    !r ? el('p', { cls: 'muted' }, 'هنوز بررسی نشده است.') : [
+    !r ? [el('p', { cls: 'muted', style: 'margin-bottom:.6rem' }, 'هنوز بررسی نشده است.'), read] : [
       el('p', { cls: 'muted small' }, `${range(r.span.current)}، در مقایسه با ${range(r.span.previous)} (${ago(r.at)})`),
       figures(r),
       findings(r, show),
-      box,
+      box, read,
       r.index.inspection_link && el('p', { cls: 'small', style: 'margin-top:.6rem' }, el('a', { href: r.index.inspection_link, target: '_blank', rel: 'noreferrer' }, 'باز کردن در سرچ کنسول'))]);
   };
 
   root.replaceChildren(
-    !live && el('div', { cls: 'notice' }, project.sample ? 'پروژهٔ نمونه به سرچ کنسول وصل نیست.' : !project.gsc ? 'این پروژه سرچ کنسول ندارد. اگر دسترسی گرفته‌اید، در «زمینه و قوانین» آن را روشن کنید.' : ['MarketMetrik وصل نیست. ', el('a', { href: '#/connections' }, 'اتصال MarketMetrik')]) || '',
-    el('section', { cls: 'panel form' }, el('h2', {}, 'صفحه‌های مشکل‌دار'), field('هر سطر یک آدرس؛ شرح مشکل را بعد از | بنویسید', lines),
+    !edit ? '' : !live && el('div', { cls: 'notice' }, project.sample ? 'پروژهٔ نمونه به سرچ کنسول وصل نیست.' : !project.gsc ? 'این پروژه سرچ کنسول ندارد. اگر دسترسی گرفته‌اید، در «زمینه و قوانین» آن را روشن کنید.' : ['MarketMetrik وصل نیست. ', el('a', { href: '#/connections' }, 'اتصال MarketMetrik')]) || '',
+    !edit ? (data.pages.length ? '' : el('p', { cls: 'muted' }, 'هنوز صفحه‌ای بررسی نشده است.')) : el('section', { cls: 'panel form' }, el('h2', {}, 'صفحه‌های مشکل‌دار'), field('هر سطر یک آدرس؛ شرح مشکل را بعد از | بنویسید', lines),
       data.losing.length > 0 && el('div', { cls: 'small' }, 'بیشترین افت در داشبورد: ', data.losing.map((p) => el('button', { cls: 'link', style: 'margin-inline-end:.9rem', title: 'افزودن به فهرست', onclick: busy(() => add(p.url)) }, el('bdi', { cls: 'url' }, p.label), ` (${signed(p.delta)})`))),
       el('div', { cls: 'row inline' }, el('button', { cls: 'btn', onclick: busy(() => add(scope.value === 'exact' ? lines.value : lines.value.split('\n').map((l) => l.replace(/^\s*([^|\s]+?)\/*\**(\s*(\|.*)?)$/, '$1/*$2')).join('\n'))) }, 'افزودن به فهرست'), el('label', { cls: 'row' }, 'محدوده', scope),
         live && data.pages.length > 0 && [el('label', { cls: 'row' }, 'مقایسه با', baseline), el('button', { cls: 'btn main', onclick: fetchAll }, 'بررسی همهٔ صفحه‌ها'), progress])),

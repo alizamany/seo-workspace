@@ -431,7 +431,7 @@ def pages_from_text(slug: str, text: str) -> dict:
 def _check_public(project: dict, url: str) -> None:
     """فقط دامنهٔ خود پروژه و فقط آدرس عمومی؛ تا سرور به شبکهٔ داخلی VPS درخواست نزند."""
     if not _own_url(project, url):
-        raise ws.WorkspaceError("نقشهٔ سایت باید روی دامنهٔ همین پروژه باشد.")
+        raise ws.WorkspaceError("آدرس باید روی دامنهٔ همین پروژه باشد.")
     try:
         found = {info[4][0] for info in socket.getaddrinfo(urlsplit(url).hostname, 443)}
     except OSError:
@@ -440,7 +440,8 @@ def _check_public(project: dict, url: str) -> None:
         raise ws.WorkspaceError("این دامنه به شبکهٔ داخلی اشاره می‌کند و خوانده نشد.")
 
 
-def _get(project: dict, url: str) -> bytes:
+def download(project: dict, url: str, limit: int = MAX_DOWNLOAD) -> tuple[bytes, object, str]:
+    """بدنه، هدرها و آدرس نهایی پس از ریدایرکت؛ هر قدم از نو بررسی می‌شود."""
     class Guard(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
             _check_public(project, newurl)
@@ -448,10 +449,10 @@ def _get(project: dict, url: str) -> bytes:
     _check_public(project, url)
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; seo-workspace/2.0)"})
     with urllib.request.build_opener(Guard).open(request, timeout=20) as response:
-        body = response.read(MAX_DOWNLOAD)
+        body, headers, final = response.read(limit), response.headers, response.geturl()
     if body[:2] == b"\x1f\x8b":
-        body = gzip.GzipFile(fileobj=io.BytesIO(body)).read(MAX_DOWNLOAD)
-    return body
+        body = gzip.GzipFile(fileobj=io.BytesIO(body)).read(limit)
+    return body, headers, final
 
 
 def read_sitemap(slug: str, url: str = "") -> dict:
@@ -465,7 +466,7 @@ def read_sitemap(slug: str, url: str = "") -> dict:
             continue
         seen.add(current)
         try:
-            body = _get(project, current).decode("utf-8", "replace")
+            body = download(project, current)[0].decode("utf-8", "replace")
         except (urllib.error.URLError, OSError, EOFError) as exc:
             last = f"کد {exc.code}" if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
             blocked = blocked or getattr(exc, "code", 0) in (401, 403, 406, 418, 429, 503)

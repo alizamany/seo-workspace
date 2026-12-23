@@ -1,4 +1,6 @@
 """python -m unittest discover tests"""
+import base64
+import hashlib
 import json
 import re
 import os
@@ -9,7 +11,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -21,7 +23,9 @@ shutil.copy(REPO / "AGENTS.md", TMP)
 os.environ["SEO_WORKSPACE_ROOT"] = str(TMP)
 sys.path[:0] = [str(REPO / "scripts"), str(REPO / "app")]
 
+import actions  # noqa: E402
 import answers  # noqa: E402
+import auto  # noqa: E402
 import clusters  # noqa: E402
 import fetch  # noqa: E402
 import intake  # noqa: E402
@@ -29,12 +33,14 @@ import keywords as kw  # noqa: E402
 import mcp_client  # noqa: E402
 import normalize as nz  # noqa: E402
 import oauth  # noqa: E402
+import onpage  # noqa: E402
 import pack_context as pc  # noqa: E402
 import render_html  # noqa: E402
 import reportage  # noqa: E402
 import review  # noqa: E402
 import server  # noqa: E402
 import tracker  # noqa: E402
+import users  # noqa: E402
 import workspace as ws  # noqa: E402
 
 SITE = "sc-domain:test.com"
@@ -422,7 +428,7 @@ class FakeOauth(BaseHTTPRequestHandler):
             form = {k: v[0] for k, v in server.parse_qs(raw.decode()).items()}
             if form["grant_type"] == "authorization_code":
                 asked = cls.codes.pop(form["code"])
-                proof = server.base64.urlsafe_b64encode(server.hashlib.sha256(form["code_verifier"].encode()).digest()).rstrip(b"=").decode()
+                proof = base64.urlsafe_b64encode(hashlib.sha256(form["code_verifier"].encode()).digest()).rstrip(b"=").decode()
                 good = proof == asked["code_challenge"] and form["redirect_uri"] == asked["redirect_uri"]
             else:
                 good = form["refresh_token"] == cls.renew
@@ -530,21 +536,21 @@ class Keywords(unittest.TestCase):
 
         def blocked(project, url):
             raise urllib.error.HTTPError(url, 418, "", {}, None)
-        original, kw._get = kw._get, blocked
+        original, kw.download = kw.download, blocked
         try:
             with self.assertRaisesRegex(ws.WorkspaceError, "فایروال"):
                 kw.read_sitemap("test", "https://test.com/category-sitemap.xml")
         finally:
-            kw._get = original
+            kw.download = original
 
     def test_sitemap_index(self):
         files = {"https://test.com/sitemap.xml": b"<sitemapindex><loc>https://test.com/a.xml</loc></sitemapindex>",
                  "https://test.com/a.xml": "<urlset><loc>https://test.com/x/?a=1&amp;b=2</loc><loc>https://test.com/p.jpg</loc><loc>https://other.com/</loc></urlset>".encode()}
-        original, kw._get = kw._get, lambda project, url: files[url]
+        original, kw.download = kw.download, lambda project, url: (files[url], {}, url)
         try:
             self.assertEqual(kw.read_sitemap("test"), {"found": 2, "added": 1, "failed": 0})
         finally:
-            kw._get = original
+            kw.download = original
         self.assertEqual(kw.load("test")["pages"], ["https://test.com/x/?a=1&b=2"])
 
     def test_edits_survive_and_are_checked(self):
@@ -578,6 +584,7 @@ class Keywords(unittest.TestCase):
             FakeSignal.fail = False
             self.assertEqual(mcp_client.connect("seosignal", url, "a@b.c:tok"), 1)
             self.assertEqual((TMP / ".connections.json").stat().st_mode & 0o777, 0o600)
+            server.REQUEST.user = users.LOCAL
             self.assertNotIn("tok", json.dumps(server.state({})))
             first, second = (kw.research("test", "کفش کوه", "similar") for _ in range(2))
             self.assertEqual((first["from_cache"], second["from_cache"], len(CALLS)), (False, True, 1))
@@ -685,26 +692,219 @@ class Http(unittest.TestCase):
             httpd.shutdown()
             (TMP / ".connections.json").unlink(missing_ok=True)
 
-    def test_server_mode_needs_password(self):
+    def test_accounts_roles_and_project_access(self):
+        """همهٔ مسیرها: بی‌ورود، با نقش کمتر، و پروژه‌ای که برای کاربر باز نیست."""
+        shutil.rmtree(TMP / "projects/test", ignore_errors=True)
+        ws.create_project({"slug": "test", "name": "تست", "site_url": SITE, "language": "fa"})
+        for name in (".users.json", ".sessions.json"):
+            (TMP / name).unlink(missing_ok=True)
+        users._fails.clear()
+        users.ensure_first("server-password-1")
         httpd, url = serve(server.Handler)
-        httpd.password = "a-long-password"
-        os.environ["ALLOWED_HOSTS"] = "seo.test"
+        httpd.login = True
+        os.environ["ALLOWED_HOSTS"] = "seo.test, app.test"
 
-        def status(path, password=None, **headers):
-            if password:
-                headers["Authorization"] = "Basic " + server.base64.b64encode(f"me:{password}".encode()).decode()
+        def ask(path, body=None, sid="", method="", **headers):
+            headers = {"Host": "seo.test", "Content-Type": "application/json", **({"Cookie": f"a=b; __Host-sid={sid}"} if sid else {}), **headers}
+            request = urllib.request.Request(url + path, None if body is None else json.dumps(body).encode(), headers, method=method or None)
             try:
-                return urllib.request.urlopen(urllib.request.Request(url + path, headers={"Host": "seo.test", **headers})).status
+                with urllib.request.urlopen(request) as r:
+                    return r.status, json.loads(r.read()) if "json" in r.headers["Content-Type"] else {}, r.headers.get("Set-Cookie") or ""
             except urllib.error.HTTPError as exc:
-                exc.close()
-                return exc.code
+                with exc:
+                    return exc.code, json.loads(exc.read()), ""
+
+        def enter(path, body):
+            status, _, cookie = ask(path, body)
+            self.assertEqual(status, 200)
+            self.assertTrue(all(part in cookie for part in ("__Host-sid=", "HttpOnly", "Secure", "SameSite=Lax", "Path=/")))
+            return cookie.split(";")[0].split("=", 1)[1]
+        sample = {"/api/projects/([^/]+)": "/api/projects/test"}
+        concrete = [(verb, re.sub(r"\(\[[^)]*\)|\(([a-z]+)\|[^)]*\)", lambda m: m[1] or ("x" if "a-z" in m[0] else "1"), pattern.pattern.strip("^$").replace(*next(iter(sample.items())))), role, scoped) for verb, pattern, _, role, scoped in server.ROUTES]
         try:
-            self.assertEqual([status("/healthz"), status("/"), status("/api/state"), status("/exports/x.md"), status("/oauth/callback?code=x&state=y")], [200, 401, 401, 401, 401])
-            self.assertEqual([status("/api/state", "wrong"), status("/api/state", "a-long-password")], [401, 200])
-            self.assertEqual(status("/api/state", "a-long-password", Origin="https://evil.com"), 403)
+            self.assertEqual([ask("/healthz")[0], ask("/")[0], ask("/js/main.js")[0], ask("/exports/sample-site-brief-20260101-000000.md")[0]], [200, 200, 200, 401])
+            for verb, path, role, _ in concrete:
+                if role != "public":
+                    self.assertEqual(ask(path, None if verb == "GET" else {}, method=verb)[0], 401, path)
+            admin = enter("/api/login", {"username": "ADMIN", "password": "server-password-1"})
+            self.assertEqual(ask("/api/state", sid=admin, Host="app.test")[0], 200)
+            self.assertEqual(ask("/api/state", sid=admin, Origin="https://evil.com")[0], 403)
+            # تا حساب خودش را نسازد، هیچ کار دیگری باز نیست
+            self.assertTrue(ask("/api/state", sid=admin)[1]["user"]["must_change"])
+            self.assertEqual(ask("/api/users", sid=admin)[0], 403)
+            self.assertEqual(ask("/api/account", {"username": "ali", "password": "server-password-1"}, admin)[0], 400)
+            self.assertEqual(ask("/api/account", {"username": "ali", "name": "علی", "password": "a-new-password"}, admin)[0], 200)
+            self.assertEqual(ask("/api/users", sid=admin)[0], 200)
+            self.assertEqual(ask("/api/login", {"username": "admin", "password": "server-password-1"})[0], 403)
+
+            def invited(role, projects, name):
+                token = ask("/api/users/invite", {"role": role, "projects": projects}, admin)[1]["token"]
+                self.assertEqual(ask("/api/link", {"token": token})[1]["kind"], "invite")
+                sid = enter("/api/link", {"token": token, "username": name, "password": "another-pass-9"})
+                self.assertEqual(ask("/api/link", {"token": token, "username": name + "2", "password": "another-pass-9"})[0], 403)
+                return sid
+            editor, viewer = invited("editor", ["sample-site"], "editor@x.com"), invited("viewer", ["test"], "client")
+            self.assertEqual([p["slug"] for p in ask("/api/state", sid=editor)[1]["projects"]], ["sample-site"])
+            self.assertEqual([p["slug"] for p in ask("/api/overview", sid=viewer)[1]["projects"]], ["test"])
+            for verb, path, role, scoped in concrete:
+                body = None if verb == "GET" else {}
+                if scoped or role == "admin":
+                    self.assertEqual(ask(path, body, editor, verb)[0], 403, path)
+                if role in ("editor", "admin"):
+                    self.assertEqual(ask(path, body, viewer, verb)[0], 403, path)
+            self.assertEqual([ask(f"/api/projects/test/{p}", sid=viewer)[0] for p in ("dashboard", "actions", "review")], [200, 200, 200])
+            made = pc.export_pack("test", {"playbook": "brief"})["files"][0]
+            self.assertEqual([ask("/" + made, sid=s)[0] for s in (admin, editor, viewer)], [200, 403, 403])
+            self.assertEqual(ask("/oauth/callback?code=x&state=y", sid=editor)[0], 200)
+            self.assertNotIn("result", server.LOGIN)
+            # تغییر دسترسی و حذف همان لحظه اثر دارد؛ آخرین مدیر می‌ماند
+            ask("/api/users/access", {"username": "client", "role": "viewer", "projects": ["sample-site"]}, admin)
+            self.assertEqual(ask("/api/projects/test/dashboard", sid=viewer)[0], 403)
+            self.assertEqual([ask("/api/users/remove", {"username": n}, admin)[0] for n in ("client", "ali")], [200, 400])
+            self.assertEqual(ask("/api/state", sid=viewer)[0], 401)
+            self.assertEqual(ask("/api/users/access", {"username": "ali", "role": "editor", "projects": ["test"]}, admin)[0], 400)
+            token = ask("/api/users/reset", {"username": "editor@x.com"}, admin)[1]["token"]
+            self.assertEqual(ask("/api/state", sid=editor)[0], 200)
+            fresh = enter("/api/link", {"token": token, "password": "reset-pass-77"})
+            self.assertEqual([ask("/api/state", sid=s)[0] for s in (editor, fresh)], [401, 200])
+            self.assertEqual(ask("/api/logout", {}, fresh)[0], 200)
+            self.assertEqual(ask("/api/state", sid=fresh)[0], 401)
+            stored = (TMP / ".users.json").read_text() + (TMP / ".sessions.json").read_text()
+            for secret in ("a-new-password", "reset-pass-77", admin, token):
+                self.assertNotIn(secret, stored)
+            self.assertEqual((TMP / ".users.json").stat().st_mode & 0o777, 0o600)
+            codes = [ask("/api/login", {"username": "ali", "password": "wrong"}, **{"X-Forwarded-For": "1.1.1.1, 9.9.9.9"})[0] for _ in range(11)]
+            self.assertEqual((codes[0], codes[-1]), (403, 429))
+            self.assertEqual(ask("/api/login", {"username": "ali", "password": "a-new-password"}, **{"X-Forwarded-For": "8.8.8.8"})[0], 200)
         finally:
             del os.environ["ALLOWED_HOSTS"]
             httpd.shutdown()
+
+
+class Actions(unittest.TestCase):
+    def setUp(self):
+        shutil.rmtree(TMP / "projects/test", ignore_errors=True)
+        ws.create_project({"slug": "test", "name": "تست", "site_url": SITE, "language": "fa", "brand_terms": "کوه‌یار"})
+        self.addCleanup(shutil.rmtree, TMP / "projects/test", True)
+
+    def test_one_row_per_page_without_double_counting(self):
+        found = actions.suggest("sample-site")
+        self.assertEqual(len(found), len({i["id"] for i in found}))
+        self.assertEqual([i["gain"] for i in found if "technical" not in i["kinds"]], sorted((i["gain"] for i in found if "technical" not in i["kinds"]), reverse=True))
+        page = next(i for i in found if "راهنمای-خرید" in i["label"])
+        self.assertEqual((page["kinds"][0], page["gain"]), ("recover", 176))
+        for item in found:
+            for r in item["reasons"]:
+                if r["query"]:
+                    self.assertNotIn(nz.query_key("کوه‌یار"), nz.query_key(r["query"]))
+
+    def test_done_action_is_measured_against_the_site(self):
+        page = "https://test.com/a/"
+        asked, today = [], date.today()
+        done = today - timedelta(days=25)
+
+        def fake(tool, args, server="marketmetrik"):
+            asked.append(args)
+            rows, day = [], date.fromisoformat(args["start_date"])
+            while day <= date.fromisoformat(args["end_date"]):
+                rows.append({"date": day.isoformat(), "clicks": (20 if day > done else 10) if "page_regex" in args else 100, "impressions": 200, "position": 5})
+                day += timedelta(days=1)
+            return {"site_url": SITE, "top_rows": rows}
+        original, mcp_client.call = mcp_client.call, fake
+        try:
+            actions.change("test", {"url": page, "status": "done", "done_at": done.isoformat(), "note": "Title عوض شد"})
+            self.assertEqual(actions.measure("test"), {"measured": 1, "errors": []})
+            result = actions.view("test")["done"][0]["result"]
+            self.assertEqual((result["level"], result["page_pct"], result["site_pct"], result["days"]), ("good", 100.0, 0.0, 21))
+            self.assertEqual(actions.measure("test")["measured"], 0)
+            self.assertEqual(len(asked), 2)
+            # روز انجام در هیچ‌کدام از دو بازه نیست و پنجره‌ها هفتهٔ کامل‌اند
+            span = actions.window(done.isoformat())
+            self.assertTrue(span["before"][1] < done.isoformat() < span["after"][0])
+            self.assertIsNone(actions.window((today - timedelta(days=15)).isoformat()))
+            actions.change("test", {"url": page, "status": "todo", "note": ""})
+            self.assertEqual(actions.load("test"), {})
+        finally:
+            mcp_client.call = original
+        with self.assertRaises(ws.WorkspaceError):
+            actions.change("test", {"url": "https://other.com/", "status": "doing"})
+        with self.assertRaises(ws.WorkspaceError):
+            actions.change("test", {"url": page, "status": "done", "done_at": (today + timedelta(days=1)).isoformat()})
+
+    def test_daily_refresh_prunes_only_its_own_files(self):
+        base = ws.project_dir("test") / "snapshots"
+        data = {"site_url": SITE, "range": ["2026-01-01", "2026-01-28"], "top_rows": []}
+        for index, (day, extra) in enumerate([("2026-01-05", {"auto": True}), ("2026-01-06", {"auto": True}), ("2026-01-07", {}), ("2026-02-01", {"auto": True}), ("2026-02-02", {"auto": True}), ("2026-02-03", {"auto": True}), ("2026-02-04", {"auto": True})]):
+            ws.write_text(base / day / f"{index}.json", json.dumps({"meta": {"kind": "pages", "tool": "gsc_query", "args": {}, "key": str(index), "source": "mcp", "fetched_at": f"{day}T03:00:00+00:00", **extra}, "data": data}))
+        self.assertEqual(auto.prune("test"), 2)
+        self.assertEqual(sorted(s["file"][:10] for s in ws.list_snapshots("test")), ["2026-01-05", "2026-01-07", "2026-02-01", "2026-02-03", "2026-02-04"])
+        project, now = ws.load_project("test"), datetime(2026, 3, 1, 9, tzinfo=timezone.utc)
+        self.assertTrue(auto.due(project, now))
+        for ok, at, expected in ((True, "2026-03-01T01:00:00+00:00", False), (True, "2026-02-28T23:00:00+00:00", True), (False, "2026-03-01T06:00:00+00:00", False), (False, "2026-03-01T04:00:00+00:00", True)):
+            ws.write_text(ws.project_dir("test") / "auto.json", json.dumps({"ok": ok, "at": at, "errors": []}))
+            self.assertEqual(auto.due(project, now), expected)
+        self.assertFalse(auto.due(ws.update_project("test", {"auto_fetch": "no"}), now))
+        self.assertFalse(auto.due(ws.load_project("sample-site"), now))
+
+    def test_one_broken_project_does_not_stop_the_rest(self):
+        ws.create_project({"slug": "another", "name": "دیگر", "site_url": SITE, "language": "fa"})
+        self.addCleanup(shutil.rmtree, TMP / "projects/another", True)
+        seen, saved = [], (auto.run, mcp_client.configured)
+
+        def broken(slug):
+            seen.append(slug)
+            raise KeyError("x")
+        auto.run, mcp_client.configured = broken, lambda *_: True
+        try:
+            auto.round_all()
+            auto.round_all()
+        finally:
+            auto.run, mcp_client.configured = saved
+        self.assertEqual(sorted(s for s in seen if s in ("test", "another")), ["another", "test"])
+
+    def test_alerts_ignore_small_sites(self):
+        days = lambda a, b: [{"date": (date(2026, 1, 1) + timedelta(days=i)).isoformat(), "clicks": a if i < 7 else b} for i in range(14)]  # noqa: E731
+        data = {"daily": {"current": days(20, 10)}, "totals": {"current": {"clicks": 700}, "previous": {"clicks": 1000}}, "pages": {"losers": []}, "project": {"site_url": SITE}}
+        self.assertEqual(len(auto.alerts(data)), 2)
+        self.assertEqual(auto.alerts({**data, "daily": {"current": days(2, 0)}, "totals": {"current": {"clicks": 7}, "previous": {"clicks": 20}}}), [])
+
+
+class OnPage(unittest.TestCase):
+    HTML = """<!doctype html><html lang="fa"><head><title> خرید کفش  کوه | فروشگاه </title><meta name="Description" content="کوتاه"><link rel=canonical href="/other/">
+    <script type="application/ld+json">{"@graph":[{"@type":"Product","offers":{"@type":"Offer"}}]}</script><style>.x{}</style></head>
+    <body><header><nav><a href="/menu/">منو</a></nav></header><main><h1>خرید کفش کوه</h1><p>متن <b>درباره</b> کفش<br>ضدآب<img src=a.jpg><svg><title>آیکن</title></svg><a href="/size/?a=1#x">راهنمای سایز</a> <a href="https://x.com/">بیرون</a>
+    <script>var secret="نباید بیاید"</script><h2>انتخاب سایز</h2><p>جدول</main><footer><h3>تماس</h3><a href="/about/">درباره</a></footer></body></html>"""
+
+    def test_parse_and_findings(self):
+        page = onpage.from_text("https://test.com/shoes/", self.HTML)
+        self.assertEqual((page["title"], page["canonical"], page["schema"], page["links"], page["images"], page["no_alt"]), ("خرید کفش کوه | فروشگاه", "https://test.com/other/", ["Offer", "Product"], 1, 1, 1))
+        self.assertEqual([(h["level"], h["text"]) for h in page["heads"]], [(1, "خرید کفش کوه"), (2, "انتخاب سایز")])
+        for hidden in ("نباید", "منو", "تماس", "آیکن"):
+            self.assertNotIn(hidden, page["text"])
+        row = lambda q, i: {"label": q, "impr_cur": i, "impr_prev": 0, "clicks_cur": 0, "pos_cur": 8}  # noqa: E731
+        cover = onpage.coverage(page, [row("كفش‌های کوه", 90), row("کفش طبیعت گردی", 50), row("سایز", 30), row("کم", 3)])
+        self.assertEqual([(c["title"], c["h1"], c["heads"], c["body"]) for c in cover], [(True, True, False, True), (False, False, False, False), (False, False, True, True)])
+        titles = [f["title"] for f in onpage.check(page, "https://test.com/shoes/", [row("کفش طبیعت گردی", 50)])]
+        self.assertEqual(titles[0], "canonical به صفحهٔ دیگری اشاره می‌کند")
+        self.assertIn("1 عبارت پرنمایش در متن صفحه نیست", titles)
+        with self.assertRaises(ws.WorkspaceError):
+            onpage.from_text("https://test.com/", "فقط متن")
+        with self.assertRaises(ws.WorkspaceError):
+            onpage.from_text("https://test.com/", '<html><link rel="canonical" href="https://other.com/"></html>')
+
+    def test_content_reaches_the_pack(self):
+        shutil.rmtree(TMP / "projects/test", ignore_errors=True)
+        ws.create_project({"slug": "test", "name": "تست", "site_url": SITE, "language": "fa"})
+        self.addCleanup(shutil.rmtree, TMP / "projects/test", True)
+        url = "https://test.com/shoes/"
+        review.add("test", url)
+        with self.assertRaises(ws.WorkspaceError):
+            review.read_content("test", "https://test.com/no/", self.HTML)
+        review.read_content("test", url, self.HTML)
+        text = pc.build_pack("test", {"playbook": "page-review", "url": url})["markdown"]
+        for part in ("## محتوای فعلی صفحه", "- H1: خرید کفش کوه", "> متن درباره کفش", "canonical به صفحهٔ دیگری"):
+            self.assertIn(part, text)
+        self.assertIn("technical", next(i for i in actions.suggest("test") if i["url"] == url)["kinds"])
 
 
 if __name__ == "__main__":

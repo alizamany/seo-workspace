@@ -12,6 +12,7 @@ export function settingsForm(state, values, { create }) {
   };
   if (!create) {
     input.mode = el('select', {}, el('option', { value: '' }, 'انتخاب نشده'), Object.entries(state.modes).map(([k, v]) => el('option', { value: k, selected: k === values.mode }, v)));
+    input.auto_fetch = el('select', {}, [['yes', 'هر روز خودکار گرفته شود'], ['no', 'فقط وقتی خودم می‌خواهم']].map(([k, v]) => el('option', { value: k, selected: k === (values.auto_fetch === false ? 'no' : 'yes') }, v)));
     input.work_started = el('input', { type: 'date', value: values.work_started || '' });
   }
   const sites = el('datalist', { id: 'sites' });
@@ -37,7 +38,7 @@ export function settingsForm(state, values, { create }) {
   const node = el('div', { cls: 'form' },
     field('سرچ کنسول این سایت را دارید؟', input.gsc), siteField, sites, siteList,
     el('div', { cls: 'pair' }, field('نام پروژه', input.name), create && field('نام پوشه (انگلیسی)', input.slug)),
-    !create && el('div', { cls: 'pair' }, field('مسیر پروژه', input.mode), field('تاریخ شروع کار سئو', input.work_started)),     field('زبان خروجی محتوا', input.language),
+    !create && el('div', { cls: 'pair' }, field('مسیر پروژه', input.mode), field('تاریخ شروع کار سئو', input.work_started)), !create && field('دادهٔ سرچ کنسول', input.auto_fetch), field('زبان خروجی محتوا', input.language),
     el('details', { open: !create }, el('summary', {}, 'تنظیمات بیشتر'), el('div', { cls: 'form', style: 'margin-top:.7rem' }, field('نام‌های برند برای حذف از فرصت‌ها', input.brand_terms),
       el('div', { cls: 'pair' }, field('فقط این کشورها (اختیاری)', input.country), field('حداقل نمایش', input.min_impressions)))));
   return { node, mode: (mode) => { input.gsc.value = mode === 'new' ? 'no' : 'yes'; access(); }, fill: (site) => { Object.assign(input.site_url, { value: site.site_url }); input.country.value = site.country; input.name.value ||= site.host; guess(); }, read: () => Object.fromEntries(Object.entries(input).map(([k, i]) => [k, i.value])) };
@@ -55,6 +56,6 @@ export async function docs({ root, project, state, reload }) {
   root.replaceChildren(
     el('div', { cls: 'two' }, editor('context.md', 'زمینهٔ پروژه', 'خط‌هایی که [خالی] دارند در بسته نمی‌آیند و به مدل گفته می‌شود دربارهٔ آن‌ها حدس نزند.'),
       editor('rules.md', 'قوانین پروژه', 'خط قرمزها و قواعد نگارش همین سایت؛ در هر بسته می‌آید.')),
-    el('section', { cls: 'panel' }, el('h2', { style: 'margin-bottom:.7rem' }, 'تنظیمات'), form.node,
-      el('button', { cls: 'btn main', style: 'margin-top:1rem', onclick: busy(async () => { await api('PUT', `/api/projects/${slug}`, form.read()); await reload(); toast('تنظیمات ذخیره شد.'); }) }, 'ذخیرهٔ تنظیمات')));
+    state.user.role === 'admin' && el('section', { cls: 'panel' }, el('h2', { style: 'margin-bottom:.7rem' }, 'تنظیمات'), form.node,
+      el('button', { cls: 'btn main', style: 'margin-top:1rem', onclick: busy(async () => { await api('PUT', `/api/projects/${slug}`, form.read()); await reload(); toast('تنظیمات ذخیره شد.'); }) }, 'ذخیرهٔ تنظیمات')) || '');
 }

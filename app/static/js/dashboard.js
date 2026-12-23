@@ -3,8 +3,8 @@ import { rankMap, trend } from './charts.js';
 
 const change = (value, goodUp = true, suffix = '') => el('bdi', { cls: !value ? '' : (value > 0) === goodUp ? 'up' : 'down' }, signed(value, suffix));
 
-export async function dashboard({ root, project, params }) {
-  const { slug } = project;
+export async function dashboard({ root, project, params, state }) {
+  const { slug } = project, edit = state.user.role !== 'viewer';
   const data = await api('GET', `/api/projects/${slug}/dashboard?view=${encodeURIComponent(params.view || '')}`);
   if (data.empty) {
     return root.replaceChildren(el('section', { cls: 'panel' }, el('h2', {}, 'هنوز داده‌ای ذخیره نشده است'),
@@ -17,7 +17,7 @@ export async function dashboard({ root, project, params }) {
   const lists = el('div');
   const cell = {
     page: { title: 'صفحه', raw: (r) => r.url || r.page, cell: (r) => pageLink(r.url || r.page, r.page_label || r.label) },
-    query: (book, key = 'label') => ({ title: 'عبارت', raw: (r) => r[key], cell: (r) => el('button', { cls: 'link q', title: 'باز کردن در پلی‌بوک', onclick: () => open(book, { query: r[key] }) }, el('bdi', {}, r[key])) }),
+    query: (book, key = 'label') => ({ title: 'عبارت', raw: (r) => r[key], cell: (r) => (edit ? el('button', { cls: 'link q', title: 'باز کردن در پلی‌بوک', onclick: () => open(book, { query: r[key] }) }, el('bdi', {}, r[key])) : el('bdi', { cls: 'q' }, r[key])) }),
     n: (title, key) => ({ title, n: true, raw: (r) => r[key], cell: (r) => num(r[key]) }),
   };
   const clicks = [

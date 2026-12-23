@@ -15,7 +15,11 @@ export async function api(method, path, body) {
   app.stale ||= Boolean(app.version && version && version !== app.version);
   app.version ||= version;
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'خطای ناشناخته');
+  if (!response.ok) {
+    const error = Object.assign(new Error(data.error || 'خطای ناشناخته'), { status: response.status });
+    if (response.status === 401) dispatchEvent(new Event('signedout'));
+    throw error;
+  }
   return data;
 }
 
@@ -45,6 +49,8 @@ export const SVG = (tag, props = {}, ...children) => {
 const fa = (digits) => new Intl.NumberFormat('fa-IR', { maximumFractionDigits: digits });
 export const num = (v, digits = 1) => (v === null || v === undefined ? '–' : fa(digits).format(v));
 export const signed = (v, suffix = '') => (v === null || v === undefined ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${num(Math.abs(v))}${suffix}`);
+/** رقم‌های وسط متن فارسی می‌شوند، نه رقم‌های داخل آدرس و تاریخ. */
+export const digits = (text) => text.replace(/(?<![\w/.-])\d+(\.\d+)?(?![\w/-])/g, (n) => num(+n, 2));
 export const day = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('fa-IR-u-ca-gregory', { day: 'numeric', month: 'long' });
 export const range = (pair) => `${day(pair[0])} تا ${day(pair[1])} ${num(+pair[1].slice(0, 4)).replace(/٬/g, '')}`;
 export const ago = (iso) => {
