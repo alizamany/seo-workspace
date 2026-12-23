@@ -213,26 +213,33 @@ class Pack:
               self.page(p["page"]), f"{num(p['share'])}%", num(p["position"]), num(p["clicks"])]
              for c in items for i, p in enumerate(c["pages"][:5])]), self.limit_cannibal)
 
-    def page_report(self):
+    def reviewed(self):
         pages = review.load(self.project["slug"])["pages"]
-        page = next((p for p in pages if review._same(p["url"]) == review._same(kw.canonical(self.url))), None)
+        return next((p for p in pages if review._same(p["url"]) == review._same(kw.canonical(self.url))), None)
+
+    def page_report(self):
+        page = self.reviewed()
         data = review.report(page, self.data["cannibalization"]) if page else None
         if not data:
             return None
         cur, prev = data["current"], data["previous"]
-        parts = ([f"شرح مشکل از زبان مدیر پروژه: {cell(page['note'])}"] if page["note"] else []) + [
+        under = page["url"].endswith(review.UNDER)
+        scope = f"محدوده: `{page['url'].removesuffix('*')}` و همهٔ زیرصفحه‌هایش؛ عددها جمع این صفحه‌هاست، نه یک صفحه." if under else "محدوده: فقط همین آدرس، بدون زیرصفحه‌ها."
+        parts = [scope] + ([f"شرح مشکل از زبان مدیر پروژه: {cell(page['note'])}"] if page["note"] else []) + [
             f"دورهٔ فعلی `{data['span']['current'][0]}` تا `{data['span']['current'][1]}`، مقایسه با `{data['span']['previous'][0]}` تا `{data['span']['previous'][1]}` ({review.BASELINES[data['baseline']]}).",
             table(["سنجه", "قبل", "فعلی", "تغییر"], [[t, num(prev[k]), num(cur[k]), signed(round((cur[k] or 0) - (prev[k] or 0), 2)) if prev[k] is not None and cur[k] is not None else "-"]
                   for k, t in (("clicks", "کلیک"), ("impressions", "نمایش"), ("ctr", "CTR (درصد)"), ("position", "جایگاه (کمتر بهتر)"))]),
             "### یافته‌های عددی ابزار\n\n" + table(["یافته", "شاهد", "پیشنهاد بررسی"], [[f["title"], f["evidence"], f["action"] or "-"] for f in data["findings"]]),
-            "### وضعیت در گوگل\n\n" + table(["مورد", "مقدار"], [[t, data["index"][k] or "-"] for k, t in (("verdict", "نتیجهٔ بررسی"), ("coverage_state", "وضعیت پوشش"), ("last_crawl_time", "آخرین خزش"), ("google_canonical", "canonical انتخابی گوگل"))]),
+            "" if under else "### وضعیت در گوگل\n\n" + table(["مورد", "مقدار"], [[t, data["index"][k] or "-"] for k, t in (("verdict", "نتیجهٔ بررسی"), ("coverage_state", "وضعیت پوشش"), ("last_crawl_time", "آخرین خزش"), ("google_canonical", "canonical انتخابی گوگل"))]),
             "### روند هفتگی\n\n" + table(["هفته از", "کلیک", "نمایش", "جایگاه"], [[w["date"], num(w["clicks"]), num(w["impressions"]), num(w["position"])] for w in data["weeks"]])]
+        if data["inside"] and data["inside"]["rows"]:
+            parts.append("### صفحه‌های داخل این محدوده\n\n" + table(["صفحه", "کلیک", "نمایش", "جایگاه"], [[self.page(r["page"]), num(r["clicks"]), num(r["impressions"]), num(r["position"])] for r in data["inside"]["rows"][:self.limit]]))
         for key, title in (("losers", "عبارت‌های رو به افت این صفحه"), ("winners", "عبارت‌های رو به رشد این صفحه"), ("near", "عبارت‌های جایگاه ۴ تا ۲۰")):
             if data[key]:
                 parts.append(f"### {title}\n\n" + self._compare(data[key], "query"))
         if self.project["work_started"]:
             parts.append(f"کار سئو از `{self.project['work_started']}` شروع شده است.")
-        return "\n\n".join(parts)
+        return "\n\n".join(filter(None, parts))
 
     def cluster_brief(self):
         c = self.cluster
@@ -291,7 +298,8 @@ class Pack:
         if not self.url:
             return None
         target = nz.display_url(nz.strip_fragment(self.url)).rstrip("/")
-        rows = [r for r in self.data["query_page"]
+        top = ((self.reviewed() or {}).get("data") or {}).get("top")
+        rows = top["rows"] if top else [r for r in self.data["query_page"]
                 if target in (nz.strip_fragment(r["page_label"]).rstrip("/"), nz.short_page(nz.strip_fragment(r["page"]), self.project["site_url"]).rstrip("/"))]
         return self.capped(rows, lambda items: table(["عبارت", "کلیک", "نمایش", "CTR", "جایگاه"],
                            [[r["query"], num(r["clicks"]), num(r["impressions"]), f"{r['ctr']}%", num(r["position"])] for r in items])) if rows else None

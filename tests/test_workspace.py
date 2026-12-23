@@ -1,5 +1,6 @@
 """python -m unittest discover tests"""
 import json
+import re
 import os
 import shutil
 import sys
@@ -202,6 +203,8 @@ class Intake(unittest.TestCase):
             if tool == "gsc_compare_periods":
                 lost = {"query": "کفش کوه", "clicks_prev": 60, "clicks_cur": 0, "clicks_delta": -60, "impr_prev": 900, "impr_cur": 0, "pos_prev": 4, "pos_cur": None, "status": "lost"}
                 return {"site_url": args["site_url"], "losers": [], "winners": [], "lost": [lost], "new": []}
+            if args["dimensions"] == ["query"]:
+                return {"site_url": args["site_url"], "row_count": 1, "top_rows": [{"query": "عبارت پرورودی", "clicks": 9, "impressions": 90, "ctr": 10, "position": 3}]}
             days, start = [], date.fromisoformat(args["start_date"])
             while start.isoformat() <= args["end_date"]:
                 recent = (date.fromisoformat(args["end_date"]) - start).days < 28
@@ -221,6 +224,18 @@ class Intake(unittest.TestCase):
         pack = pc.build_pack("test", {"playbook": "page-review", "url": self.URL})
         self.assertIn("کفش کوه", pack["markdown"])
         self.assertNotIn("بررسی صفحه", pack["missing"])
+        self.assertIn("عبارت پرورودی", pack["markdown"])
+        self.assertIn("فقط همین آدرس، بدون زیرصفحه‌ها", pack["markdown"])
+
+    def test_page_scope(self):
+        self.make(mode="optimize")
+        review.add("test", "/\n/*\n/blog/*\nhttps://test.com/blog?x=1*")
+        urls = [p["url"] for p in review.load("test")["pages"]]
+        self.assertEqual(urls, ["https://test.com/", "https://test.com/*", "https://test.com/blog/*"])
+        hits = lambda url: [p for p in ("https://test.com/", "https://test.com/a/", "https://test.com/blog", "https://test.com/blog/x/", "https://test.com/blogger/", "https://test.com.evil.io/") if re.match(review.pattern(url), p)]
+        self.assertEqual(hits(urls[0]), ["https://test.com/"])
+        self.assertEqual(len(hits(urls[1])), 5)
+        self.assertEqual(hits(urls[2]), ["https://test.com/blog", "https://test.com/blog/x/"])
 
 
 class Storage(unittest.TestCase):

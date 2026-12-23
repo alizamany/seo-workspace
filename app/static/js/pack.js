@@ -1,5 +1,5 @@
 import { ago, api, busy, copy, el, field, go, num, range, toast } from './core.js';
-import { findings } from './review.js';
+import { SCOPES, entries, findings, scopeTag } from './review.js';
 
 const NAMES = { query: 'عبارت', url: 'آدرس صفحه', cluster: 'یک خوشه از کیورد مپ' };
 
@@ -20,7 +20,7 @@ export async function pack({ root, project, state, params }) {
   const on = new Set(book?.sections || state.default_sections);
   const form = {
     cluster: el('select', {}, el('option', { value: '' }, clusters.length ? 'انتخاب خوشه' : 'کیورد مپ خالی است'), clusters.filter((c) => c.bucket !== 'brand').map((c) => el('option', { value: c.id, selected: c.id === params.cluster }, `${c.name} (${c.section})`))),
-    query: el('input', { value: params.query || '', placeholder: 'مثلاً خرید کفش کوهنوردی' }), url: el('input', { value: params.url || '', dir: 'ltr' }),
+    query: el('input', { value: params.query || '', placeholder: 'مثلاً خرید کفش کوهنوردی' }), url: el('input', { value: (params.url || '').replace(/\*$/, ''), dir: 'ltr' }),
     task: el('textarea', { rows: 5, value: params.task || '', placeholder: 'از مدل چه می‌خواهید؟' }), notes: el('textarea', { rows: 2, placeholder: 'کارهای انجام‌شده، تاریخ تغییرات، محدودیت‌ها' }),
     pages: el('input', { type: 'number', min: 1, max: 200, value: 25 }), cannibal: el('input', { type: 'number', min: 1, max: 200, value: 20 }),
   };
@@ -28,9 +28,28 @@ export async function pack({ root, project, state, params }) {
   const status = el('div', { cls: 'small' }), count = el('span', { cls: 'muted small' }), chosen = el('ul', { cls: 'outline' }), extra = el('div', { cls: 'pills' });
   let current = null, raw = false, serial = 0;
 
+  // محدوده فقط در بازبینی صفحه معنا دارد؛ «با زیرصفحه‌ها» به شکل ‎/*‎ در پایان آدرس فرستاده می‌شود
+  const scoped = book?.id === 'page-review';
+  let under = scoped && /\*$/.test(params.url || '');
+  const target = () => { const url = form.url.value.trim().replace(/\*+$/, ''); return url && under ? `${url.split('?')[0].replace(/\/+$/, '')}/*` : url; };
+  const hint = el('p', { cls: 'muted small', 'aria-live': 'polite' });
+  const explain = () => {
+    const path = target().replace(/\/?\*$/, '').replace(/^https?:\/\/[^/]+/, ''), home = path === '' || path === '/';
+    hint.textContent = under ? (home ? 'کل سایت: صفحهٔ اصلی و همهٔ صفحه‌های دیگر با هم.' : 'این آدرس و هر آدرسی که زیر آن است، با هم جمع می‌شوند.')
+      : home ? 'فقط ورودی‌های خود صفحهٔ اصلی؛ صفحه‌های دیگر سایت حساب نمی‌شوند.' : 'فقط ورودی‌های همین آدرس؛ زیرصفحه‌ها حساب نمی‌شوند.';
+  };
+  const scope = el('div', { cls: 'seg', role: 'group', 'aria-label': 'محدودهٔ آدرس' }, Object.entries(SCOPES).map(([key, title]) => el('button', { type: 'button', 'aria-pressed': String((key === 'under') === under), onclick: (e) => {
+    under = key === 'under';
+    for (const b of e.currentTarget.parentNode.children) b.setAttribute('aria-pressed', String(b === e.currentTarget));
+    explain();
+    later();
+  } }, title)));
+  form.url.addEventListener('input', explain);
+  explain();
+
   const options = () => ({
     playbook: book?.id, view: params.view, sections: [...on], task: form.task.value, notes: form.notes.value, limit_pages: form.pages.value, limit_cannibal: form.cannibal.value,
-    cluster: form.cluster.value, query: inputs.includes('query') ? form.query.value : '', url: inputs.includes('url') ? form.url.value : '',
+    cluster: form.cluster.value, query: inputs.includes('query') ? form.query.value : '', url: inputs.includes('url') ? target() : '',
   });
   const show = () => {
     if (!current) return;
@@ -93,7 +112,7 @@ export async function pack({ root, project, state, params }) {
 
   // ---------- روند: کپی، چسباندن در مدل، برگرداندن جواب ----------
   const problem = el('div', { cls: 'notice', hidden: true });
-  const subject = () => form.url.value.trim() || form.query.value.trim() || clusters.find((c) => c.id === form.cluster.value)?.name || '';
+  const subject = () => target() || form.query.value.trim() || clusters.find((c) => c.id === form.cluster.value)?.name || '';
   const send = (title, url, main) => {
     const button = el('button', { cls: `btn${main ? ' main' : ''}`, disabled: true, onclick: busy(async () => {
       need();
@@ -138,31 +157,33 @@ export async function pack({ root, project, state, params }) {
   const same = (url) => { try { const u = new URL(url); return decodeURI(u.host.replace(/^www\./, '') + u.pathname.replace(/\/$/, '') + u.search).toLowerCase(); } catch { return url; } };
   let briefed = null;
   async function brief(force) {
-    const url = form.url.value.trim();
-    if (book?.id !== 'page-review' || (!force && briefed === url)) return;
+    const url = target();
+    if (!scoped || (!force && briefed === url)) return;
     briefed = url;
     const data = await api('GET', `/api/projects/${slug}/review`);
     if (briefed !== url) return;
     const page = data.pages.find((p) => same(p.url) === same(url));
     const choose = [...data.pages, ...data.losing].filter((p) => same(p.url) !== same(url)).slice(0, 8);
-    const others = choose.length > 0 && el('div', { cls: 'pills', style: 'margin-top:.7rem' }, choose.map((p) => el('button', { cls: 'pick', onclick: () => go(slug, 'pack', { playbook: 'page-review', url: p.url }) }, el('bdi', { cls: 'url' }, p.label.replace(/^https?:\/\/[^/]+/, '') || 'صفحهٔ اصلی'))));
+    const others = choose.length > 0 && el('div', { cls: 'pills', style: 'margin-top:.7rem' }, choose.map((p) => el('button', { cls: 'pick', onclick: () => go(slug, 'pack', { playbook: 'page-review', url: p.url }) }, el('bdi', { cls: 'url' }, p.label.replace(/^https?:\/\/[^/]+/, '') || 'صفحهٔ اصلی'), p.under && ` (${SCOPES.under})`)));
     if (!url) return summary.replaceChildren(el('section', { cls: 'panel' }, el('h2', {}, 'کدام صفحه را بازبینی کنیم؟'), el('p', { cls: 'muted' }, choose.length ? 'یکی را انتخاب کنید یا آدرس را در ستون کنار بنویسید.' : 'آدرس صفحه را در ستون کنار بنویسید.'), others));
     const live = state.mcp && project.gsc && !project.sample;
+    const check = async () => {
+      const added = await api('POST', `/api/projects/${slug}/review/add`, { text: url });
+      if (added.skipped.length) throw new Error('این آدرس از سایت همین پروژه نیست.');
+      const { pages } = await api('GET', `/api/projects/${slug}/review`);
+      await api('POST', `/api/projects/${slug}/review/fetch`, { url: pages.find((p) => same(p.url) === same(url)).url, baseline: page?.report?.baseline || (data.baselines.start ? 'start' : 'previous') });
+      await brief(true);
+      await refresh();
+    };
     if (!page?.report) {
-      return summary.replaceChildren(el('section', { cls: 'panel' }, el('h2', {}, 'این صفحه هنوز بررسی نشده است'),
+      return summary.replaceChildren(el('section', { cls: 'panel' }, el('h2', {}, under ? 'این محدوده هنوز بررسی نشده است' : 'این صفحه هنوز بررسی نشده است'),
         el('p', { style: 'margin:.3rem 0 .8rem' }, 'بدون بررسی، متن آماده عددی از خود این صفحه ندارد و جواب مدل کلی می‌شود. اول داده‌اش را از سرچ کنسول بگیرید.'),
-        live ? el('button', { cls: 'btn main', onclick: busy(async () => {
-          const added = await api('POST', `/api/projects/${slug}/review/add`, { text: url });
-          if (added.skipped.length) throw new Error('این آدرس از سایت همین پروژه نیست.');
-          const { pages } = await api('GET', `/api/projects/${slug}/review`);
-          await api('POST', `/api/projects/${slug}/review/fetch`, { url: pages.find((p) => same(p.url) === same(url)).url, baseline: data.baselines.start ? 'start' : 'previous' });
-          await brief(true);
-          await refresh();
-        }) }, 'بررسی همین صفحه') : el('p', { cls: 'muted' }, project.sample ? 'پروژهٔ نمونه به سرچ کنسول وصل نیست.' : 'برای بررسی، سرچ کنسول باید وصل باشد.')));
+        live ? el('button', { cls: 'btn main', onclick: busy(check) }, under ? 'بررسی این محدوده' : 'بررسی همین صفحه') : el('p', { cls: 'muted' }, project.sample ? 'پروژهٔ نمونه به سرچ کنسول وصل نیست.' : 'برای بررسی، سرچ کنسول باید وصل باشد.')));
     }
-    const { report } = page;
-    summary.replaceChildren(el('section', { cls: 'panel' }, el('header', {}, el('div', {}, el('h2', {}, 'خلاصه برای شما'), el('p', { cls: 'muted small' }, `${range(report.span.current)}، در مقایسه با ${range(report.span.previous)}`)),
-      el('button', { cls: 'link small', onclick: () => go(slug, 'review') }, 'نمودار و عبارت‌ها')), findings(report)));
+    const { report } = page, [figures, ...top] = entries(report);
+    summary.replaceChildren(el('section', { cls: 'panel' }, el('header', {}, el('div', {}, el('h2', {}, 'خلاصه برای شما ', scopeTag(page)), el('p', { cls: 'muted small' }, `${range(report.span.current)}، در مقایسه با ${range(report.span.previous)}`)),
+      el('div', { cls: 'row' }, live && el('button', { cls: 'link small', onclick: busy(check) }, 'بررسی دوباره'), el('button', { cls: 'link small', onclick: () => go(slug, 'review') }, 'نمودار'))), figures, findings(report)),
+      el('section', { cls: 'panel' }, el('h2', {}, 'ورودی از گوگل'), top));
   }
 
   // فهرست بخش‌ها: کلیک روی نام به همان بخش پیش‌نمایش می‌رود، × آن را از بسته برمی‌دارد
@@ -186,7 +207,7 @@ export async function pack({ root, project, state, params }) {
   const full = el('details', { cls: 'full' }, el('summary', {}, el('strong', {}, 'متنی که برای مدل فرستاده می‌شود'), el('span', { cls: 'muted small' }, ' برای کنترل محتوا')), preview);
   root.replaceChildren(
     el('div', { cls: 'bar' },
-      el('select', { 'aria-label': 'تسک', onchange: (e) => go(slug, 'pack', { ...params, task: form.task.value, playbook: e.target.value, query: form.query.value, url: form.url.value, cluster: form.cluster.value || params.cluster }) },
+      el('select', { 'aria-label': 'تسک', onchange: (e) => go(slug, 'pack', { ...params, task: form.task.value, playbook: e.target.value, query: form.query.value, url: target(), cluster: form.cluster.value || params.cluster }) },
         el('option', { value: '' }, 'تسک دلخواه'), state.playbooks.filter((b) => b === book || fitting(state, project).includes(b)).map((b) => el('option', { value: b.id, selected: b === book }, b.title))),
       count, saved, el('div', { cls: 'row end' },
         el('button', { cls: 'link small', onclick: (e) => { raw = !raw; full.open = true; e.currentTarget.textContent = raw ? 'نمایش خوانا' : 'متن Markdown'; show(); } }, 'متن Markdown'), store)),
@@ -196,7 +217,7 @@ export async function pack({ root, project, state, params }) {
         !book && field('متن تسک', form.task),
         inputs.includes('cluster') && field(book.required.includes('cluster') ? 'خوشه (لازم)' : 'خوشه', form.cluster),
         inputs.includes('query') && field(book?.required.includes('query') ? 'عبارت (لازم)' : 'عبارت', form.query), fetchKeyword,
-        inputs.includes('url') && field(book?.required.includes('url') ? 'آدرس صفحه (لازم)' : 'آدرس صفحهٔ هدف', form.url),
+        inputs.includes('url') && field(book?.required.includes('url') ? 'آدرس صفحه (لازم)' : 'آدرس صفحهٔ هدف', form.url), scoped && el('div', { cls: 'scope' }, scope, hint),
         field('توضیح تکمیلی', form.notes), status,
         el('div', {}, el('h3', {}, 'بخش‌های بسته'), chosen, el('details', {}, el('summary', { cls: 'small' }, 'افزودن بخش'), extra)),
         el('details', {}, el('summary', { cls: 'small' }, 'سقف ردیف‌ها'), el('div', { cls: 'pair', style: 'margin-top:.5rem' }, field('صفحه‌ها', form.pages), field('هم‌خوری', form.cannibal)))),

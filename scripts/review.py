@@ -20,6 +20,8 @@ GSC_HISTORY = 480
 MAX_PAGES = 50
 CLICK_CHANGE = 10        # درصد؛ کمتر از این نوسان عادی حساب می‌شود
 FEW_CLICKS = 30
+TOP_ROWS = 100
+UNDER = "/*"             # آدرسی که با این تمام شود یعنی خود آدرس و همهٔ زیرصفحه‌هایش
 BASELINES = {"previous": "۲۸ روز قبل از آن", "start": "پیش از شروع کار سئو", "year": "همین روزها در سال قبل"}
 # همان تشخیص به زبان ساده
 MEANING = {
@@ -54,6 +56,8 @@ def _same(url: str) -> str:
 def resolve(project: dict, known: list[str], text: str) -> str:
     """آدرس کامل صفحه؛ اگر همان صفحه را از سرچ کنسول می‌شناسیم، دقیقاً شکل همان (با www یا / پایانی)."""
     text = text.strip().strip("`<>\"'")
+    if text.endswith("*"):
+        return resolve(project, known, text.rstrip("*")).split("?")[0].rstrip("/") + UNDER
     if text.startswith("/"):
         site = project["site_url"]
         text = (f"https://{site[10:]}" if site.startswith("sc-domain:") else site.rstrip("/")) + text
@@ -63,6 +67,13 @@ def resolve(project: dict, known: list[str], text: str) -> str:
     if re.search(r"\s", url) or not kw._own_url(project, url):
         raise ws.WorkspaceError(f"این آدرس از سایت همین پروژه نیست: {text[:100]}")
     return next((k for k in known if _same(k) == _same(url)), url)
+
+
+def pattern(url: str) -> str:
+    """فیلتر سرچ کنسول: فقط همین آدرس، یا آدرس و زیرصفحه‌ها. /blog شامل /blogger نمی‌شود."""
+    if url.endswith(UNDER):
+        return f"^{fetch.re2_escape(url[:-len(UNDER)])}([/?#].*)?$"
+    return f"^{fetch.re2_escape(url)}(#.*)?$"
 
 
 def _known(slug: str) -> list[str]:
@@ -134,7 +145,7 @@ def fetch_page(slug: str, url: str, baseline: str = "previous") -> dict:
     if url not in [p["url"] for p in load(slug)["pages"]]:
         raise ws.WorkspaceError("این صفحه در فهرست بررسی نیست.")
     span = spans(project, baseline)
-    base = {"site_url": project["site_url"], "page_regex": f"^{fetch.re2_escape(url)}(#.*)?$"}
+    base = {"site_url": project["site_url"], "page_regex": pattern(url)}
     if project["country"]:
         base["country"] = project["country"]
     daily = mcp_client.call("gsc_query", {**base, "dimensions": ["date"], "sort_by": "date", "start_date": span["trend"][0], "end_date": span["trend"][1], "top_n": 200})
@@ -144,14 +155,21 @@ def fetch_page(slug: str, url: str, baseline: str = "previous") -> dict:
         raise ws.WorkspaceError("روند روزانه کامل گرفته نشد؛ دوباره امتحان کنید یا مقایسه با ۲۸ روز قبل را انتخاب کنید.")
     compare = mcp_client.call("gsc_compare_periods", {**base, "dimension": "query", "min_impressions": 5, "top_n": 100, "current_start": span["current"][0], "current_end": span["current"][1],
                                                       "previous_start": span["previous"][0], "previous_end": span["previous"][1]})
+    def entries(dimension):
+        data = mcp_client.call("gsc_query", {**base, "dimensions": [dimension], "start_date": span["current"][0], "end_date": span["current"][1], "top_n": TOP_ROWS})
+        if data.get("site_url") != project["site_url"]:
+            raise ws.WorkspaceError("پاسخ MCP متعلق به این Property نبود و ذخیره نشد.")
+        return {"count": data.get("row_count", 0), "rows": [{k: r.get(k) for k in (dimension, "clicks", "impressions", "ctr", "position")} for r in data.get("top_rows", [])]}
+    under = url.endswith(UNDER)
+    top, inside = entries("query"), entries("page") if under else None
     if {daily.get("site_url"), compare.get("site_url")} != {project["site_url"]}:
         raise ws.WorkspaceError("پاسخ MCP متعلق به این Property نبود و ذخیره نشد.")
     try:
-        index = mcp_client.call("gsc_inspect_url", {"site_url": project["site_url"], "url": url})
+        index = {} if under else mcp_client.call("gsc_inspect_url", {"site_url": project["site_url"], "url": url})
     except mcp_client.McpError as exc:
         index = {"error": str(exc)}
     record = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "baseline": baseline, "span": span, "daily": rows,
-              "queries": {k: compare.get(k, []) for k in ("losers", "winners", "lost", "new")}, "index": index}
+              "top": top, "inside": inside, "queries": {k: compare.get(k, []) for k in ("losers", "winners", "lost", "new")}, "index": index}
     with _lock:
         data = load(slug)
         for page in data["pages"]:
@@ -185,7 +203,7 @@ def report(page: dict, cases: list[dict]) -> dict | None:
     data = page.get("data")
     if not data:
         return None
-    span, index = data["span"], data["index"]
+    span, index, under = data["span"], data["index"], page["url"].endswith(UNDER)
     cur, prev = _total(data["daily"], span["current"]), _total(data["daily"], span["previous"])
     rows = {k: [nz.compare_row(r, "query") for r in data["queries"][k]] for k in data["queries"]}
     findings: list[dict] = []
@@ -194,7 +212,7 @@ def report(page: dict, cases: list[dict]) -> dict | None:
         findings.append({"level": level, "title": title, "evidence": evidence, "action": action, "meaning": meaning})
     if index.get("error"):
         found("info", "وضعیت ایندکس خوانده نشد", index["error"])
-    else:
+    elif not under:
         if index.get("verdict") != "PASS":
             found("bad", "گوگل این صفحه را ایندکس‌شده نمی‌داند", f"{index.get('coverage_state')}؛ robots: {index.get('robots_txt_state')}؛ ایندکس: {index.get('indexing_state')}؛ دریافت صفحه: {index.get('page_fetch_state')}",
                   "پیش از هر کار محتوایی همین را حل کنید: noindex، robots.txt، کد پاسخ و لینک داخلی.", "این صفحه احتمالاً در نتیجه‌های گوگل نمی‌آید، پس بهبود متن فعلاً اثری ندارد.")
@@ -224,13 +242,13 @@ def report(page: dict, cases: list[dict]) -> dict | None:
     near = sorted((r for k in ("losers", "winners", "new") for r in rows[k] if r["pos_cur"] and 4 < r["pos_cur"] <= 20 and r["impr_cur"] >= 20), key=lambda r: -r["impr_cur"])
     if near:
         found("good", f"{len(near)} عبارت در جایگاه ۴ تا ۲۰", "، ".join(f"{r['label']} ({r['pos_cur']})" for r in near[:5]), "این‌ها با تقویت همین صفحه زودتر از صفحهٔ تازه نتیجه می‌دهند.", "گوگل صفحه را برای این عبارت‌ها مرتبط می‌داند و تا بالای صفحهٔ اول فاصلهٔ کمی مانده است.")
-    rivals = [c for c in cases if any(_same(p["page"]) == _same(page["url"]) and p["share"] >= nz.CANNIBAL_MIN_SHARE for p in c["pages"])]
+    rivals = [] if under else [c for c in cases if any(_same(p["page"]) == _same(page["url"]) and p["share"] >= nz.CANNIBAL_MIN_SHARE for p in c["pages"])]
     if rivals:
         found("warn", f"هم‌خوری احتمالی در {len(rivals)} عبارت", "، ".join(c["query"] for c in rivals[:5]), "ببینید کدام صفحهٔ دیگر سایت برای همین عبارت‌ها دیده می‌شود.", "شاید دو صفحهٔ سایت خودتان برای یک عبارت با هم رقابت کنند.")
     order = {"bad": 0, "warn": 1, "info": 2, "good": 3}
     return {"at": data["at"], "baseline": data["baseline"], "span": span, "current": cur, "previous": prev, "weeks": _weeks(data["daily"], span["trend"]),
             "findings": sorted(findings, key=lambda f: order[f["level"]]), "losers": sorted(rows["losers"] + gone, key=lambda r: r["clicks_delta"]),
-            "winners": rows["winners"], "near": near, "index": {k: index.get(k) for k in ("verdict", "coverage_state", "last_crawl_time", "google_canonical", "inspection_link", "error")}}
+            "winners": rows["winners"], "near": near, "top": data.get("top"), "inside": data.get("inside"), "index": {k: index.get(k) for k in ("verdict", "coverage_state", "last_crawl_time", "google_canonical", "inspection_link", "error")}}
 
 
 def view(slug: str) -> dict:
@@ -238,5 +256,5 @@ def view(slug: str) -> dict:
     mine = {_same(p["url"]) for p in data["pages"]}
     losing = [{"url": kw.canonical(r["url"]), "label": r["label"], "delta": r["clicks_delta"]} for r in dashboard["pages"]["losers"] if _same(r["url"]) not in mine]
     kept = {_same(a["subject"]) for a in answers.load(slug) if a["playbook"] == "page-review"}
-    return {"pages": [{"url": p["url"], "answered": _same(p["url"]) in kept, "label": nz.display_url(p["url"]), "note": p["note"], "report": report(p, dashboard["cannibalization"])} for p in data["pages"]],
+    return {"pages": [{"url": p["url"], "answered": _same(p["url"]) in kept, "label": nz.display_url(p["url"].removesuffix("*")), "under": p["url"].endswith(UNDER), "note": p["note"], "report": report(p, dashboard["cannibalization"])} for p in data["pages"]],
             "losing": losing[:8], "baselines": {k: v for k, v in BASELINES.items() if k != "start" or project["work_started"]}, "work_started": project["work_started"]}
