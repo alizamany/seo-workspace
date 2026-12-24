@@ -1,4 +1,4 @@
-"""به‌روزرسانی خودکار روزانهٔ سرچ کنسول، سنجش اثر اقدام‌ها و هشدارها.
+"""به‌روزرسانی خودکار روزانهٔ سرچ کنسول، سنجش اثر اقدام‌ها، پیگیری صفحه‌های منتشرشده و هشدارها.
 
 فقط ابزارهای خواندنی MarketMetrik صدا زده می‌شوند. سئو سیگنال سهمیه دارد و هرگز خودکار مصرف نمی‌شود.
 """
@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import actions
 import fetch
+import followup
 import mcp_client
 import normalize as nz
 import workspace as ws
@@ -47,10 +48,11 @@ def run(slug: str) -> dict:
             fetch.fetch(slug, job, fetch.periods(28), auto=True)
         except ws.WorkspaceError as exc:
             errors.append(f"{fetch.JOBS[job]}: {exc}")
-    try:
-        errors += actions.measure(slug)["errors"]
-    except ws.WorkspaceError as exc:
-        errors.append(str(exc))
+    for step in (actions.measure, followup.refresh):
+        try:
+            errors += step(slug)["errors"]
+        except ws.WorkspaceError as exc:
+            errors.append(str(exc))
     prune(slug)
     return _note(slug, errors)
 
@@ -142,7 +144,7 @@ def overview(projects: list[dict]) -> list[dict]:
         kept, found, status = actions.load(slug), actions.suggest(slug, data), _status(slug)
         fetched = [s["fetched_at"] for s in data["sources"].values()]
         top = [f for f in found if kept.get(f["id"], {}).get("status", "todo") == "todo"]
-        item.update(totals=data["totals"], daily=[r["clicks"] for r in sorted(data["daily"]["current"], key=lambda r: r["date"])], view=data["view"], week=_week(data["daily"]["current"]), alerts=alerts(data),
+        item.update(totals=data["totals"], daily=[r["clicks"] for r in sorted(data["daily"]["current"], key=lambda r: r["date"])], view=data["view"], week=_week(data["daily"]["current"]), alerts=alerts(data) + followup.alerts(slug),
                     fetched_at=max(fetched) if fetched else None, open=len(top), doing=sum(i["status"] == "doing" for i in kept.values()),
                     top=[{k: t[k] for k in ("url", "label", "kinds", "gain")} for t in top[:2]], auto_error=status["errors"][0] if status.get("errors") else "")
     return out

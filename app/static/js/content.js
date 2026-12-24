@@ -81,7 +81,7 @@ async function queue({ root, project, state, params }) {
       done += 1;
       bar.style.width = `${(done / list.length) * 100}%`;
     }
-    said.textContent = `${stop ? 'متوقف شد. ' : 'تمام شد. '}${waiting ? `${num(waiting)} صفحه متن دیگری دارد و منتظر تصمیم شماست. متن قبلی در ابزار نگه داشته می‌شود و قابل برگشت است.` : ''}`;
+    said.textContent = `${stop ? 'متوقف شد. ' : 'تمام شد. '}${waiting ? `${num(waiting)} صفحه متن دیگری دارد و منتظر تصمیم شماست. متن قبلی در ابزار نگه داشته می‌شود و قابل برگشت است.` : 'هر صفحه‌ای که منتشر شده باشد در «پیگیری» زیر نظر می‌ماند.'}`;
     halt.replaceWith(el('button', { cls: 'btn main', onclick: again }, 'تازه کردن فهرست'));
   };
   const drawTools = () => {
@@ -132,10 +132,11 @@ async function shrink(file) {
   return raw(small && small.size < file.size ? small : file);
 }
 
-async function editor({ root, project, state, params }) {
+async function editor(given) {
+  const { root, project, state, params } = given;
   const { slug } = project;
   const [data, list] = await Promise.all([api('GET', `/api/projects/${slug}/content?${new URLSearchParams({ id: params.id })}`), api('GET', `/api/projects/${slug}/content`)]);
-  const again = async () => { const y = scrollY; await editor({ root, project, state, params }); scrollTo(0, y); };
+  const again = async () => { const y = scrollY; await editor(given); scrollTo(0, y); };
   const act = (action, body) => api('POST', `/api/projects/${slug}/content/${action}`, { id: params.id, ...body });
   const step = params.step || (project.mode === 'new' && 'content'), admin = state.user.role === 'admin', linked = Boolean(list.site), { item } = data;
   const write = () => go(slug, 'pack', { playbook: 'page-content', cluster: params.id, step });
@@ -145,9 +146,9 @@ async function editor({ root, project, state, params }) {
     const url = prompt('آدرس صفحهٔ منتشرشده در سایت', web(data.target_url) ? data.target_url : `https://${project.site_url.replace(/^(sc-domain:|https?:\/\/)/, '').replace(/\/$/, '')}${data.target_url}`);
     if (url === null) return;
     await act('mark', { url });
-    toast('ثبت شد که این صفحه منتشر شده است.');
+    toast('ثبت شد. از حالا در «پیگیری» زیر نظر است.');
     await again();
-  }) }, 'خودم منتشر کردم'));
+  }) }, item?.site?.status === 'publish' ? 'نسخهٔ تازه را خودم در سایت گذاشتم' : 'خودم منتشر کردم'));
   if (!item) {
     const first = el('textarea', { rows: 10, 'aria-label': 'متن صفحه', placeholder: 'متن را با ## برای تیتر بنویسید یا بچسبانید' });
     return root.replaceChildren(top, el('section', { cls: 'panel' }, el('h3', {}, data.ready ? 'بریف آماده است؛ متن را بسازیم؟' : 'این صفحه هنوز بریف ندارد'),
@@ -204,14 +205,14 @@ async function editor({ root, project, state, params }) {
     await again();
   };
   const at = item.site, live = at?.status === 'publish';
-  const status = at && el('p', { cls: 'small' }, `${data.states[data.state === 'ready' ? (live ? 'live' : 'draft') : data.state]}، ${ago(at.at)}. `, web(at.url) && live && [outer(at.url, 'دیدن در سایت'), ' '], at.edit && outer(at.edit, 'باز کردن در وردپرس'), data.state === 'ready' && el('span', { cls: 'down' }, ' متن بعد از انتشار عوض شده است.'),
+  const status = at && el('p', { cls: 'small' }, `${data.states[data.state === 'ready' ? (live ? 'live' : 'draft') : data.state]}، ${ago(at.at)}. `, web(at.url) && live && [outer(at.url, 'دیدن در سایت'), ' ', el('a', { href: `#/${slug}/follow` }, 'پیگیری نتیجه'), ' '], at.edit && outer(at.edit, 'باز کردن در وردپرس'), data.state === 'ready' && el('span', { cls: 'down' }, ' متن بعد از انتشار عوض شده است.'),
     at.seo === 'manual' && el('span', { cls: 'down' }, ' Title و Meta را در افزونهٔ سئو خودتان بگذارید.'), at.lost && el('span', { cls: 'down' }, ' وردپرس بخشی از قالب متن را حذف کرد.'));
   const approved = Boolean(item.approved_at);
   // ---------- بازخورد به مدل ----------
   const room = el('div'), target = { cluster: params.id };
-  const comment = () => {
+  const comment = (ready) => {
     if (room.firstChild) return room.replaceChildren();
-    const box = feedbackBox({ slug, target, text: data.feedback || '', writing: true, before: async () => { if (dirty) { await save(); dirty = false; } }, send: [['ذخیره و ساخت نسخهٔ تازه', write]],
+    const box = feedbackBox({ slug, target, text: data.feedback || ready || '', writing: true, before: async () => { if (dirty) { await save(); dirty = false; } }, send: [['ذخیره و ساخت نسخهٔ تازه', write]],
       note: `${approved ? 'با این کار تأیید متن برداشته می‌شود. ' : ''}مدل همین متن را، با ویرایش‌های خودتان، بر اساس بازخورد اصلاح می‌کند. نسخهٔ فعلی هم می‌ماند و قابل برگشت است.` });
     room.replaceChildren(box);
     return box.focusInput();
@@ -220,7 +221,7 @@ async function editor({ root, project, state, params }) {
   const next = list.items.find((r) => r.id !== params.id && r.state === 'review') || list.items.find((r) => r.id !== params.id && r.state === 'text');
   const finish = el('section', { cls: 'panel verdict' }, el('div', { cls: 'row spread' }, el('div', {}, el('h2', {}, approved ? 'متن تأیید شده است' : 'متن را خواندید و درست است؟'), status || el('p', { cls: 'muted small' }, approved ? 'هر تغییری در متن، تأیید را برمی‌دارد.' : `${item.by ? `نوشتهٔ ${item.by}، ` : ''}${num(data.words)} کلمه، ${ago(item.saved_at)}`)),
     el('div', { cls: 'row' }, el('button', { cls: `btn${approved ? '' : ''}`, onclick: busy(async () => { const r = await save(); dirty = false; toast(r.changed ? 'تغییرها ذخیره شد.' : 'چیزی عوض نشده بود.'); await again(); }) }, 'ذخیره'),
-      el('button', { cls: 'btn', onclick: comment }, data.feedback ? 'ویرایش بازخورد' : 'بازخورد به مدل'),
+      el('button', { cls: 'btn', onclick: () => comment() }, data.feedback ? 'ویرایش بازخورد' : 'بازخورد به مدل'),
       !approved && el('button', { cls: 'btn main', onclick: busy(async () => { await save(); dirty = false; const r = await api('POST', `/api/projects/${slug}/content/approve`, { ids: [params.id] }); if (r.held.length) toast(digits(r.held[0].why)); else toast('متن تأیید شد.'); await again(); }) }, 'ذخیره و تأیید'),
       approved && linked && admin && [data.kind !== 'product' && !live && !/_cat$|^category$/.test(data.kind) && how, el('button', { cls: 'btn main', onclick: busy(async () => { if (dirty) throw new Error('تغییر ذخیره‌نشده دارید. اول ذخیره و تأیید کنید.'); await publish(false); }) }, at ? 'به‌روز کردن در سایت' : 'گذاشتن در سایت')],
       approved && next && el('button', { cls: 'btn', onclick: () => go(slug, 'content', { id: next.id, step }) }, `بعدی: ${next.name}`))), result, asked, room,
@@ -238,5 +239,11 @@ async function editor({ root, project, state, params }) {
     el('section', { cls: 'panel form' }, el('h2', {}, 'نتیجهٔ گوگل و عنوان'), labeled('Title', input.title, counter(input.title, 30, 60)), labeled('Meta Description', input.meta, counter(input.meta, 80, 160)), el('div', { cls: data.section === 'محصول' || data.section === 'بلاگ' ? 'pair' : '' }, labeled('H1', input.h1), (data.section === 'محصول' || data.section === 'بلاگ') && labeled('خلاصه (Excerpt)', input.excerpt))),
     both, shots, coded,
     el('div', { cls: 'row' }, el('button', { cls: 'link small', onclick: write }, 'نوشتن از نو یا دیدن نسخه‌های قبلی'), at?.backup && admin && el('button', { cls: 'link small', onclick: busy(async () => { if (!await confirmed('برگرداندن متن قبلی سایت', { facts: [['صفحه', data.name]], note: 'متنی که پیش از جایگزینی در سایت بود دوباره جای متن فعلی می‌نشیند. متن این صفحه در ابزار می‌ماند.', ok: 'برگرداندن متن قبلی' })) return; await act('restore'); toast('متن قبلی به سایت برگشت.'); await again(); }) }, 'برگرداندن متن قبلی سایت'),
-      approved && el('button', { cls: 'link small', onclick: busy(async () => { await api('POST', `/api/projects/${slug}/content/approve`, { ids: [params.id], on: false }); await again(); }) }, 'برداشتن تأیید'), !live && byMe)].filter(Boolean));
+      approved && el('button', { cls: 'link small', onclick: busy(async () => { await api('POST', `/api/projects/${slug}/content/approve`, { ids: [params.id], on: false }); await again(); }) }, 'برداشتن تأیید'), (!live || data.state === 'ready') && byMe)].filter(Boolean));
+  // از «پیگیری» آمده‌اند: بازخورد آماده، تا مدل همین متن را اصلاح کند
+  if (params.page && !data.feedback && !given.asked) {
+    given.asked = true;
+    const found = await api('GET', `/api/projects/${slug}/follow/${params.page}`).catch(() => null);
+    if (found && root.isConnected) comment(found.wish);
+  }
 }

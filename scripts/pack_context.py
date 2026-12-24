@@ -15,6 +15,7 @@ from datetime import datetime
 
 import answers
 import content
+import followup
 import keywords as kw
 import normalize as nz
 import render_html
@@ -50,6 +51,7 @@ SECTIONS = {
     "site_pages": "صفحه‌های موجود سایت",
     "attributes": "ویژگی‌های محصول",
     "calendar": "تقویم محتوا",
+    "published": "صفحه‌های منتشرشده و نتیجهٔ آن‌ها",
     "approved_content": "محتوای تأییدشدهٔ صفحه‌ها",
     "keyword": "دادهٔ عبارت هدف",
     "page_queries": "عبارت‌های صفحهٔ هدف",
@@ -154,7 +156,7 @@ class Pack:
         self.brief = next((a["text"] for a in answers.load(slug) if a["playbook"] in BRIEFS and (a.get("cluster") == self.cluster["id"] or a["subject"] == self.cluster["name"])), "") if self.cluster else ""
         wanted = options.get("sections") or (self.book["sections"] if self.book else DEFAULT_SECTIONS)
         # بخش وابسته به ورودی، بدون آن ورودی معنایی ندارد
-        needs = {"keyword": self.query, "page_queries": self.url, "page_report": self.url, "page_content": self.url, "cluster_brief": self.cluster, "page_brief": self.brief, "link_targets": self.cluster, "reportage": self.item, "attributes": bool(self.setup["attributes"]), "site_structure": structure.started(structure.load(slug))}
+        needs = {"keyword": self.query, "page_queries": self.url, "page_report": self.url, "page_content": self.url, "cluster_brief": self.cluster, "page_brief": self.brief, "link_targets": self.cluster, "reportage": self.item, "attributes": bool(self.setup["attributes"]), "published": bool(followup.tracked(slug)), "site_structure": structure.started(structure.load(slug))}
         self.sections = [s for s in SECTIONS if s in wanted and needs.get(s, True) and (self.project["gsc"] or s not in GSC_ONLY)]
         self.report = None
         self.scoped = bool(self.book and self.book["id"] == "page-review")
@@ -395,6 +397,11 @@ class Pack:
 
     def calendar(self):
         return schedule.markdown(self.project["slug"])
+
+    def published(self):
+        rows = followup.view(self.project["slug"])["rows"]
+        out = [[r["name"], self.page(r["url"]), {"unknown": "نامشخص", "old": f"پیش از {r['since']}"}.get(r["about"], r["since"]), followup.RUNGS[r["rung"]] if r["there"] else "در سایت باز نشد", r["primary"] or "-", num(r["position"]), num((r["numbers"] or {}).get("clicks")), r["step"]["title"]] for r in rows]
+        return self.capped(out, lambda items: table(["صفحه", "آدرس", "انتشار", "تا کجا رسیده", "عبارت اصلی", "جایگاه", "کلیک ۲۸ روز", "کار بعدی"], items)) if out else None
 
     def approved_content(self):
         return content.approved_text(self.project["slug"])

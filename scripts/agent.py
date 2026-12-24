@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 
 import content
+import followup
 import intake
 import keywords as kw
 import pack_context
@@ -100,6 +101,7 @@ def _status(user: dict, args: dict) -> str:
         "steps": [{"title": s["title"], "done": s["done"], "skipped": s["passed"], "state": s["state"], **_task_of(s)} for s in steps],
         "tasks": [{"task": b["id"], "title": b["title"], "description": b["description"], "needs": b["required"]} for b in _fitting(project)],
         "pages": [{"cluster": b["id"], "name": b["name"], "section": b["section"], "wave": b["wave"], "state": b["state"], "date": dates.get(b["id"], ""), **({"feedback": wishes[b["id"]]} if b["id"] in wishes else {})} for b in content.queue(slug) if b["planned"]][:200],
+        "published_pages_needing_work": followup.brief(slug),
         "reportages": [{"reportage": r["id"], "keyword": r["keyword"]} for r in reportage.view(slug)["items"]],
     }, ensure_ascii=False, indent=1)
 

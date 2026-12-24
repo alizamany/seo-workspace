@@ -18,6 +18,7 @@ from urllib.parse import unquote, urlsplit
 import clusters
 import content
 import focus
+import followup
 import keywords as kw
 import normalize as nz
 import onpage
@@ -73,26 +74,45 @@ def _anchors(found: list[dict]) -> list[str]:
     return [n for n in dict.fromkeys(names) if len(n.split()) <= ANCHOR_WORDS] or names[:1]
 
 
-def suggest(project: dict, store: dict, found: list[dict]) -> list[dict]:
+def _found(slug: str) -> list[dict]:
+    """صفحهٔ منتشرشدهٔ زیر نظر، تا به سه نتیجهٔ اول نرسیده با هر جایگاهی لینک می‌خواهد."""
+    return suggest(ws.load_project(slug), kw.load(slug), kw.view(slug)["clusters"], followup.unfinished(slug))
+
+
+def _alone(primary: str) -> dict:
+    """صفحه‌ای که خوشه‌ای در کیورد مپ ندارد، فقط با عبارت اصلی خودش."""
+    return {"id": "", "name": primary, "primary": primary, "topic": None, "position": None, "impressions": 0, "clicks": 0, "volume": None, "keywords": [{"key": nz.query_key(primary), "keyword": primary}]}
+
+
+def suggest(project: dict, store: dict, found: list[dict], followed: list[dict] = ()) -> list[dict]:
     pages = _strength(store)
     for url in store["pages"]:
         pages.setdefault(structure.path_key(nz.listing(url)), {"url": nz.listing(url), "clicks": 0, "impressions": 0, "words": {}})
     pages = {k: p for k, p in pages.items() if not clusters.FILE.search(urlsplit(p["url"]).path)}
     kind = clusters.kinds_of(sorted(p["url"] for p in pages.values()))
     named = {k: frozenset(clusters.tokenize(re.sub(r"[-/+.]", " ", unquote(urlsplit(p["url"]).path)))) for k, p in pages.items()}
+    clusters_by_id = {c["id"]: c for c in found}
     targets: dict[str, dict] = {}
+    for page in followed:
+        cluster = clusters_by_id.get((page["map"] or {}).get("id"))
+        if cluster or page["primary"]:
+            targets[structure.path_key(page["url"])] = {"url": page["url"], "found": [cluster or _alone(page["primary"])], "followed": True}
     for c in found:
         if c["bucket"] == "brand" or c["skip"] or c.get("under") or not c["target_url"].startswith("http"):
             continue
         fresh = c["status"] == clusters.STATUSES[3] and c["position"] is None
         if fresh or (c["position"] and NEAR[0] <= c["position"] <= NEAR[1]):
-            targets.setdefault(structure.path_key(c["target_url"]), {"url": c["target_url"], "found": []})["found"].append(c)
+            item = targets.setdefault(structure.path_key(c["target_url"]), {"url": c["target_url"], "found": []})
+            if c not in item["found"]:
+                item["found"].append(c)
     for item in targets.values():
         item["found"].sort(key=lambda c: -c["impressions"])
         item["reach"] = sum(focus.reach(c) for c in item["found"])
     used: dict[str, int] = {}
-    out = []
-    for key, item in sorted(targets.items(), key=lambda t: (-t[1]["reach"], t[0])):
+    out, room = [], {True: MAX_TARGETS, False: MAX_TARGETS}  # صفحه‌های زیر نظر جای فرصت‌های دیگر را نمی‌گیرند
+    for key, item in sorted(targets.items(), key=lambda t: (not t[1].get("followed"), -t[1]["reach"], t[0])):
+        if not room[bool(item.get("followed"))]:
+            continue
         mine, head = {k["key"]: k["keyword"] for c in item["found"] for k in c["keywords"]}, item["found"][0]
         core = frozenset(t for t in clusters.tokenize(head["primary"]) if t not in clusters.STOP)
         topics = {c["topic"] for c in item["found"]}
@@ -130,10 +150,9 @@ def suggest(project: dict, store: dict, found: list[dict]) -> list[dict]:
             del row["_score"]
             picked.append({"id": _pair(row["key"], key), **row})
         if picked:
-            out.append({"key": key, "url": item["url"], "name": head["name"], "position": head["position"], "impressions": sum(c["impressions"] for c in item["found"]), "reach": item["reach"],
+            out.append({"key": key, "url": item["url"], "name": head["name"], "position": head["position"], "impressions": sum(c["impressions"] for c in item["found"]), "reach": item["reach"], "followed": bool(item.get("followed")),
                         "words": words[:12], "links": picked})
-        if len(out) == MAX_TARGETS:
-            break
+            room[bool(item.get("followed"))] -= 1
     return out
 
 
@@ -178,7 +197,7 @@ def check(slug: str, again: bool = False) -> dict:
     project = ws.load_project(slug)
     if project.get("sample"):
         raise ws.WorkspaceError("پروژهٔ نمونه سایت واقعی ندارد.")
-    found = suggest(project, kw.load(slug), kw.view(slug)["clusters"])
+    found = _found(slug)
     with _lock:
         data = load(slug)
         if again:
@@ -207,7 +226,7 @@ def check(slug: str, again: bool = False) -> dict:
 
 def view(slug: str) -> dict:
     project, store, data = ws.load_project(slug), kw.load(slug), load(slug)
-    found = suggest(project, store, kw.view(slug)["clusters"])
+    found = _found(slug)
     seen, closed = set(), 0
     for target in found:
         for row in target["links"]:
@@ -231,7 +250,7 @@ def view(slug: str) -> dict:
 
 
 def _find(slug: str, ident: str) -> tuple[dict, dict]:
-    for target in suggest(ws.load_project(slug), kw.load(slug), kw.view(slug)["clusters"]):
+    for target in _found(slug):
         for row in target["links"]:
             if row["id"] == ident:
                 return target, row

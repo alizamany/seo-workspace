@@ -39,11 +39,13 @@ import connect as connector  # noqa: E402
 import content  # noqa: E402
 import fetch  # noqa: E402
 import focus  # noqa: E402
+import followup  # noqa: E402
 import intake  # noqa: E402
 import keywords as kw  # noqa: E402
 import links  # noqa: E402
 import mcp_client  # noqa: E402
 import models  # noqa: E402
+import nextstep  # noqa: E402
 import normalize as nz  # noqa: E402
 import oauth  # noqa: E402
 import onpage  # noqa: E402
@@ -174,7 +176,7 @@ class Intake(unittest.TestCase):
         self.assertNotIn("چیز دیگر", ws.read_doc("test", "context.md"))
         self.assertEqual(ws.load_project("test")["seeds"], ["کفش کوه", "کوله پشتی"])
         flow = intake.workflow("test")
-        self.assertEqual([s["id"] for s in flow["steps"]], ["context", "seeds", "keywords", "rivals", "map", "structure", "site", "brief", "content", "gsc"])
+        self.assertEqual([s["id"] for s in flow["steps"]], ["context", "seeds", "keywords", "rivals", "map", "structure", "site", "brief", "content", "gsc", "follow"])
         for book in ("seed-ideas", "site-structure"):
             self.assertIn("هنوز در سرچ کنسول داده ندارد" if book == "site-structure" else "متن کارفرما", pc.build_pack("test", {"playbook": book})["markdown"])
         for blocked in (lambda: kw.from_gsc("test"), lambda: fetch.fetch("test", "daily", fetch.periods(28))):
@@ -1017,7 +1019,7 @@ class Http(unittest.TestCase):
         broken, good = [], set()
         for method, pattern, *_ in server.ROUTES:
             for slug in ("bare", "begun") if method == "GET" else ():
-                path = pattern.pattern.strip("^$").replace("([^/]+)", slug).replace("([a-z0-9.-]+)", "x.jpg").replace("([0-9]+)", "1")
+                path = pattern.pattern.strip("^$").replace("([^/]+)", slug).replace("([a-z0-9.-]+)", "x.jpg").replace("([0-9]+)", "1").replace("([0-9a-f]{12})", "0" * 12)
                 try:
                     with urllib.request.urlopen(url + path) as answer:
                         good.add(path) if answer.status == 200 else None
@@ -1109,7 +1111,7 @@ class Http(unittest.TestCase):
             self.assertTrue(all(part in cookie for part in ("__Host-sid=", "HttpOnly", "Secure", "SameSite=Lax", "Path=/")))
             return cookie.split(";")[0].split("=", 1)[1]
         sample = {"/api/projects/([^/]+)": "/api/projects/test"}
-        concrete = [(verb, re.sub(r"\(\[[^)]*\)|\(([a-z]+)\|[^)]*\)", lambda m: m[1] or ("x" if "a-z" in m[0] else "1"), pattern.pattern.strip("^$").replace(*next(iter(sample.items())))), role, scoped) for verb, pattern, _, role, scoped in server.ROUTES]
+        concrete = [(verb, re.sub(r"\(\[[^)]*\)|\(([a-z]+)\|[^)]*\)", lambda m: m[1] or ("x" if "a-z" in m[0] else "0" * 12 if "{12}" in m[0] else "1"), pattern.pattern.strip("^$").replace(*next(iter(sample.items())))), role, scoped) for verb, pattern, _, role, scoped in server.ROUTES]
         try:
             self.assertEqual([ask("/healthz")[0], ask("/")[0], ask("/js/main.js")[0], ask("/exports/sample-site-brief-20260101-000000.md")[0]], [200, 200, 200, 401])
             for verb, path, role, _ in concrete:
@@ -2544,6 +2546,218 @@ class Report(unittest.TestCase):
         roles = {(method, handler.__name__): role for method, _, handler, role, _ in server.ROUTES}
         self.assertEqual({role for (method, name), role in roles.items() if "report" in name and method == "GET" and "reportage" not in name}, {"viewer"})
         self.assertEqual({role for (method, name), role in roles.items() if name.startswith("backup")}, {"admin"})
+
+
+class FollowUp(unittest.TestCase):
+    """پیگیری بعد از انتشار با سرچ کنسول و سایت ساختگی."""
+
+    COVERAGE = {"/new/": "URL is unknown to Google", "/read/": "Crawled - currently not indexed", "/double/": "Duplicate, Google chose different canonical than user"}
+
+    def setUp(self):
+        shutil.rmtree(TMP / "projects/pub", ignore_errors=True)
+        ws.create_project({"slug": "pub", "name": "Pub", "site_url": SITE, "language": "fa", "mode": "optimize", "gsc": "yes"})
+        self.addCleanup(shutil.rmtree, TMP / "projects/pub", True)
+        self.calls, self.opened, self.rows, self.pages = [], [], [], {}
+        followup._maps.clear()
+        for target, name, fake in ((mcp_client, "call", self.call), (rollout, "_open", self.open), (rollout, "_robots", lambda project: "User-agent: *\nDisallow: /closed/"), (kw, "sitemap_urls", lambda project, url="": (["https://test.com/listed/"], 0))):
+            patch = mock.patch.object(target, name, fake)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def ago(self, days):
+        return (date.today() - timedelta(days=days)).isoformat()
+
+    def open(self, project, url):
+        self.opened.append(url)
+        return {"state": "ok", "code": 200, "final": url, "title": "عنوان", "h1": ["x"], "words": 400, "robots": "", "canonical": "", **self.pages.get(urllib.parse.urlsplit(url).path, {})}
+
+    def call(self, tool, args, server="marketmetrik"):
+        self.calls.append((tool, args))
+        if tool == "gsc_inspect_url":
+            said = self.COVERAGE.get(urllib.parse.urlsplit(args["url"]).path, "Submitted and indexed")
+            return {"site_url": args["site_url"], "verdict": "NEUTRAL", "coverage_state": said, "last_crawl_time": self.ago(6) + "T09:00:00Z", "google_canonical": "https://test.com/", "inspection_link": "https://search.google.com/i"}
+        test, by = re.compile(args.get("page_regex") or args["query_regex"]), args["dimensions"]
+        rows = []
+        for page, query, start, clicks, views, position in self.rows:
+            if test.search(page if "page_regex" in args else query):
+                base = {"page": page, "clicks": clicks, "impressions": views, "ctr": 0, "position": position}
+                rows += [{**base, "date": self.ago(n)} for n in range(start, 1, -1) if self.ago(n) >= args["start_date"]] if "date" in by else [{**base, "query": query}]
+        return {"site_url": args["site_url"], "range": [args["start_date"], args["end_date"]], "top_rows": rows, "row_count": len(rows)}
+
+    def key(self, path):
+        return actions._key(f"https://test.com{path}")
+
+    def step(self, path):
+        return next(r for r in followup.view("pub")["rows"] if r["key"] == self.key(path))["step"]
+
+    def test_next_step_rules(self):
+        today = date.today()
+
+        def facts(age, state="", **more):
+            since = today - timedelta(days=age)
+            return {"gsc": True, "site": SITE, "today": today, "since": since, "version": since, "age": age, "updated": False, "index": {"state": state, "coverage": state, "crawled": "", "canonical": "", "fresh": True} if state else None, "live": {"state": "ok", "fault": ""},
+                    "indexed": state == "indexed", "indexed_age": age if state == "indexed" else None, "undated": False, "asked_age": None, "acted": None, "numbers": {"clicks": 0, "impressions": 0}, "trend": None, "main": None, "position": None, "primary": "کفش", "volume": 90, "effect": "",
+                    "rival": None, "missing": 0, "in_map": None, **more}
+
+        def ranked(age, position, views=300, clicks=30, **more):
+            main = {"keyword": "کفش", "kind": "primary", "clicks": clicks, "impressions": views, "ctr": clicks / views * 100, "position": position}
+            return facts(age, "indexed", **{"numbers": {"clicks": clicks, "impressions": views}, "main": main, "position": position, **more})
+        done = {"date": today.isoformat(), "age": 3, "note": "۲ لینک داخلی اضافه شد"}
+        for given, level, code in (
+            (facts(5, live={"state": "missing", "fault": "missing"}), "bad", "missing"), (facts(5, "indexed", live={"state": "ok", "fault": "noindex"}), "bad", "noindex"),
+            (facts(9, "missing"), "todo", "fixed"), (facts(9, "duplicate"), "bad", "duplicate"),
+            (facts(1, "unknown"), "wait", "early"), (facts(6, "discovered"), "todo", "introduce"), (facts(6, "discovered", asked_age=2), "wait", "asked"), (facts(20, "unknown"), "bad", "late"),
+            (facts(0, "unknown", undated=True), "todo", "undated"), (facts(0, "unknown", undated=True, asked_age=1), "wait", "asked"), (facts(20, "unknown", undated=True), "bad", "late"), (facts(0, "indexed", undated=True), "wait", "quiet"),
+            (facts(3, "crawled"), "wait", "crawled"), (facts(12, "crawled"), "todo", "crawled"), (facts(12, "crawled", acted=done), "wait", "acted"),
+            (facts(10, "indexed"), "wait", "quiet"), (facts(45, "indexed"), "todo", "unseen"),
+            (ranked(10, 34), "wait", "settling"), (ranked(40, 34), "todo", "far"), (ranked(20, 14), "todo", "second"), (ranked(20, 14, acted=done), "wait", "acted"), (ranked(40, 6, clicks=1), "todo", "ctr"), (ranked(40, 6), "good", "first"), (ranked(40, 2), "good", "top"),
+            (ranked(40, 24, rival={"url": "https://test.com/", "position": 9, "impressions": 90}), "todo", "rival"), (ranked(100, 34, clicks=0), "todo", "decide"), (ranked(90, 5, trend={"before": 60, "now": 20}), "todo", "falling"),
+            (facts(5, gsc=False), "wait", "no_gsc"), (facts(5, live=None, numbers=None), "wait", "unchecked"),
+        ):
+            step = nextstep.decide(given)
+            self.assertEqual((step["level"], step["code"]), (level, code), step["title"])
+            self.assertNotRegex(step["title"] + step["why"] + nextstep.wish(code, given, ["کفش زنانه"]), "None|nan")
+            self.assertTrue(step["do"] if level in ("bad", "todo") else True, code)
+
+    def test_tracked_pages_come_from_publishing_and_from_the_user(self):
+        kw.import_text("pub", "keyword,volume\nکفش کوه,900\nکیف چرم,300")
+        first, second = [c["id"] for c in kw.view("pub")["clusters"]][:2]
+        content.save("pub", first, {"title": "t", "h1": "h", "body": "## الف\nمتن"})
+        self.assertEqual(followup.tracked("pub"), {})                                        # پیش‌نویس هنوز منتشر نشده
+        content.mark("pub", first, "https://test.com/shoes/")
+        content.mark("pub", second, "https://test.com/bags/")                                 # متنش در ابزار نیست
+        found = {r["label"]: r for r in followup.view("pub")["rows"]}
+        self.assertEqual({k: (r["from"], r["cluster"], r["primary"], r["text"], r["since"]) for k, r in found.items()}, {"/shoes/": ("tool", first, "کفش کوه", True, self.ago(0)), "/bags/": ("hand", second, "کیف چرم", False, self.ago(0))})
+        reply = followup.add("pub", {"text": "/about | درباره ما\nhttps://evil.example/x\n/about/\n/shoes/", "since": self.ago(9)})
+        self.assertEqual((len(reply["added"]), reply["skipped"]), (1, ["این آدرس از سایت همین پروژه نیست: https://evil.example/x"]))
+        self.assertEqual(followup.tracked("pub")[self.key("/about")]["primary"], "درباره ما")
+        for path in ("/shoes/", "/about"):
+            followup.remove("pub", self.key(path))
+        self.assertEqual(len(followup.tracked("pub")), 1)
+        content.mark("pub", first, "https://test.com/shoes/")                                 # انتشار دوباره آن را برمی‌گرداند
+        self.assertIn(self.key("/shoes/"), followup.tracked("pub"))
+        for bad in ({"since": "2999-01-01"}, {"since": "دیروز"}):
+            with self.assertRaises(ws.WorkspaceError):
+                followup.change("pub", self.key("/shoes/"), bad)
+        followup.change("pub", self.key("/shoes/"), {"since": self.ago(30), "keyword": "کفش طبیعت‌گردی"})
+        page = followup.tracked("pub")[self.key("/shoes/")]
+        self.assertEqual((page["since"], page["primary"]), (self.ago(30), "کفش طبیعت‌گردی"))
+        steps = {s["id"]: s for s in intake.workflow("pub")["steps"]}
+        self.assertEqual((steps["follow"]["started"], steps["follow"]["state"]), (True, "2 صفحه زیر نظر"))
+
+    def test_numbers_merge_variants_and_refuse_partial_data(self):
+        self.rows = [("https://www.test.com/Shoes", "كفش كوهنوردي", 40, 1, 20, 14), ("https://test.com/shoes/#size", "کفش کوهنوردی", 40, 0, 15, 14), ("https://test.com/shoes-red/", "کفش قرمز", 40, 9, 90, 2), ("https://test.com/", "کفش کوهنوردی", 40, 2, 40, 8)]
+        followup.add("pub", {"text": "/shoes/ | کفش کوهنوردی\n/later/"})
+        followup.numbers("pub")
+        page = followup.tracked("pub")[self.key("/shoes/")]
+        self.assertEqual((page["since"], page["about"]), (self.ago(40), "seen"))               # تاریخ از اولین نمایش
+        self.assertEqual({tuple(d[1:]) for d in page["perf"]["days"]}, {(1, 20, 14)})          # # دوباره شمرده نشد و /shoes-red/ وارد نشد
+        self.assertEqual((page["perf"]["rival"]["url"], page["perf"]["rival"]["position"]), ("https://test.com/", 8))
+        self.assertEqual(self.step("/shoes/")["code"], "rival")
+        self.assertEqual(followup.tracked("pub")[self.key("/later/")]["since"], self.ago(0))
+        with mock.patch.object(mcp_client, "call", lambda tool, args, server="": {**self.call(tool, args), "row_count": 900, "csv": "https://test.invalid/x.csv"}), mock.patch.object(mcp_client, "download", side_effect=ws.WorkspaceError("نشد")):
+            with self.assertRaisesRegex(ws.WorkspaceError, "کامل گرفته نشد"):
+                followup.numbers("pub")
+        with mock.patch.object(mcp_client, "call", lambda tool, args, server="": {**self.call(tool, args), "site_url": "sc-domain:other.com"}):
+            with self.assertRaisesRegex(ws.WorkspaceError, "Property"):
+                followup.numbers("pub")
+        self.assertEqual(followup.tracked("pub")[self.key("/shoes/")]["perf"], page["perf"])   # دادهٔ قبلی دست نخورد
+
+    def test_many_pages_are_asked_in_small_groups(self):
+        followup.add("pub", {"items": [{"url": f"/a-rather-long-address-for-page-number-{n}/", "since": self.ago(5)} for n in range(45)]})
+        followup.numbers("pub")
+        asked = [args["page_regex"] for tool, args in self.calls if "page_regex" in args]
+        self.assertEqual(len(asked), 6)
+        self.assertLess(max(map(len, asked)), 4096)
+        self.assertEqual(sum(r.count("number") for r in asked[::2]), 45)
+
+    def test_index_and_live_page(self):
+        followup.add("pub", {"text": "/new/\n/read/\n/double/\n/good/\n/closed/\n/moved/\n/copy/\n/gone/", "since": self.ago(20)})
+        self.pages = {"/moved/": {"final": "https://test.com/target/"}, "/copy/": {"canonical": "https://dev.test.com/copy/"}, "/gone/": {"state": "missing", "code": 404}}
+        keys = list(followup.tracked("pub"))
+        reply = followup.inspect("pub", keys)
+        self.assertEqual((reply["checked"], reply["errors"], reply["blocked"]), (8, [], False))
+        self.assertEqual({p: self.step(p)["code"] for p in ("/new/", "/read/", "/double/", "/good/", "/closed/", "/moved/", "/copy/", "/gone/")},
+                         {"/new/": "late", "/read/": "crawled", "/double/": "duplicate", "/good/": "unchecked", "/closed/": "robots", "/moved/": "redirect", "/copy/": "canonical", "/gone/": "missing"})
+        self.assertIn("نقشهٔ سایت", self.step("/new/")["why"])
+        self.assertIn("https://dev.test.com/copy/", self.step("/copy/")["why"])
+        followup.change("pub", self.key("/new/"), {"asked": True})
+        self.assertEqual(self.step("/new/")["code"], "asked")
+        wanted = {actions._key(p["url"]) for p in followup.unfinished("pub")}                  # تا مشکل فنی هست، لینک پیشنهاد نمی‌شود
+        self.assertEqual(wanted, {self.key(p) for p in ("/new/", "/read/", "/double/", "/good/")})
+        rows = {r["label"]: r for r in followup.view("pub")["rows"]}
+        self.assertEqual([rows[p]["there"] for p in ("/gone/", "/closed/")], [False, True])
+        self.assertNotIn("منتشر شد", next(r["state"] for r in followup.brief("pub") if r["url"].endswith("/gone/")))
+        self.assertEqual({a["text"][:2] for a in followup.alerts("pub")}, {"5 "})
+        found = followup.detail("pub", self.key("/new/"))
+        self.assertEqual((found["index"]["state"], found["gsc_link"], found["log"][-1]["text"]), ("unknown", "https://search.google.com/i", "درخواست ایندکس دادید"))
+
+    def test_schedule_is_economical_and_a_closed_site_is_left_alone(self):
+        followup.add("pub", {"items": [{"url": f"/p{n}/", "since": self.ago(5)} for n in range(30)]})
+        self.assertEqual(followup.refresh("pub"), {"errors": []})
+        inspected = lambda: sum(tool == "gsc_inspect_url" for tool, _ in self.calls)
+        self.assertEqual(inspected(), followup.PER_RUN)
+        followup.refresh("pub")
+        self.assertEqual(inspected(), 30)
+        followup.refresh("pub")                                                                # همه ایندکس‌اند و تا ۲۸ روز دیگر پرسیده نمی‌شوند
+        self.assertEqual(inspected(), 30)
+        followup.add("pub", {"items": [{"url": f"/new/{n}/", "since": self.ago(5)} for n in range(3)]})
+        self.opened, self.pages = [], {f"/new/{n}/": {"state": "blocked", "code": 403} for n in range(3)}
+        followup.refresh("pub")
+        self.assertEqual((len(self.opened), inspected()), (1, 33))                             # بعد از اولین رد، بقیه باز نمی‌شوند
+        self.assertEqual(followup.view("pub")["blocked"], self.ago(0))
+        self.assertEqual([mcp_client._tool_error(t) for t in ("Quota exceeded", "سهمیه تمام شد", "")], ["سرویس داده این خطا را داد: Quota exceeded", "سهمیه تمام شد", "ابزار MCP خطا داد."])
+        with mock.patch.object(followup, "_index", side_effect=mcp_client.McpError("سهمیه تمام شد")):
+            before = followup.tracked("pub")[self.key("/p1/")]["index"]
+            self.assertEqual(followup.inspect("pub", [self.key("/p1/")])["errors"], ["سهمیه تمام شد"])
+        self.assertEqual(followup.tracked("pub")[self.key("/p1/")]["index"], {**before, "error": "سهمیه تمام شد"})
+
+    def test_unknown_publish_date_is_said_and_asked_for(self):
+        followup.add("pub", {"text": "/new/\n/seen/"})
+        self.rows = [("https://test.com/seen/", "کفش", 25, 1, 20, 30)]
+        self.pages = {"/new/": {"title": "Pub | کرم ضد آب چرم | فروشگاه"}, "/seen/": {"title": "کفش کوه - Pub"}}
+        followup.refresh("pub")
+        rows = {r["label"]: r for r in followup.view("pub")["rows"]}
+        self.assertEqual({p: (r["about"], r["name"]) for p, r in rows.items()}, {"/new/": ("unknown", "کرم ضد آب چرم"), "/seen/": ("seen", "کفش کوه")})
+        self.assertEqual((rows["/new/"]["step"]["code"], rows["/new/"]["step"]["do"][0]), ("undated", "date"))
+        self.assertEqual((followup.brief("pub")[0]["published"], followup.detail("pub", self.key("/new/"))["log"][0]["text"]), ("", "از این روز زیر نظر است"))
+        followup.change("pub", self.key("/new/"), {"since": self.ago(20)})
+        self.assertEqual((followup.view("pub")["rows"][0]["about"], self.step("/new/")["code"]), ("", "late"))
+        self.rows.append(("https://test.com/years/", "کیف", 400, 1, 20, 30))                    # قدیمی‌تر از بازهٔ داده
+        followup.add("pub", {"text": "/years/"})
+        for later in (0, 9):                                                                   # بازه جلو می‌رود ولی حدس عوض نمی‌شود
+            followup.numbers("pub", today=date.today() + timedelta(days=later))
+            self.assertEqual({r["label"]: r["about"] for r in followup.view("pub")["rows"]}, {"/new/": "", "/seen/": "seen", "/years/": "old"})
+
+    def test_updated_page_is_compared_with_its_own_past(self):
+        followup.add("pub", {"text": "/shoes/ | کفش", "since": self.ago(4)})
+        self.rows = [("https://test.com/shoes/", "کفش", 90, 2, 30, 12)]
+        followup.refresh("pub")
+        page = followup.detail("pub", self.key("/shoes/"))
+        self.assertTrue(page["existed"])
+        self.assertEqual((page["step"]["code"], page["log"][-1]["text"]), ("stale", "به‌روزرسانی صفحه"))   # آخرین خزش پیش از به‌روزرسانی است
+
+    def test_suggestions_links_report_and_viewer(self):
+        dashboard = {"pages": {"new": [{"url": u, "label": u, "impr_cur": 90} for u in ("https://test.com/fresh/", "https://test.com/shop/page/2/", "https://test.com/fresh/#a", "https://test.com/product-tag/x/", "https://test.com/")]}}
+        with mock.patch.object(nz, "build_dashboard", return_value=dashboard):
+            self.assertEqual([r["url"] for r in followup.suggestions("pub", {}, followup.load("pub"))], ["https://test.com/fresh/"])
+        kw.import_text("pub", "keyword\nکفش کوه\nکفش کوه زنانه")
+        store = kw.load("pub")
+        store["pages"] = ["https://test.com/blog/کفش-کوه-چیست/", "https://test.com/other/"]
+        kw._save("pub", store)
+        followup.add("pub", {"text": "/new/ | کفش کوه", "since": self.ago(30)})
+        target = links.view("pub")["targets"][0]
+        self.assertEqual((target["label"], target["followed"], len(target["links"])), ("https://test.com/new/", True, 1))   # بدون جایگاه هم لینک می‌خواهد
+        self.assertIn("صفحه‌های منتشرشده و نتیجهٔ آن‌ها", pc.build_pack("pub", {"playbook": "monthly-report"})["markdown"])
+        found = followup.view("sample-site")
+        self.assertIn(urllib.parse.urlsplit(found["rows"][-1]["url"]).path, client_report.render("sample-site")[0])
+        found["rows"][-1]["there"] = False                                                     # صفحه‌ای که باز نمی‌شود برای کارفرما «منتشر شد» نیست
+        with mock.patch.object(followup, "view", return_value=found):
+            self.assertEqual(len(client_report._published("sample-site", {"view": {"id": 1}, "views": [{"id": 1}], "project": ws.load_project("sample-site")}, "fa")), len([r for r in found["rows"] if r["there"]]))
+        roles = {handler.__name__: role for _, _, handler, role, _ in server.ROUTES}
+        self.assertEqual((roles["follow_list"], roles["follow_page"], roles["follow_action"]), ("viewer", "viewer", "editor"))
+        with self.assertRaises(ws.WorkspaceError):
+            followup.numbers("sample-site")
 
 
 class Backup(unittest.TestCase):

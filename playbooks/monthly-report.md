@@ -4,7 +4,7 @@ description: گزارش آمادهٔ ارسال به کارفرما: وضعیت 
 mode: optimize
 group: plan
 order: 11
-sections: summary, losing_pages, winning_pages, losing_queries, striking, context, rules, agents
+sections: summary, losing_pages, winning_pages, losing_queries, striking, published, context, rules, agents
 ---
 گزارش سئوی {{project}} را برای بازهٔ {{period}} در مقایسه با {{previous_period}} بنویس. خواننده کارفرماست و تخصص سئو ندارد.
 
@@ -12,7 +12,7 @@ sections: summary, losing_pages, winning_pages, losing_queries, striking, contex
 
 1. خلاصهٔ سه‌جمله‌ای: چه تغییری کرد و چرا مهم است
 2. جدول سنجه‌های اصلی با یک جمله تفسیر برای هر سنجه
-3. چه چیزی رشد کرد: حداکثر پنج صفحه
+3. چه چیزی رشد کرد: حداکثر پنج صفحه. اگر جدول «صفحه‌های منتشرشده» هست، بگو کدام صفحه‌های تازه ایندکس شده‌اند و به کجا رسیده‌اند
 4. چه چیزی افت کرد: حداکثر پنج صفحه، با فرضیه و راه بررسی
 5. فرصت‌های نزدیک: حداکثر پنج عبارت
 6. برنامهٔ دورهٔ بعد: سه اقدام با اولویت و صفحهٔ هدف

@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import fetch  # noqa: E402
+import followup  # noqa: E402
 import actions  # noqa: E402
 import agent  # noqa: E402
 import answers  # noqa: E402
@@ -310,6 +311,31 @@ def link_action(params, slug, action):
 @route("POST", f"/api/projects/([^/]+)/links/({'|'.join(LINK_ADMIN)})", "admin")
 def link_change(params, slug, action):
     return LINK_ADMIN[action](slug, params)
+
+
+FOLLOW_ACTIONS = {
+    "add": lambda s, p: followup.add(s, p),
+    "remove": lambda s, p: followup.remove(s, str(p.get("id") or "")),
+    "change": lambda s, p: followup.change(s, str(p.get("id") or ""), p),
+    "numbers": lambda s, p: followup.numbers(s, _list(p, "ids")),
+    "inspect": lambda s, p: followup.inspect(s, _list(p, "ids")),
+    "recent": lambda s, p: followup.recent(s),
+}
+
+
+@route("GET", "/api/projects/([^/]+)/follow", "viewer")
+def follow_list(_, slug):
+    return followup.view(slug)
+
+
+@route("GET", "/api/projects/([^/]+)/follow/([0-9a-f]{12})", "viewer")
+def follow_page(_, slug, key):
+    return followup.detail(slug, key)
+
+
+@route("POST", f"/api/projects/([^/]+)/follow/({'|'.join(FOLLOW_ACTIONS)})")
+def follow_action(params, slug, action):
+    return FOLLOW_ACTIONS[action](slug, params)
 
 
 @route("GET", "/api/projects/([^/]+)/review", "viewer")

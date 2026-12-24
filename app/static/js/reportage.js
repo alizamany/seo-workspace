@@ -17,14 +17,16 @@ export async function reportage({ root, project, state, params }) {
   const act = (action, body) => api('POST', `/api/projects/${slug}/reportage/${action}`, body);
   const open = (id) => go(slug, 'reportage', { item: id });
   const item = data.items.find((i) => i.id === params.item);
-  return item ? one({ root, project, state, params }, item, act, () => reportage({ root, project, state, params })) : list(root, project, data, act, open);
+  return item ? one({ root, project, state, params }, item, act, () => reportage({ root, project, state, params })) : list(root, project, data, act, open, params);
 }
 
-function list(root, project, data, act, open) {
-  const url = el('input', { dir: 'ltr', placeholder: '/product-category/…' }), keyword = el('input', { placeholder: 'عبارت اصلی' });
+function list(root, project, data, act, open, given) {
+  const url = el('input', { dir: 'ltr', placeholder: '/product-category/…', value: given.url || '' }), keyword = el('input', { placeholder: 'عبارت اصلی', value: given.keyword || '' });
   const create = async (body) => { const { id } = await act('create', body); open(id); };
   const made = new Set(data.items.map((i) => i.url));
-  root.replaceChildren(
+  const asked = given.url && el('section', { cls: 'panel spot' }, el('div', {}, el('h2', {}, 'رپورتاژ برای این صفحه'), el('p', {}, pageLink(given.url, given.url), given.keyword && `، عبارت «${given.keyword}»`), made.has(given.url) && el('p', { cls: 'muted small' }, 'برای این صفحه قبلاً رپورتاژ ساخته‌اید؛ در فهرست زیر هست.')),
+    el('button', { cls: 'btn main', onclick: busy(() => create({ url: given.url, keyword: given.keyword })) }, made.has(given.url) ? 'یکی دیگر' : 'شروع رپورتاژ'));
+  root.replaceChildren(asked || '',
     data.items.length ? el('section', { cls: 'panel' }, el('h2', {}, 'رپورتاژهای این پروژه'), table([
       { title: 'صفحهٔ هدف', cell: (i) => pageLink(i.url, i.label) }, { title: 'عبارت', cell: (i) => el('bdi', { cls: 'q' }, i.keyword) }, { title: 'رسانه', n: 1, cell: (i) => num(i.media.length) },
       { title: 'جمع قیمت (تومان)', n: 1, cell: (i) => money(i.total) }, { title: 'وضعیت', cell: (i) => el('span', { cls: 'tag' }, i.state.replace(/\d+/g, (n) => num(+n))) }, { title: '', cell: (i) => el('button', { cls: 'btn', onclick: () => open(i.id) }, 'ادامه') }], data.items)) : '',

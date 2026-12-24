@@ -87,10 +87,12 @@ function pageContent(c, name) {
     c.heads.length > 0 && el('details', { style: 'margin-top:.8rem' }, el('summary', {}, `ساختار تیترها (${num(c.heads.length)})`), el('ul', { cls: 'heads' }, c.heads.map((h) => el('li', { style: `margin-inline-start:${(h.level - 1) * 1.2}rem` }, el('span', { cls: 'muted small' }, `H${h.level} `), h.text)))));
 }
 
-export async function review({ root, project, state }) {
+export async function review({ root, project, state, params = {} }) {
   const { slug } = project, edit = state.user.role !== 'viewer';
   const data = await api('GET', `/api/projects/${slug}/review`);
-  const again = () => review({ root, project, state });
+  const again = () => review({ root, project, state, params });
+  // از «پیگیری» با یک آدرس مشخص آمده‌اند
+  data.pages.sort((a, b) => (b.url === params.url) - (a.url === params.url));
   const act = (action, body) => api('POST', `/api/projects/${slug}/review/${action}`, body);
   const live = edit && state.mcp && project.gsc && !project.sample;
   const baseline = el('select', {}, Object.entries(data.baselines).map(([k, v]) => el('option', { value: k, selected: k === (data.baselines.start ? 'start' : 'previous') }, v)));

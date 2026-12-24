@@ -710,9 +710,11 @@ def _record(slug: str, cid: str, row: dict, item: dict, kind: str, saved: dict, 
 
 
 def _tell(slug: str, url: str) -> None:
-    """در پروژهٔ وصل به سرچ کنسول، انتشار در «اقدام‌ها» ثبت می‌شود تا اثرش بعداً سنجیده شود."""
+    """صفحه به «پیگیری» می‌رود و در پروژهٔ وصل به سرچ کنسول، در «اقدام‌ها» هم ثبت می‌شود تا اثرش سنجیده شود."""
     import actions
+    import followup
     project = ws.load_project(slug)
+    followup.resume(slug, url)
     if project["gsc"] and not project.get("sample") and url.startswith("http"):
         try:
             actions.change(slug, {"url": url, "status": "done", "note": "محتوای تازه از همین ابزار منتشر شد"})
@@ -746,13 +748,17 @@ def mark(slug: str, cid: str, url: str = "") -> dict:
     if row["item"]:
         with _lock:
             data = load(slug)
-            data[cid]["site"] = {"type": "hand", "id": 0, "status": "publish", "url": url or row["target_url"], "at": structure._now(), "sha": _sha(data[cid]), "print": "", "pending": [], "lost": False, "backup": [], "edit": "", "seo": "hand", "date": ""}
+            first = (data[cid].get("site") or {}).get("first") or structure._now()
+            data[cid]["site"] = {"type": "hand", "id": 0, "status": "publish", "url": url or row["target_url"], "at": structure._now(), "first": first, "sha": _sha(data[cid]), "print": "", "pending": [], "lost": False, "backup": [], "edit": "", "seo": "hand", "date": ""}
             data[cid]["approved_at"] = data[cid]["approved_at"] or structure._now()
             _save(slug, data)
     if url:
         rollout._settle(slug, {structure.path_key(row["target_url"]): url})
     kw.edit_cluster(slug, cid, {"status": clusters.STATUSES[3]})
     _tell(slug, url)
+    if not row["item"]:  # متنش در ابزار نیست، ولی مثل بقیه بعد از انتشار زیر نظر می‌ماند
+        import followup
+        followup.track(slug, url or row["target_url"], cid)
     return {"ok": True}
 
 

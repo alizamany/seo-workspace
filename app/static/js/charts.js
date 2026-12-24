@@ -49,6 +49,32 @@ export function trend(current, previous, metric, mark) {
   return svg;
 }
 
+/**
+ * مسیر یک صفحه، هفته‌به‌هفته. جایگاه برعکس رسم می‌شود تا بالا رفتن خط یعنی بهتر شدن، و زمینهٔ رنگی صفحهٔ اول گوگل است.
+ * هفتهٔ بدون نمایش جایگاه ندارد و خط در آن قطع می‌شود. marks کارهایی است که روی صفحه انجام شده.
+ */
+export function climb(weeks, metric, marks = []) {
+  const W = 1100, H = 240, L = 52, R = 16, T = 16, B = 30, place = metric === 'position';
+  const has = (w) => (place ? w.impressions > 0 : true), values = weeks.filter(has).map((w) => w[metric]);
+  const top = place ? Math.max(20, ...values) : niceMax(Math.max(...values));
+  const x = (i) => L + (i * (W - L - R)) / Math.max(1, weeks.length - 1), y = (v) => (place ? T + ((v - 1) * (H - T - B)) / (top - 1) : H - B - (v * (H - T - B)) / top);
+  const svg = SVG('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${{ position: 'جایگاه', impressions: 'نمایش', clicks: 'کلیک' }[metric]} هفتگی` });
+  if (place) svg.append(SVG('rect', { x: L, y: T, width: W - L - R, height: y(10.5) - T, fill: '#f4f2e2' }), SVG('text', { x: W - R - 8, y: T + 16, 'text-anchor': 'start', direction: 'rtl' }, 'صفحهٔ اول'));
+  for (const tick of place ? [1, 10, 20, 30, 50, 80].filter((v) => v <= top) : [0, top / 2, top]) svg.append(SVG('line', { x1: L, x2: W - R, y1: y(tick), y2: y(tick), stroke: '#e3e0d6' }), SVG('text', { x: L - 8, y: y(tick) + 4, 'text-anchor': 'end' }, num(tick)));
+  for (let i = 0; i < weeks.length; i += Math.ceil(weeks.length / 6)) svg.append(SVG('text', { x: x(i), y: H - 7, 'text-anchor': i === 0 ? 'end' : i === weeks.length - 1 ? 'start' : 'middle', direction: 'rtl' }, day(weeks[i].date)));
+  const first = new Date(weeks[0].date), last = new Date(weeks.at(-1).date);
+  for (const mark of marks.filter((m) => new Date(m.date) >= first)) {
+    const at = x(Math.min(weeks.length - 1, ((new Date(mark.date) - first) / (last - first || 1)) * (weeks.length - 1)));
+    svg.append(SVG('line', { x1: at, x2: at, y1: T, y2: H - B, stroke: '#d3cc7c', 'stroke-width': 4 }));
+  }
+  let pen = '';
+  svg.append(SVG('path', { d: weeks.map((w, i) => { if (!has(w)) { pen = ''; return ''; } const step = `${pen ? 'L' : 'M'}${x(i).toFixed(1)} ${y(w[metric]).toFixed(1)}`; pen = 'on'; return step; }).join(''), fill: 'none', stroke: '#5f5b16', 'stroke-width': 2, 'stroke-linejoin': 'round' }));
+  weeks.forEach((w, i) => has(w) && svg.append(SVG('circle', { cx: x(i), cy: y(w[metric]), r: 4.5, fill: '#5f5b16', stroke: '#fff', 'stroke-width': 2 })));
+  // هدف نشانگر یک هفتهٔ کامل است، نه خود نقطه
+  weeks.forEach((w, i) => { const half = (W - L - R) / Math.max(1, weeks.length - 1) / 2; svg.append(SVG('rect', { x: Math.max(L, x(i) - half), y: 0, width: Math.min(W - R, x(i) + half) - Math.max(L, x(i) - half), height: H, fill: 'transparent', onpointermove: (event) => showTip(event, `هفتهٔ ${day(w.date)}`, has(w) && w.impressions ? `جایگاه ${num(w.position)}` : 'بدون نمایش', `${num(w.impressions)} نمایش، ${num(w.clicks)} کلیک`), onpointerleave: hideTip })); });
+  return svg;
+}
+
 /** نقشهٔ فاصله تا صفحهٔ اول: محور افقی جایگاه (۱ در راست)، محور عمودی نمایش با مقیاس لگاریتمی. */
 export function rankMap(rows, onPick) {
   const W = 1100, H = 290, L = 20, R = 62, T = 26, B = 32;

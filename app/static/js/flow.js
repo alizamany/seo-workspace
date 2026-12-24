@@ -66,12 +66,13 @@ export async function guide({ project, tab, params }) {
       el('div', { cls: 'where' }, `${project.name}، مرحلهٔ ${num(at + 1)} از ${num(steps.length)}`), el('h1', {}, flow.brief ? `بریف «${flow.brief.name}»` : now.title), el('p', { cls: 'how' }, flow.brief ? 'مدل را انتخاب کنید، بریف را بسازید و جواب را همین‌جا ذخیره کنید؛ بعد متن همین صفحه را بنویسید یا سراغ بریف بعدی بروید.' : text ? 'مدل را انتخاب کنید و جواب را برگردانید؛ متن در صفحهٔ خودش باز می‌شود تا بخوانید و تأیید کنید.' : now.how),
       needed ? el('div', { cls: 'notice' }, 'این مرحله از بانک کلمات ساخته می‌شود و بانک هنوز خالی است. ', el('button', { cls: 'link', onclick: () => enter(slug, needed) }, `رفتن به ${needed.title}`)) : '');
 
+    const back = next && steps.indexOf(next) < at;
     const move = async () => {
-      // گذشتن از مرحلهٔ نیمه‌کاره ثبت می‌شود تا ابزار دوباره آن را پیشنهاد ندهد
-      try { if (isOpen(now)) flow = { ...flow, ...await api('POST', `/api/projects/${slug}/workflow`, { step: now.id }) }; } catch (error) { return toast(error.message); }
+      // گذشتن از مرحلهٔ نیمه‌کاره ثبت می‌شود تا ابزار دوباره آن را پیشنهاد ندهد؛ برگشت به مرحلهٔ ناتمام، گذشتن نیست
+      try { if (isOpen(now) && !back) flow = { ...flow, ...await api('POST', `/api/projects/${slug}/workflow`, { step: now.id }) }; } catch (error) { return toast(error.message); }
       return enter(slug, nextStep(flow.steps, now.id));
     };
-    const onward = next && next !== now ? (main) => el('button', { cls: `btn${main ? ' main' : ''}`, onclick: move }, `${now.done || now.started ? 'مرحلهٔ بعد' : 'فعلاً رد شو و برو به'}: ${next.short}`)
+    const onward = next && next !== now ? (main) => el('button', { cls: `btn${main ? ' main' : ''}`, onclick: move }, `${back ? 'مرحلهٔ ناتمام' : now.done || now.started ? 'مرحلهٔ بعد' : 'فعلاً رد شو و برو به'}: ${next.short}`)
       : () => el('button', { cls: 'btn', onclick: () => go(slug, 'start') }, 'نمای کلی پروژه');
     const brief = now.id === 'brief' && flow.next_briefs.find((b) => b.id !== params.cluster);
     const inner = tab === 'pack' && now.tab !== 'pack';

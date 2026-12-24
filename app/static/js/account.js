@@ -96,7 +96,7 @@ export async function users({ root, state }, invited = '') {
   };
   const me = state.user.username;
   root.replaceChildren(el('h1', { style: 'margin-bottom:.4rem' }, 'کاربران'),
-    el('p', { cls: 'muted', style: 'margin-bottom:1rem' }, 'مدیر همه‌چیز را می‌بیند و اتصال‌ها، پروژه‌ها و کاربران را اداره می‌کند. همکار روی پروژه‌های خودش کار می‌کند. «فقط دیدن» برای کارفرماست: داشبورد، اقدام‌ها و بررسی صفحه‌ها.'),
+    el('p', { cls: 'muted', style: 'margin-bottom:1rem' }, 'مدیر همه‌چیز را می‌بیند و اتصال‌ها، پروژه‌ها و کاربران را اداره می‌کند. همکار روی پروژه‌های خودش کار می‌کند. «فقط دیدن» برای کارفرماست: داشبورد، اقدام‌ها، بررسی صفحه‌ها، پیگیری و گزارش.'),
     shared,
     el('section', { cls: 'panel' }, table([{ title: 'نام', cell: (u) => el('div', {}, u.name, el('div', {}, el('bdi', { cls: 'muted small ltr' }, u.username))) }, { title: 'نقش', cell: (u) => data.roles[u.role] }, { title: 'پروژه‌ها', cell: where },
       { title: '', cell: (u) => (u.username === me ? el('a', { href: '#/account' }, 'حساب من') : el('div', { cls: 'row small' }, el('button', { cls: 'link', onclick: () => edit(u) }, 'تغییر دسترسی'),

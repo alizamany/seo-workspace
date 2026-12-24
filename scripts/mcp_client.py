@@ -197,7 +197,8 @@ def _tool_error(text: str) -> str:
         error = json.loads(text)["error"]
         return error["hint"]["tell_user"] if isinstance(error.get("hint"), dict) else error["message"]
     except (ValueError, KeyError, TypeError, AttributeError):
-        return text[:500] or "ابزار MCP خطا داد."
+        plain = text[:500].strip()
+        return plain if re.search("[\u0600-\u06ff]", plain) else f"سرویس داده این خطا را داد: {plain}" if plain else "ابزار MCP خطا داد."
 
 
 def parse_result(result: dict) -> dict:

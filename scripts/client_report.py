@@ -15,41 +15,43 @@ from pathlib import Path
 
 import actions
 import content
+import followup
 import normalize as nz
 import reportage
 import schedule
 import workspace as ws
 
 FONT = Path(__file__).resolve().parent.parent / "app" / "static" / "fonts" / "Vazirmatn.woff2"
-PARTS = ("summary", "chart", "winners", "firsts", "losers", "work", "results", "next")
+PARTS = ("summary", "chart", "winners", "firsts", "losers", "work", "published", "results", "next")
 TEXTS = ("summary", "work", "next")
 ROWS, FIRST_MIN = 5, 10
+PUBLISHED_ROWS = 12
 RESULT_DAYS = 120
 MAX_TEXT = 6000
 _lock = threading.RLock()
 
 WORDS = {
     "fa": {"title": "گزارش سئو", "versus": "در مقایسه با", "by": "تهیه‌کننده", "summary": "خلاصه", "chart": "کلیک روزانه از گوگل", "now": "این دوره", "before": "دورهٔ قبل", "winners": "صفحه‌هایی که رشد کردند",
-           "firsts": "عبارت‌هایی که به صفحهٔ اول گوگل رسیدند", "losers": "صفحه‌هایی که کلیک کمتری گرفتند", "work": "کارهای انجام‌شده", "results": "اثر کارهای قبلی", "next": "قدم‌های بعدی",
+           "firsts": "عبارت‌هایی که به صفحهٔ اول گوگل رسیدند", "losers": "صفحه‌هایی که کلیک کمتری گرفتند", "work": "کارهای انجام‌شده", "published": "صفحه‌های تازه و نتیجهٔ آن‌ها", "live_on": "انتشار", "stage": "تا کجا رسیده", "rungs": followup.RUNGS, "results": "اثر کارهای قبلی", "next": "قدم‌های بعدی",
            "clicks": "کلیک", "impressions": "نمایش", "position": "میانگین جایگاه", "ctr": "نرخ کلیک", "page": "صفحه", "query": "عبارت", "change": "تغییر", "from": "از", "home": "صفحهٔ اصلی", "week": "کلیک هفتگی", "site": "کل سایت در همین مدت",
            "s_clicks": "سایت در این دوره {n} کلیک از جست‌وجوی گوگل گرفت؛ {change}.", "s_more": "{p} بیشتر از دورهٔ قبل", "s_less": "{p} کمتر از دورهٔ قبل", "s_same": "تقریباً برابر دورهٔ قبل", "s_new": "دورهٔ قبل کلیکی ثبت نشده بود",
-           "s_seen": "{n} بار در نتیجه‌ها دیده شد و میانگین جایگاهش {pos} بود (دورهٔ قبل {old}).", "s_firsts": "{n} عبارت از صفحهٔ دوم به بعد، به صفحهٔ اول رسیدند.", "s_first": "یک عبارت از صفحهٔ دوم به بعد، به صفحهٔ اول رسید.", "link": "یک لینک داخلی اضافه شد", "links": "{n} لینک داخلی اضافه شد", "published": "محتوای تازه منتشر شد", "reportage": "رپورتاژ در {host}",
+           "s_seen": "{n} بار در نتیجه‌ها دیده شد و میانگین جایگاهش {pos} بود (دورهٔ قبل {old}).", "s_firsts": "{n} عبارت از صفحهٔ دوم به بعد، به صفحهٔ اول رسیدند.", "s_first": "یک عبارت از صفحهٔ دوم به بعد، به صفحهٔ اول رسید.", "link": "یک لینک داخلی اضافه شد", "links": "{n} لینک داخلی اضافه شد", "new_text": "محتوای تازه منتشر شد", "reportage": "رپورتاژ در {host}",
            "note": "عددها از Google Search Console هستند و فقط جست‌وجوی گوگل را نشان می‌دهند. گوگل بخشی از عبارت‌های کم‌تکرار را گزارش نمی‌کند. هم‌زمانی یک کار و یک تغییر به‌تنهایی علت را ثابت نمی‌کند؛ فصل، رقیب و به‌روزرسانی‌های گوگل هم اثر دارند.",
            "do": {"technical": "رفع مشکل فنی", "recover": "برگرداندن کلیک ازدست‌رفته", "title": "بهبود عنوان و توضیح نتیجه", "strengthen": "تقویت برای رسیدن به نتیجه‌های بالاتر", "cannibal": "رفع هم‌خوری صفحه‌ها", "content": "تکمیل محتوا", "create": "ساخت صفحه"}, "write": "محتوای صفحهٔ {name}",
            "good": "بهتر از کل سایت", "bad": "پایین‌تر از کل سایت", "info": "هم‌سو با کل سایت"},
     "de": {"title": "SEO-Bericht", "versus": "im Vergleich zu", "by": "Erstellt von", "summary": "Zusammenfassung", "chart": "Klicks pro Tag aus der Google-Suche", "now": "Dieser Zeitraum", "before": "Vorheriger Zeitraum", "winners": "Seiten mit mehr Klicks",
-           "firsts": "Suchbegriffe, die es auf Seite 1 geschafft haben", "losers": "Seiten mit weniger Klicks", "work": "Erledigte Arbeiten", "results": "Wirkung früherer Arbeiten", "next": "Nächste Schritte",
+           "firsts": "Suchbegriffe, die es auf Seite 1 geschafft haben", "losers": "Seiten mit weniger Klicks", "work": "Erledigte Arbeiten", "published": "Neue Seiten und ihr Stand", "live_on": "Veröffentlicht", "stage": "Stand bei Google", "rungs": ("Veröffentlicht", "Indexiert", "In den Suchergebnissen", "Seite 1", "Top 3"), "results": "Wirkung früherer Arbeiten", "next": "Nächste Schritte",
            "clicks": "Klicks", "impressions": "Impressionen", "position": "Ø Position", "ctr": "Klickrate", "page": "Seite", "query": "Suchbegriff", "change": "Veränderung", "from": "von", "home": "Startseite", "week": "Klicks pro Woche", "site": "Gesamte Website im selben Zeitraum",
            "s_clicks": "Die Website erhielt in diesem Zeitraum {n} Klicks aus der Google-Suche, {change}.", "s_more": "{p} mehr als im vorherigen Zeitraum", "s_less": "{p} weniger als im vorherigen Zeitraum", "s_same": "etwa so viele wie im vorherigen Zeitraum", "s_new": "im vorherigen Zeitraum gab es keine Klicks",
-           "s_seen": "Sie erschien {n}-mal in den Suchergebnissen, die durchschnittliche Position lag bei {pos} (zuvor {old}).", "s_firsts": "{n} Suchbegriffe sind von Seite 2 oder tiefer auf Seite 1 gestiegen.", "s_first": "Ein Suchbegriff ist von Seite 2 oder tiefer auf Seite 1 gestiegen.", "link": "Ein interner Link ergänzt", "links": "{n} interne Links ergänzt", "published": "Neuer Inhalt veröffentlicht", "reportage": "Fachbeitrag auf {host}",
+           "s_seen": "Sie erschien {n}-mal in den Suchergebnissen, die durchschnittliche Position lag bei {pos} (zuvor {old}).", "s_firsts": "{n} Suchbegriffe sind von Seite 2 oder tiefer auf Seite 1 gestiegen.", "s_first": "Ein Suchbegriff ist von Seite 2 oder tiefer auf Seite 1 gestiegen.", "link": "Ein interner Link ergänzt", "links": "{n} interne Links ergänzt", "new_text": "Neuer Inhalt veröffentlicht", "reportage": "Fachbeitrag auf {host}",
            "note": "Die Zahlen stammen aus der Google Search Console und zeigen nur die Google-Suche. Google weist einen Teil der seltenen Suchanfragen nicht aus. Dass eine Arbeit und eine Veränderung zeitlich zusammenfallen, beweist noch keine Ursache; auch Saison, Wettbewerb und Google-Updates wirken mit.",
            "do": {"technical": "Technisches Problem beheben", "recover": "Verlorene Klicks zurückholen", "title": "Titel und Beschreibung verbessern", "strengthen": "Für bessere Positionen ausbauen", "cannibal": "Überschneidung von Seiten auflösen", "content": "Inhalt ergänzen", "create": "Seite erstellen"}, "write": "Inhalt für die Seite {name}",
            "good": "besser als die gesamte Website", "bad": "schwächer als die gesamte Website", "info": "im Rahmen der gesamten Website"},
     "en": {"title": "SEO report", "versus": "compared with", "by": "Prepared by", "summary": "Summary", "chart": "Daily clicks from Google Search", "now": "This period", "before": "Previous period", "winners": "Pages that gained clicks",
-           "firsts": "Search terms that reached page one", "losers": "Pages that lost clicks", "work": "Work completed", "results": "Effect of earlier work", "next": "Next steps",
+           "firsts": "Search terms that reached page one", "losers": "Pages that lost clicks", "work": "Work completed", "published": "New pages and how they are doing", "live_on": "Published", "stage": "Status in Google", "rungs": ("Published", "Indexed", "Appearing in results", "Page one", "Top three"), "results": "Effect of earlier work", "next": "Next steps",
            "clicks": "Clicks", "impressions": "Impressions", "position": "Average position", "ctr": "Click-through rate", "page": "Page", "query": "Search term", "change": "Change", "from": "from", "home": "Home page", "week": "Clicks per week", "site": "Whole site over the same time",
            "s_clicks": "The site received {n} clicks from Google Search in this period, {change}.", "s_more": "{p} more than in the previous period", "s_less": "{p} fewer than in the previous period", "s_same": "about the same as in the previous period", "s_new": "with none recorded in the previous period",
-           "s_seen": "It appeared {n} times in search results at an average position of {pos} (previously {old}).", "s_firsts": "{n} search terms moved up to page one.", "s_first": "One search term moved up to page one.", "link": "One internal link added", "links": "{n} internal links added", "published": "New content published", "reportage": "Sponsored article on {host}",
+           "s_seen": "It appeared {n} times in search results at an average position of {pos} (previously {old}).", "s_firsts": "{n} search terms moved up to page one.", "s_first": "One search term moved up to page one.", "link": "One internal link added", "links": "{n} internal links added", "new_text": "New content published", "reportage": "Sponsored article on {host}",
            "note": "Figures come from Google Search Console and cover Google Search only. Google does not report some rare queries. Work and a change happening at the same time does not prove a cause; season, competitors and Google updates also play a part.",
            "do": {"technical": "Fix a technical problem", "recover": "Win back lost clicks", "title": "Improve title and description", "strengthen": "Strengthen for higher positions", "cannibal": "Resolve overlapping pages", "content": "Complete the content", "create": "Create the page"}, "write": "Content for the page {name}",
            "good": "better than the whole site", "bad": "weaker than the whole site", "info": "in line with the whole site"},
@@ -144,7 +146,7 @@ def _path(url: str, data: dict, lang: str) -> str:
 
 def _note(text: str, lang: str) -> str:
     """یادداشت‌های خودکار ابزار ترجمه دارند؛ نوشتهٔ خود کاربر همان‌طور می‌ماند."""
-    text = text.replace("محتوای تازه از همین ابزار منتشر شد", WORDS[lang]["published"])
+    text = text.replace("محتوای تازه از همین ابزار منتشر شد", WORDS[lang]["new_text"])
     return re.sub(r"(\d+) لینک داخلی اضافه شد", lambda m: WORDS[lang]["link"] if m[1] == "1" else WORDS[lang]["links"].format(n=number(int(m[1]), lang)), text)
 
 
@@ -188,6 +190,16 @@ def _results(slug: str, lang: str, data: dict, today: date | None = None) -> lis
             if v["page_pct"] is not None and "کافی نیست" not in v["text"]:
                 out.append({"page": _path(item["url"], data, lang), "note": _note(item["note"], lang), "at": item["done_at"], **v})
     return sorted(out, key=lambda r: ({"good": 0, "info": 1, "bad": 2}[r["level"]], -(r["page_pct"] or 0)))[:ROWS]
+
+
+def _published(slug: str, data: dict, lang: str) -> list[list]:
+    """صفحه‌هایی که در چهار ماه اخیر منتشر شده‌اند، بهترین نتیجه اول. وضعیت امروز است، پس فقط در تازه‌ترین دوره می‌آید."""
+    if data["view"]["id"] != data["views"][0]["id"]:
+        return []
+    found = followup.view(slug)
+    after = (date.fromisoformat(found["today"]) - timedelta(days=RESULT_DAYS)).isoformat()
+    rows = sorted((r for r in found["rows"] if r["there"] and r["since"] >= after), key=lambda r: (-r["rung"], -(r["numbers"] or {}).get("clicks", 0), r["since"]))
+    return [[_path(r["url"], data, lang), day(r["since"], lang) if r["about"] in ("", "seen") else "–", WORDS[lang]["rungs"][r["rung"]], number(r["position"], lang, 1) if r["rung"] > 1 else "–", number((r["numbers"] or {}).get("clicks"), lang)] for r in rows[:PUBLISHED_ROWS]]
 
 
 def _nice(value: float) -> int:
@@ -273,7 +285,7 @@ def render(slug: str, view: str = "", lang: str = "", embed: bool = False) -> tu
     page = lambda r: f'<bdi class="url">{esc(_path(r["url"], data, lang))}</bdi>'
     pages = lambda rows: table([w["page"], w["clicks"], w["change"]], [[page(r), number(r["clicks_cur"], lang), moved(r["clicks_delta"])] for r in rows[:ROWS]]) if rows else ""
     risen = firsts(data)
-    results = _results(slug, lang, data)
+    results, fresh = _results(slug, lang, data), _published(slug, data, lang)
     body = [
         f'<header><div><h1>{w["title"]}{"، " if lang == "fa" else ": "}{esc(data["project"]["name"])}</h1><p>{span(data["view"]["current"], lang)}{"، " if lang == "fa" else ", "}{w["versus"]} {span(data["view"]["previous"], lang)}</p></div>'
         + (f'<p class="by">{w["by"]}: {esc(saved["by"])}</p>' if saved["by"] else "") + "</header>",
@@ -284,6 +296,7 @@ def render(slug: str, view: str = "", lang: str = "", embed: bool = False) -> tu
         block("firsts", table([w["query"], w["impressions"], w["position"]], [[f'<bdi>{esc(r["label"])}</bdi>', number(r["impr_cur"], lang), f'{number(r["pos_cur"], lang, 1)} <small>{w["from"]} {number(r["pos_prev"], lang, 1)}</small>'] for r in risen[:ROWS + 3]]) if risen else ""),
         block("losers", pages([r for r in data["pages"]["losers"] if r["clicks_delta"] < 0])),
         block("work", bullets(texts["work"]), True),
+        block("published", table([w["page"], w["live_on"], w["stage"], w["position"], w["clicks"]], [[f'<bdi class="url">{esc(row[0])}</bdi>', *map(esc, row[1:])] for row in fresh]) if fresh else "", True),
         block("results", table([w["page"], w["week"], w["change"]], [result(r) for r in results]) if results else ""),
         block("next", bullets(texts["next"]), True),
         f'<p class="note">{w["note"]}</p>',
