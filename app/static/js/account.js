@@ -1,4 +1,4 @@
-import { api, busy, copy, el, field, logo, table, toast } from './core.js';
+import { api, approve, busy, copy, el, field, logo, table, toast } from './core.js';
 
 const input = (props) => el('input', { required: true, ...props });
 const secret = (label, auto, props = {}) => {
@@ -101,7 +101,7 @@ export async function users({ root, state }, invited = '') {
     el('section', { cls: 'panel' }, table([{ title: 'نام', cell: (u) => el('div', {}, u.name, el('div', {}, el('bdi', { cls: 'muted small ltr' }, u.username))) }, { title: 'نقش', cell: (u) => data.roles[u.role] }, { title: 'پروژه‌ها', cell: where },
       { title: '', cell: (u) => (u.username === me ? el('a', { href: '#/account' }, 'حساب من') : el('div', { cls: 'row small' }, el('button', { cls: 'link', onclick: () => edit(u) }, 'تغییر دسترسی'),
         el('button', { cls: 'link', onclick: busy(async () => give((await act('reset', { username: u.username })).token, `این لینک را برای ${u.name} بفرستید تا رمز تازه بگذارد. ۲۴ ساعت اعتبار دارد و یک‌بارمصرف است.`)) }, 'لینک رمز تازه'),
-        el('button', { cls: 'link', onclick: busy(async () => { if (confirm(`حساب «${u.name}» حذف شود؟ پروژه‌ها دست نمی‌خورند.`)) { await act('remove', { username: u.username }); await again(); } }) }, 'حذف'))) }], data.users)),
+        el('button', { cls: 'link', onclick: busy(async () => { if (await approve('حذف حساب', { facts: [['نام', u.name], ['نقش', data.roles[u.role]]], note: 'دسترسی این کاربر همان لحظه قطع می‌شود. پروژه‌ها دست نمی‌خورند.', ok: 'حذف حساب', danger: true })) { await act('remove', { username: u.username }); await again(); } }) }, 'حذف'))) }], data.users)),
     editor,
     el('section', { cls: 'panel form', style: 'max-width:640px' }, el('h2', {}, 'دعوت کاربر تازه'), field('یادداشت برای خودتان', note), fresh.node,
       el('div', {}, el('button', { cls: 'btn main', onclick: busy(async () => { const { token } = await act('invite', { ...fresh.read(), note: note.value }); await users({ root, state }, token); }) }, 'ساخت لینک دعوت')),

@@ -1,6 +1,7 @@
 ---
 title: ساختار سایت تازه
 description: درخت صفحه‌ها، آدرس‌ها، منو، لینک داخلی و ترتیب ساخت برای سایتی که از صفر شروع می‌شود؛ جدول آخر جواب مستقیم درخت سایت را می‌سازد
+group: words
 order: 3
 mode: new
 sections: keyword_map, map_issues, site_structure, site_pages, context, rules, agents

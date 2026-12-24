@@ -2,6 +2,7 @@
 title: گزارش دوره‌ای (ماهانه)
 description: گزارش آمادهٔ ارسال به کارفرما: وضعیت کلی، برنده‌ها، افت‌ها و برنامهٔ دورهٔ بعد
 mode: optimize
+group: plan
 order: 11
 sections: summary, losing_pages, winning_pages, losing_queries, striking, context, rules, agents
 ---

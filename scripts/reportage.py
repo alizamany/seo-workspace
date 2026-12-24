@@ -8,7 +8,7 @@ import json
 import re
 import secrets
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import answers
 import clusters
@@ -297,7 +297,7 @@ def publish(slug: str, item_id: str, host: str, url: str) -> dict:
     def work(entry):
         for m in entry["media"]:
             if m["host"] == host:
-                m["published"] = url[:1000]
+                m["published"], m["published_at"] = url[:1000], date.today().isoformat() if url else ""
     return _change(slug, item_id, work)
 
 

@@ -1,6 +1,7 @@
 ---
 title: انتخاب رسانه برای رپورتاژ
 description: Claude با کانکتور تریبون رسانه‌های مناسب همین صفحه و بودجه را پیدا می‌کند و جدولش را به ابزار برمی‌گردانید
+group: reportage
 order: 14
 sections: reportage, context, rules, agents
 required: reportage

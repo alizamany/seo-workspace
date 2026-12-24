@@ -38,7 +38,7 @@ export async function actions({ root, project, state, params }) {
         more && el('button', { cls: 'link small', onclick: (e) => { why.replaceChildren(...list(true)); e.currentTarget.remove(); } }, `${num(item.reasons.length - 3)} دلیل دیگر`), item.note && el('p', { cls: 'small' }, item.note), extra),
       edit && el('div', { cls: 'do' }, item.status === 'doing'
         ? [el('button', { cls: 'btn main', onclick: () => finish(item, extra) }, 'انجام شد'), el('button', { cls: 'btn', onclick: () => open(item) }, 'برنامهٔ کار'), el('button', { cls: 'link small', onclick: set(item, 'todo', 'به فهرست باز برگشت.') }, 'برگرداندن به فهرست')]
-        : [el('button', { cls: 'btn main', onclick: set(item, 'doing', 'به «در حال انجام» رفت.') }, 'شروع'), el('button', { cls: 'btn', onclick: () => open(item) }, 'برنامهٔ کار'), el('button', { cls: 'link small', onclick: set(item, 'dismissed', 'کنار گذاشته شد.') }, 'کنار بگذار')]));
+        : [el('button', { cls: 'btn', onclick: set(item, 'doing', 'به «در حال انجام» رفت.') }, 'شروع'), el('button', { cls: 'link small', onclick: () => open(item) }, 'برنامهٔ کار'), el('button', { cls: 'link small', onclick: set(item, 'dismissed', 'کنار گذاشته شد.') }, 'کنار بگذار')]));
   };
 
   const result = (item) => {

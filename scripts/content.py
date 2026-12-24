@@ -21,6 +21,7 @@ import clusters
 import keywords as kw
 import normalize as nz
 import rollout
+import schema
 import structure
 import wordpress as wp
 import workspace as ws
@@ -36,7 +37,8 @@ HEAVY = 400 * 1024
 MAX_IMAGES = 12
 MAGIC = ((b"\x89PNG\r\n\x1a\n", "png", "image/png"), (b"\xff\xd8\xff", "jpg", "image/jpeg"), (b"RIFF", "webp", "image/webp"))
 BUILDERS = ("data-elementor-type", "elementor-element", "[vc_row", "[et_pb_", "fl-builder-content", "ct-section", "brxe-")
-BLANK = re.compile(r"\[(?:تکمیل|نیاز به تأیید|نیاز به تایید|ergänzen|bitte ergänzen|to fill|to confirm|todo|placeholder)[^\]]*\](?!\()", re.I)
+BLANK = schema.BLANK
+PLUGINS = {"yoast": "Yoast", "rankmath": "Rank Math"}  # افزونه‌هایی که خودشان JSON-LD مسیر و مقاله را می‌سازند
 HOW = ("draft", "publish", "schedule")
 _lock = threading.RLock()
 
@@ -241,7 +243,7 @@ def _fold(rows: list[dict]) -> dict:
 
 
 def counts(slug: str) -> dict:
-    return _fold(queue(slug))
+    return _fold([r for r in queue(slug) if r["planned"]])
 
 
 # ---------- بررسی پیش از انتشار ----------
@@ -257,7 +259,9 @@ class Pages:
         self.project, data, store = ws.load_project(slug), rollout.load(slug), kw.load(slug)
         self.moved, self.built = data["moved"], data["built"]
         self.known = structure._known(store)
-        self.planned = {r["key"]: r["title"] for r in structure.view(slug)["rows"]}
+        self.rows = {r["key"]: r for r in structure.view(slug)["rows"]}
+        self.planned = {k: r["title"] for k, r in self.rows.items()}
+        self.tree = self.rows if structure.started(structure.load(slug)) else {}
 
     def state(self, url: str) -> tuple[str, str]:
         """(وضعیت، آدرس): out خارج از سایت، live، wait هنوز منتشر نشده، lost در سایت و ساختار نیست، bad آدرس نامعتبر."""
@@ -287,8 +291,46 @@ class Pages:
         return resolve
 
 
-def checks(slug: str, row: dict, item: dict, everything: dict | None = None, pages: Pages | None = None) -> list[dict]:
-    """stop جلوی انتشار را می‌گیرد؛ warn فقط هشدار است."""
+def forbidden(slug: str) -> list[str]:
+    """واژه‌های داخل گیومه در بخش «ممنوع» قوانین پروژه؛ همان فهرستی که به مدل هم گفته می‌شود."""
+    out, inside = [], False
+    for line in ws.read_doc(slug, "rules.md").splitlines():
+        if line.startswith("#"):
+            inside = bool(re.search(r"ممنوع|verboten|forbidden|banned", line, re.I))
+        elif inside:
+            out += re.findall(r"[«„“\"]([^«»„“”\"\n]{2,40})[»“”\"]", line)
+    return list(dict.fromkeys(w.strip() for w in out if w.strip()))
+
+
+def _fold_text(text: str) -> str:
+    """متن با فاصلهٔ ساده و املای یکسان، تا «ارزان‌ترین» و «ارزان ترین» یکی دیده شوند."""
+    return re.sub(r"\s+", " ", text.replace("\u200c", " ").translate(nz.CHARS)).lower()
+
+
+def _times(phrase: str, text: str) -> int:
+    inner = r"\s*".join(map(re.escape, _fold_text(phrase).split()))
+    return len(re.findall(rf"(?<!\w){inner}(?!\w)", text)) if inner else 0
+
+
+def _wording(slug: str, row: dict, item: dict, terms: list[str]) -> list[str]:
+    """چیزهایی که چشم زود از دست می‌دهد: واژهٔ ممنوع پروژه، تکرار مصنوعی، عبارت‌های جاافتاده و متن کوتاه."""
+    body = re.sub(r"!?\[([^\]]*)\]\([^)]*\)|<!--.*?-->|[#|*]", r"\1 ", item["body"])
+    text, whole = _fold_text(body), _fold_text(" ".join((item["title"], item["meta"], item["h1"], item["excerpt"], body)))
+    count, out = len(text.split()), []
+    if used := [w for w in forbidden(slug) if _times(w, whole)]:
+        out.append(f"{'، '.join(f'«{w}»' for w in used[:5])} در متن هست و قوانین پروژه بدون سند اجازه نمی‌دهد.")
+    if (n := _times(row["primary"], text)) >= 6 and count / n < 40:
+        out.append(f"«{row['primary']}» در متن {n} بار آمده، یعنی هر {round(count / n)} کلمه یک بار؛ چند مورد را با ضمیر یا هم‌معنی عوض کنید.")
+    known = clusters.words(whole)
+    if absent := [t for t in terms if not clusters.words(t) <= known]:
+        out.append(f"این عبارت‌های همین خوشه در متن نیستند: {'، '.join(absent[:4])}. اگر طبیعی می‌نشینند، در متن یا تیترها بیاورید.")
+    if count < (400 if row["section"] == structure.BLOG else 150):
+        out.append(f"متن فقط {count} کلمه است؛ ببینید به همهٔ پرسش‌های بریف جواب داده است.")
+    return out
+
+
+def checks(slug: str, row: dict, item: dict, everything: dict | None = None, pages: Pages | None = None, terms: list[str] | None = None) -> list[dict]:
+    """stop جلوی انتشار را می‌گیرد؛ warn فقط هشدار است. terms عبارت‌های دیگر خوشه است و فقط در صفحهٔ خود متن داده می‌شود."""
     out, primary = [], nz.query_key(row["primary"])
     add = lambda level, text: out.append({"level": level, "text": text})
     blanks = BLANK.findall("\n".join(item[k] for k in ("title", "meta", "h1", "body")))
@@ -312,6 +354,8 @@ def checks(slug: str, row: dict, item: dict, everything: dict | None = None, pag
         add("warn", f"همین Title برای «{twin['name']}» هم نوشته شده است.")
     if not re.search(r"^#{2,3}\s", item["body"], re.M):
         add("warn", "متن هیچ تیتر H2 ندارد.")
+    for text in _wording(slug, row, item, terms or []):
+        add("warn", text)
     if row["section"] == "دسته" and MORE not in item["body"] and len(item["body"].split()) > 120:
         add("warn", f"متن بالای محصول‌ها جدا نشده است؛ بعد از پاراگراف اول یک سطر {MORE} بگذارید تا بقیه پایین فهرست برود.")
     pages = pages or Pages(slug)
@@ -417,8 +461,10 @@ def _with_primary(slug: str, row: dict) -> dict:
 
 
 def detail(slug: str, cid: str) -> dict:
-    row = _with_primary(slug, _find(slug, cid))
+    found = _cluster(slug, cid)
+    row = {**_find(slug, cid), "primary": found["primary"]}
     item, shop = row.pop("item"), _shop(slug)
+    terms = sorted((k for k in found["keywords"] if k["keyword"] != found["primary"]), key=lambda k: (-(k["volume"] or 0), -(k["impressions"] or 0)))[:6]
     base = {**row, "state": state_of({**row, "item": item}), "kind": rollout.kind_of(row["section"], shop), "states": STATES}
     if not item:
         return {**base, "item": None, "checks": [], "html": ""}
@@ -426,7 +472,7 @@ def detail(slug: str, cid: str) -> dict:
     show = lambda name, alt: next((f'<figure><img src="/api/projects/{slug}/media/{i["file"]}" alt="{html.escape(i.get("alt") or alt)}"></figure>' for i in item["images"] if i["name"] == name and i.get("file")),
                                   f'<p class="slot">تصویر {html.escape(name)}: {html.escape(alt)}</p>')
     kept = {**{k: v for k, v in item.items() if k != "site"}, "site": {k: v for k, v in item["site"].items() if k != "backup"} | {"backup": bool(item["site"].get("backup"))} if item.get("site") else None}
-    return {**base, "item": kept, "checks": checks(slug, row, item, pages=pages), "html": site_html(item["body"], pages.link(set()) if pages.built or pages.known else (lambda u: u if re.match(r"https?://|/", u) else ""), show),
+    return {**base, "item": kept, "checks": checks(slug, row, item, pages=pages, terms=[k["keyword"] for k in terms]), "schema": {**schema.build(pages.project, row, item, pages.tree, pages.built), "plugin": PLUGINS.get((wp.info(slug) or {}).get("seo"), "")}, "html": site_html(item["body"], pages.link(set()) if pages.built or pages.known else (lambda u: u if re.match(r"https?://|/", u) else ""), show),
             "words": len(re.sub(r"[#|*\-]", " ", item["body"]).split()), "plain": site_html(item["body"], _clean_link)}
 
 
@@ -646,6 +692,7 @@ def _record(slug: str, cid: str, row: dict, item: dict, kind: str, saved: dict, 
              "seo": "written" if seo.get("title") and html.unescape(seo["title"]) == re.sub(r"\s+", " ", item["title"]).strip() else "manual", "date": saved.get("date") if status == "future" else ""}
     with _lock:
         data = load(slug)
+        entry["first"] = (data[cid].get("site") or {}).get("first") or (entry["at"] if status == "publish" else "")
         data[cid]["site"] = entry
         _save(slug, data)
     key = structure.path_key(row["target_url"])
@@ -718,7 +765,7 @@ def handover(slug: str) -> bytes:
     writer.writerow(["file", "page_type", "url", "slug", "h1", "title_tag", "meta_description", "primary_keyword", "excerpt", "cover_image", "images"])
     clean = lambda v: re.sub(r"^([=+@]|-(?!\d))", r"'\1", str(v or ""))
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as pack:
-        rows = [r for r in _items(slug) if r["item"] and r["item"].get("approved_at")]
+        rows, pages = [r for r in _items(slug) if r["item"] and r["item"].get("approved_at")], Pages(slug)
         pack.writestr("site-pages.xlsx", rollout.excel(slug))
         for n, row in enumerate(rows, 1):
             item, primary = row["item"], _with_primary(slug, row)["primary"]
@@ -726,7 +773,7 @@ def handover(slug: str) -> bytes:
             show = lambda name, alt: f'<figure><img src="../images/{shots[name]["file"]}" alt="{html.escape(shots[name].get("alt") or alt)}"></figure>' if name in shots else ""
             name = f"pages/{n:02d}-{_name(wp.leaf(row['target_url'])) or 'page'}.html"
             lang, rtl = ws.load_project(slug)["language"], ' dir="rtl"' if ws.load_project(slug)["language"] == "fa" else ""
-            pack.writestr(name, f'<!doctype html>\n<html lang="{lang}"{rtl}>\n<head>\n<meta charset="utf-8">\n<title>{html.escape(item["title"])}</title>\n<meta name="description" content="{html.escape(item["meta"])}">\n</head>\n<body>\n<h1>{html.escape(item["h1"] or row["name"])}</h1>\n{site_html(item["body"], _clean_link, show)}\n</body>\n</html>\n')
+            pack.writestr(name, f'<!doctype html>\n<html lang="{lang}"{rtl}>\n<head>\n<meta charset="utf-8">\n<title>{html.escape(item["title"])}</title>\n<meta name="description" content="{html.escape(item["meta"])}">\n{schema.build(pages.project, row, item, pages.tree, pages.built)["code"]}\n</head>\n<body>\n<h1>{html.escape(item["h1"] or row["name"])}</h1>\n{site_html(item["body"], _clean_link, show)}\n</body>\n</html>\n')
             for shot in shots.values():
                 pack.writestr(f"images/{shot['file']}", media(slug, shot["file"])[0])
             cover = shots.get(item.get("cover") or "")

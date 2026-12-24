@@ -1,4 +1,4 @@
-import { ago, api, busy, el, field, go, listing, num, pageLink, range, signed, table, toast } from './core.js';
+import { ago, api, busy, el, field, go, listing, num, pageLink, range, shortUrl, signed, table, toast } from './core.js';
 import { trend } from './charts.js';
 
 const LEVEL = { bad: ['مشکل', 'strong'], warn: ['بررسی شود', 'mid'], info: ['وضعیت', ''], good: ['فرصت یا رشد', ''] };
@@ -147,7 +147,7 @@ export async function review({ root, project, state }) {
   root.replaceChildren(
     !edit ? '' : !live && el('div', { cls: 'notice' }, project.sample ? 'پروژهٔ نمونه به سرچ کنسول وصل نیست.' : !project.gsc ? 'این پروژه سرچ کنسول ندارد. اگر دسترسی گرفته‌اید، در «زمینه و قوانین» آن را روشن کنید.' : ['MarketMetrik وصل نیست. ', el('a', { href: '#/connections' }, 'اتصال MarketMetrik')]) || '',
     !edit ? (data.pages.length ? '' : el('p', { cls: 'muted' }, 'هنوز صفحه‌ای بررسی نشده است.')) : el('section', { cls: 'panel form' }, el('h2', {}, 'صفحه‌های مشکل‌دار'), field('هر سطر یک آدرس؛ شرح مشکل را بعد از | بنویسید', lines),
-      data.losing.length > 0 && el('div', { cls: 'small' }, 'بیشترین افت در داشبورد: ', data.losing.map((p) => el('button', { cls: 'link', style: 'margin-inline-end:.9rem', title: 'افزودن به فهرست', onclick: busy(() => add(p.url)) }, el('bdi', { cls: 'url' }, p.label), ` (${signed(p.delta)})`))),
+      data.losing.length > 0 && el('div', { cls: 'ideas' }, el('span', { cls: 'small' }, 'بیشترین افت:'), data.losing.map((p) => el('button', { type: 'button', cls: 'pick', title: `افزودن ${p.label}`, onclick: busy(() => add(p.url)) }, shortUrl(p.label), ' ', el('bdi', { cls: 'down small', dir: 'ltr' }, signed(p.delta))))),
       el('div', { cls: 'row inline' }, el('button', { cls: 'btn', onclick: busy(() => add(scope.value === 'exact' ? lines.value : lines.value.split('\n').map((l) => l.replace(/^\s*([^|\s]+?)\/*\**(\s*(\|.*)?)$/, '$1/*$2')).join('\n'))) }, 'افزودن به فهرست'), el('label', { cls: 'row' }, 'محدوده', scope),
         live && data.pages.length > 0 && [el('label', { cls: 'row' }, 'مقایسه با', baseline), el('button', { cls: 'btn main', onclick: fetchAll }, 'بررسی همهٔ صفحه‌ها'), progress])),
     ...data.pages.map(card));

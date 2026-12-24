@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import io
-import json
 import re
 import threading
 import zipfile
@@ -13,26 +12,17 @@ from datetime import date, timedelta
 from html import escape
 
 import content
+import focus
 import keywords as kw
 import normalize as nz
 import structure
 import workspace as ws
 
-PACE = {"pages": 3, "blog": 1}
 MAX_PACE = 20
+MAX_WAITING = 300
 TRACKS = {"pages": "دسته و خدمات", "blog": "بلاگ"}
 REASON = {"info": "جست‌وجوگر دنبال جواب و راهنمایی است", "best": "جست‌وجوگر گزینه‌ها را مقایسه می‌کند", "deal": "جست‌وجوگر می‌خواهد ببیند و بخرد", "local": "جست‌وجوگر همین را در یک شهر می‌خواهد"}
 _lock = threading.RLock()
-
-
-def load(slug: str) -> dict:
-    path = ws.project_dir(slug) / "calendar.json"
-    saved = json.loads(path.read_text("utf-8")) if path.exists() else {}
-    return {"start": "", "dates": {}, **saved, "pace": {**PACE, **saved.get("pace", {})}}
-
-
-def _save(slug: str, data: dict) -> None:
-    ws.write_text(ws.project_dir(slug) / "calendar.json", json.dumps(data, ensure_ascii=False, indent=1) + "\n")
 
 
 def _day(text) -> str:
@@ -43,20 +33,37 @@ def _day(text) -> str:
 
 
 def change(slug: str, given: dict) -> dict:
-    """شروع و سرعت کل تقویم، یا تاریخ یک صفحه. تاریخ خالی یعنی برگشت به ترتیب خودکار."""
+    """شروع، سرعت و طول کل برنامه؛ یا تاریخ یک صفحه (خالی یعنی ترتیب خودکار)؛ یا آوردن و بردن صفحه‌ها بین برنامه و فهرست انتظار."""
     with _lock:
-        data = load(slug)
-        if given.get("id"):
+        data, before = focus.load(slug), {}
+        if "planned" in given:
+            before = {b["id"]: b for b in _rows(slug) if b["planned"]}
+            for cid in map(str, (given.get("ids") or [given.get("id")])[:MAX_WAITING]):
+                data["pick"][cid] = bool(given["planned"])
+                if not given["planned"]:
+                    data["dates"].pop(cid, None)
+        elif given.get("id"):
             data["dates"].pop(str(given["id"]), None)
             if given.get("date"):
                 data["dates"][str(given["id"])] = _day(given["date"])
         else:
             data["start"] = _day(given.get("start")) or data["start"] or _next(ws.load_project(slug)).isoformat()
-            for track in PACE:
+            for track in focus.PACE:
                 if given.get(track) not in (None, ""):
                     data["pace"][track] = min(max(int(re.sub(r"\D", "", str(given[track]).translate(nz.CHARS)) or 0), 0), MAX_PACE)
-        _save(slug, data)
-        return {"ok": True}
+            if str(given.get("weeks") or "").isdigit() and int(given["weeks"]) in focus.LENGTHS:
+                data["weeks"] = int(given["weeks"])
+        focus.save(slug, data)
+        if not before:
+            return {"ok": True}
+        after, mine = {b["id"] for b in _rows(slug) if b["planned"]}, set(map(str, given.get("ids") or [given.get("id")]))
+        # ظرفیت ثابت است: با آوردن یک صفحه شاید صفحهٔ دیگری به انتظار برود، و کاربر باید بداند کدام
+        return {"ok": True, "left": [b["name"] for cid, b in before.items() if cid not in after and cid not in mine]}
+
+
+def _rows(slug: str) -> list[dict]:
+    import intake
+    return intake.briefs(slug)
 
 
 # ---------- تاریخ ----------
@@ -106,7 +113,7 @@ def jalali(iso: str) -> str:
 # ---------- تقویم ----------
 
 def _plan(slug: str) -> dict:
-    project, data = ws.load_project(slug), load(slug)
+    project, data = ws.load_project(slug), focus.load(slug)
     found = {c["id"]: c for c in kw.view(slug)["clusters"]}
     live = [c for c in found.values() if c["bucket"] != "brand" and not c["skip"]]
     heads = structure._heads(project, live)
@@ -115,11 +122,12 @@ def _plan(slug: str) -> dict:
             heads.setdefault(each["topic"], each)
     start = _next(project, date.fromisoformat(data["start"])) if data["start"] else _next(project)
     tracks: dict[str, list] = {"pages": [], "blog": []}
+    waiting: dict[str, list] = {"pages": [], "blog": []}
     for row in content.queue(slug):
         cluster = found[row["id"]]
         money = heads.get(cluster["topic"]) if row["blog"] else None
-        tracks["blog" if row["blog"] else "pages"].append({
-            **{k: row[k] for k in ("id", "name", "section", "work_type", "wave", "volume", "priority", "status", "state", "state_title", "ready", "site", "content")}, "title": cluster["plan"].get("title") or row["name"],
+        (tracks if row["planned"] else waiting)[focus.track(row)].append({
+            **{k: row[k] for k in ("id", "name", "section", "work_type", "wave", "volume", "priority", "status", "state", "state_title", "ready", "site", "content", "reach", "position", "client")}, "title": cluster["plan"].get("title") or row["name"],
             "url": nz.display_url(row["target_url"]), "primary": cluster["primary"], "others": [k["keyword"] for k in cluster["keywords"] if k["keyword"] != cluster["primary"]][:12], "intent": cluster["intent"],
             "reason": REASON.get(cluster["bucket"], ""), "supports": {"name": money["name"], "url": nz.display_url(money["target_url"])} if money else None})
     for name, rows in tracks.items():
@@ -130,7 +138,8 @@ def _plan(slug: str) -> dict:
             row["fixed"] = bool(fixed)
             row["date"] = (row["site"]["at"] or "")[:10] if done and row["state"] == "live" else fixed or ("" if row["state"] == "live" else next(slots, ""))
         rows.sort(key=lambda r: (r["date"] or "9999", r["wave"] or 9))
-    return {"tracks": tracks, "start": start.isoformat(), "saved": bool(data["start"]), "pace": data["pace"], "language": project["language"]}
+    end = start + timedelta(days=7 * data["weeks"] - 1)
+    return {"tracks": tracks, "waiting": waiting, "start": start.isoformat(), "end": end.isoformat(), "saved": bool(data["start"]), "pace": data["pace"], "weeks": data["weeks"], "language": project["language"]}
 
 
 def date_of(slug: str, cid: str) -> str:
@@ -150,7 +159,8 @@ def _sheets(plan: dict) -> list[dict]:
 
 def view(slug: str) -> dict:
     plan = _plan(slug)
-    return {**plan, "titles": TRACKS, "sheets": _sheets(plan)}
+    more = {name: max(0, len(rows) - MAX_WAITING) for name, rows in plan["waiting"].items()}
+    return {**plan, "waiting": {name: rows[:MAX_WAITING] for name, rows in plan["waiting"].items()}, "more": more, "titles": TRACKS, "lengths": focus.LENGTHS, "sheets": _sheets(plan)}
 
 
 def markdown(slug: str) -> str | None:
@@ -203,4 +213,9 @@ def workbook(sheets: list[dict], rtl: bool) -> bytes:
 
 def excel(slug: str) -> bytes:
     plan = _plan(slug)
-    return workbook(_sheets(plan), plan["language"] == "fa")
+    sheets = _sheets(plan)
+    left = [r for rows in plan["waiting"].values() for r in rows]
+    if left:
+        sheets.append({"id": "waiting", "title": "فهرست انتظار", "head": ["صفحه یا موضوع", "نوع صفحه", "عبارت اصلی", "حجم ماهانه", "جایگاه فعلی", "کلیک در دسترس (برآورد ماهانه)", "نوع کار", "آدرس"],
+                       "rows": [[r["title"], r["section"], r["primary"], r["volume"], r["position"], r["reach"], r["work_type"], r["url"]] for r in left]})
+    return workbook(sheets, plan["language"] == "fa")

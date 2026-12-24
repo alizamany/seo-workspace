@@ -1,5 +1,4 @@
-import { api, busy, copy, el, logo, num, toast } from './core.js';
-import { MODELS, model } from './models.js';
+import { api, approve, busy, copy, el, logo, num, toast } from './core.js';
 
 const NAME = 'SEO Workspace';
 const date = (seconds) => new Date(seconds * 1000).toLocaleDateString('fa-IR-u-ca-gregory', { day: 'numeric', month: 'long' });
@@ -20,14 +19,12 @@ const STEPS = {
     note: 'طبق گزارش‌ها گوگل این بخش را فعلاً فقط به بعضی حساب‌های شخصی، بیشتر در آمریکا و به زبان انگلیسی، نشان می‌دهد. اگر آن را نمی‌بینید، Antigravity یا کپی متن همان کار را می‌کند.' },
 };
 
-/** کارت کانکتور در «اتصال‌ها»: آدرس، قدم‌های هر برنامه و برنامه‌های وصل‌شدهٔ همین کاربر. */
-export async function connectorCard(reload) {
-  const card = el('section', { cls: 'panel form' });
-  let app = model();
+/** پنجرهٔ کانکتور یک برنامه: آدرس، قدم‌ها و برنامه‌های وصل‌شدهٔ همین کاربر. */
+export async function connectorCard(reload, app) {
+  const card = el('div', { cls: 'form' });
   const draw = async (token) => {
     const { url, keys } = await api('GET', '/api/keys');
     const config = token && JSON.stringify({ mcpServers: { 'seo-workspace': { serverUrl: url, headers: { Authorization: `Bearer ${token}` } } } }, null, 2);
-    const seg = el('div', { cls: 'seg models', role: 'group', 'aria-label': 'برنامه' }, Object.entries(MODELS).map(([key, m]) => el('button', { type: 'button', 'aria-pressed': String(key === app), onclick: () => { app = key; draw(); } }, m.chat)));
     const steps = (items) => el('ol', { cls: 'small steps-in' }, items.map((i) => el('li', {}, i)));
     const how = app === 'antigravity' ? [
       config ? el('div', { cls: 'notice', role: 'status' }, el('p', {}, el('strong', {}, 'همین حالا کپی کنید؛ کلید دوباره نمایش داده نمی‌شود.')),
@@ -38,11 +35,10 @@ export async function connectorCard(reload) {
     ] : [
       el('div', { cls: 'address' }, el('code', { dir: 'ltr' }, url), el('button', { cls: 'btn main', onclick: busy(async () => { await copy(url); toast('آدرس کپی شد.'); }) }, 'کپی آدرس')),
       steps(STEPS[app].list()), el('p', { cls: 'small' }, 'اگر برنامه لوگو خواست: ', el('a', { href: '/icons/connector-512.png', download: 'seo-workspace-connector.png' }, 'دانلود لوگوی کانکتور (PNG)')), el('p', { cls: 'muted small' }, STEPS[app].note)];
-    card.replaceChildren(...[el('div', { cls: 'titled' }, logo('connector', 40), el('h2', {}, 'کانکتور')),
-      el('p', { cls: 'muted small' }, 'برنامه با اشتراک خودتان کار می‌کند: تسک را با دادهٔ پروژه می‌گیرد و جواب را همین‌جا ذخیره می‌کند، بدون کپی و چسباندن. هیچ مرحله‌ای را تأیید یا حذف نمی‌کند، سهمیه خرج نمی‌کند و چیزی را که تأیید کرده‌اید عوض نمی‌کند.'),
-      seg, ...how,
+    card.replaceChildren(...[el('p', { cls: 'muted' }, 'برنامه با اشتراک خودتان کار می‌کند: تسک را با دادهٔ پروژه می‌گیرد و جواب را همین‌جا ذخیره می‌کند، بدون کپی و چسباندن. هیچ مرحله‌ای را تأیید یا حذف نمی‌کند، سهمیه خرج نمی‌کند و چیزی را که تأیید کرده‌اید عوض نمی‌کند.'),
+      ...how,
       keys.length > 0 && el('div', { cls: 'keys' }, el('h3', {}, 'وصل با حساب شما'), el('ul', { cls: 'small' }, keys.map((k) => el('li', {}, el('strong', {}, k.app || 'کلید Antigravity'), `، از ${date(k.at)}${k.used ? `، آخرین استفاده ${date(k.used)}` : '، هنوز استفاده نشده'} `,
-        el('button', { cls: 'link', onclick: busy(async () => { if (!confirm(`اتصال ${k.app || 'این کلید'} قطع شود؟`)) return; await api('POST', '/api/keys/drop', { id: k.id }); await reload(); await draw(); }) }, 'قطع کردن'))))),
+        el('button', { cls: 'link', onclick: busy(async () => { if (!await approve(`قطع اتصال ${k.app || 'این کلید'}`, { note: 'برنامه دیگر نمی‌تواند تسک بگیرد یا جواب ذخیره کند. جواب‌های قبلی می‌مانند.', ok: 'قطع کردن', danger: true })) return; await api('POST', '/api/keys/drop', { id: k.id }); await reload(); await draw(); }) }, 'قطع کردن'))))),
     ].flat().filter(Boolean));
   };
   await draw();

@@ -1,4 +1,4 @@
-import { ago, api, busy, copy, digits, el, field, go, num, toast } from './core.js';
+import { ago, api, approve as confirmed, busy, copy, digits, el, field, go, num, toast } from './core.js';
 import { stateTag } from './calendar.js';
 import { dropFeedback, feedbackBox, quoted } from './feedback.js';
 import { openBrief } from './flow.js';
@@ -30,7 +30,8 @@ export async function content(place) {
 async function queue({ root, project, state, params }) {
   const { slug } = project;
   const data = await api('GET', `/api/projects/${slug}/content`);
-  const { items } = data, admin = state.user.role === 'admin', linked = Boolean(data.site);
+  // صفحه‌های فهرست انتظار تا وقتی به برنامه نیامده‌اند اینجا کاری ندارند
+  const items = data.items.filter((r) => r.planned), waiting = data.items.length - items.length, admin = state.user.role === 'admin', linked = Boolean(data.site);
   const again = async () => { const y = scrollY; await queue({ root, project, state, params }); scrollTo(0, y); };
   const open = (r) => go(slug, 'content', { id: r.id, step: params.step || (project.mode === 'new' && 'content') });
   if (!items.length) {
@@ -50,7 +51,7 @@ async function queue({ root, project, state, params }) {
   });
   const how = el('select', { 'aria-label': 'روش انتشار' }, Object.entries(HOW).map(([k, v]) => el('option', { value: k }, v)));
   const publish = async (list, way) => {
-    if (!confirm(`${num(list.length)} محتوا در سایت گذاشته شود؟\n\n${warning(list, way).map((t) => `• ${t}`).join('\n')}\n\nاگر صفحه‌ای متن دیگری داشته باشد، پیش از جایگزینی جدا پرسیده می‌شود.`)) return;
+    if (!await confirmed(`گذاشتن ${num(list.length)} محتوا در سایت`, { facts: [['روش', HOW[way]]], items: warning(list, way), note: 'اگر صفحه‌ای متن دیگری داشته باشد، پیش از جایگزینی جدا پرسیده می‌شود.', ok: 'گذاشتن در سایت' })) return;
     const bar = el('i', { style: 'width:0' }), said = el('p', { cls: 'small' }), lines = el('ul', { cls: 'decide' });
     let stop = false, done = 0, waiting = 0;
     const halt = el('button', { cls: 'btn', onclick: () => { stop = true; halt.disabled = true; } }, 'توقف');
@@ -112,7 +113,7 @@ async function queue({ root, project, state, params }) {
   const outside = !linked && count.ready > 0 && el('section', { cls: 'panel' }, el('h2', {}, `${num(count.ready)} متن آماده است`), el('p', { style: 'margin:.3rem 0 .8rem' }, 'سایت به ابزار وصل نیست. فایل‌ها را به برنامه‌نویس بدهید، یا اجرا را به مدلی بسپارید که به سایت شما دسترسی دارد. بعد از انتشار، در صفحهٔ هر متن «خودم منتشر کردم» را بزنید.'),
     el('div', { cls: 'row' }, el('a', { cls: 'btn main', href: `/api/projects/${slug}/handover.zip` }, 'دانلود ZIP (متن، تصویر، جدول)'), chooser('سپردن اجرا', () => go(slug, 'pack', { playbook: 'site-build', step: params.step }))));
   root.replaceChildren(...[connect, outside, linked && admin && relink.length > 0 && el('div', { cls: 'notice' }, `${num(relink.length)} صفحه به صفحه‌هایی لینک دارد که حالا منتشر شده‌اند. `, el('button', { cls: 'link', onclick: busy(() => publish(relink, 'draft')) }, 'تازه کردن لینک‌ها')),
-    report, el('section', { cls: 'panel' }, tabs, tools, box)].filter(Boolean));
+    report, el('section', { cls: 'panel' }, tabs, tools, box), waiting > 0 && el('p', { cls: 'muted small' }, `${num(waiting)} صفحهٔ دیگر در فهرست انتظار برنامه است. `, el('button', { cls: 'link', onclick: () => go(slug, 'briefs', { track: 'waiting', step: params.step && 'brief' }) }, 'دیدن فهرست انتظار'))].filter(Boolean));
 }
 
 // ---------- یک صفحه ----------
@@ -178,7 +179,7 @@ async function editor({ root, project, state, params }) {
           field('متن جایگزین (alt)', alts[i.name]), i.prompt && el('p', { cls: 'small' }, i.prompt),
           el('div', { cls: 'row' }, el('button', { cls: 'btn', onclick: () => file.click() }, i.file ? 'تصویر دیگر' : 'بارگذاری تصویر'), file,
             i.prompt && el('button', { cls: 'link small', onclick: busy(() => launch(painter, `این تصویر را بساز: ${i.prompt}`)) }, `ساختن با ${painter === 'gemini' ? 'Gemini' : 'ChatGPT'}`),
-            el('button', { cls: 'link small', onclick: busy(async () => { if (!confirm('این تصویر از محتوای صفحه برداشته شود؟')) return; await act('drop', { name: i.name }); await again(); }) }, 'برداشتن'))));
+            el('button', { cls: 'link small', onclick: busy(async () => { if (!await confirmed('برداشتن تصویر', { facts: [['تصویر', i.name]], note: 'تصویر از محتوای این صفحه در ابزار برداشته می‌شود. اگر قبلاً در سایت گذاشته شده باشد، آنجا می‌ماند.', ok: 'برداشتن', danger: true })) return; await act('drop', { name: i.name }); await again(); }) }, 'برداشتن'))));
     })),
     (() => { const file = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, onchange: async () => { try { if (!file.files[0]) return; const r = await upload(file.files[0], ''); toast(`تصویر با نام ${r.name} ذخیره شد. برای جایش در متن بنویسید: ![توضیح](${r.name})`); await again(); } catch (error) { toast(error.message); } } }); return el('div', { style: 'margin-top:.8rem' }, el('button', { cls: 'link small', onclick: () => file.click() }, 'افزودن تصویر دیگر'), file); })());
   // پیش از بارگذاری، نوشتهٔ ذخیره‌نشده ذخیره می‌شود تا با تازه شدن صفحه گم نشود
@@ -192,7 +193,7 @@ async function editor({ root, project, state, params }) {
   const result = el('div', { 'aria-live': 'polite' });
   const publish = async (replace) => {
     const me = list.items.find((r) => r.id === params.id);
-    if (!replace && !confirm(`محتوای «${data.name}» در سایت گذاشته شود؟\n\n${warning([me], how.value).map((t) => `• ${t}`).join('\n')}`)) return;
+    if (!replace && !await confirmed('گذاشتن محتوا در سایت', { facts: [['صفحه', data.name], ['روش', HOW[how.value]]], items: warning([me], how.value), ok: 'گذاشتن در سایت' })) return;
     const r = await send(slug, me, how.value, replace);
     if (r.needs) {
       result.replaceChildren(el('div', { cls: 'notice' }, el('strong', {}, 'این صفحه در سایت متن دیگری دارد.'), el('p', {}, `${num(r.words)} کلمه${r.live ? '، منتشرشده' : ''}: «${r.start}…»`), el('p', { cls: 'small' }, 'اگر جایگزین کنید، متن فعلی در ابزار نگه داشته می‌شود و می‌توانید برش گردانید.'),
@@ -226,11 +227,16 @@ async function editor({ root, project, state, params }) {
   approved && !linked && el('p', { cls: 'small', style: 'margin-top:.6rem' }, 'سایت وصل نیست. ', el('a', { href: `#/${slug}/site${step ? '?step=site' : ''}` }, 'وصل کردن سایت'), ' یا متن را خودتان در سایت بگذارید.'));
   const view = el('div', { cls: 'preview page-view', dir: project.language === 'fa' ? 'rtl' : 'ltr' });
   view.innerHTML = data.html; // content.site_html همهٔ متن را escape می‌کند و فقط قالب ساده می‌سازد
+  const mark = data.schema, TYPES = { BreadcrumbList: 'مسیر صفحه', Article: 'مقاله', FAQPage: 'پرسش و پاسخ' };
+  const coded = mark.types.length > 0 && el('details', { cls: 'panel' }, el('summary', {}, el('strong', {}, 'اسکیما (JSON-LD)'), el('span', { cls: 'muted small' }, ` ${mark.types.map((t) => TYPES[t]).join('، ')}`)),
+    el('div', { cls: 'form', style: 'margin-top:.8rem' }, el('p', {}, mark.plugin ? `${mark.plugin} معمولاً مسیر صفحه و نوع مقاله را خودش در سایت می‌گذارد. اول صفحه را در آزمایش گوگل ببینید و فقط چیزی را که نیست اضافه کنید.` : 'این کد را در بخش head همین صفحه بگذارید. از روی متن ذخیره‌شده و ساختار سایت ساخته شده است؛ بعد از تغییر آن‌ها دوباره کپی کنید.'),
+      mark.types.includes('FAQPage') && el('p', { cls: 'muted small' }, 'گوگل از مهٔ ۲۰۲۶ برای پرسش و پاسخ نتیجهٔ ویژه نشان نمی‌دهد. پرسش‌ها را برای خواننده نگه دارید؛ از این کد انتظار جای بیشتر در نتیجه‌ها نداشته باشید.'),
+      el('pre', { cls: 'code', dir: 'ltr' }, mark.code), el('div', { cls: 'row' }, el('button', { cls: 'btn', onclick: busy(async () => { await copy(mark.code); toast('کد اسکیما کپی شد.'); }) }, 'کپی کد'), outer('https://search.google.com/test/rich-results', 'آزمایش در گوگل'))));
   const both = el('div', { cls: 'write' }, el('section', { cls: 'panel form' }, el('h2', {}, 'متن'), el('p', { cls: 'muted small' }, 'تیتر با ##، فهرست با -، لینک با ', el('bdi', { dir: 'ltr' }, '[متن](/آدرس/)'), data.section === 'دسته' && [' و جای محصول‌ها با ', el('bdi', { dir: 'ltr' }, '<!--more-->')]), input.body),
     el('section', { cls: 'panel' }, el('header', {}, el('h2', {}, 'همان‌طور که در سایت دیده می‌شود'), el('button', { cls: 'link small', onclick: busy(async () => { await copy(data.plain); toast('HTML متن کپی شد.'); }) }, 'کپی HTML')), el('h1', {}, item.h1), view));
   root.replaceChildren(...[top, finish, checks, item.notes && el('div', { cls: 'notice' }, el('strong', {}, 'یادداشت مدل برای شما'), el('div', { cls: 'pre' }, item.notes)),
     el('section', { cls: 'panel form' }, el('h2', {}, 'نتیجهٔ گوگل و عنوان'), labeled('Title', input.title, counter(input.title, 30, 60)), labeled('Meta Description', input.meta, counter(input.meta, 80, 160)), el('div', { cls: data.section === 'محصول' || data.section === 'بلاگ' ? 'pair' : '' }, labeled('H1', input.h1), (data.section === 'محصول' || data.section === 'بلاگ') && labeled('خلاصه (Excerpt)', input.excerpt))),
-    both, shots,
-    el('div', { cls: 'row' }, el('button', { cls: 'link small', onclick: write }, 'نوشتن از نو یا دیدن نسخه‌های قبلی'), at?.backup && admin && el('button', { cls: 'link small', onclick: busy(async () => { if (!confirm('متنی که پیش از جایگزینی در سایت بود برگردد؟')) return; await act('restore'); toast('متن قبلی به سایت برگشت.'); await again(); }) }, 'برگرداندن متن قبلی سایت'),
+    both, shots, coded,
+    el('div', { cls: 'row' }, el('button', { cls: 'link small', onclick: write }, 'نوشتن از نو یا دیدن نسخه‌های قبلی'), at?.backup && admin && el('button', { cls: 'link small', onclick: busy(async () => { if (!await confirmed('برگرداندن متن قبلی سایت', { facts: [['صفحه', data.name]], note: 'متنی که پیش از جایگزینی در سایت بود دوباره جای متن فعلی می‌نشیند. متن این صفحه در ابزار می‌ماند.', ok: 'برگرداندن متن قبلی' })) return; await act('restore'); toast('متن قبلی به سایت برگشت.'); await again(); }) }, 'برگرداندن متن قبلی سایت'),
       approved && el('button', { cls: 'link small', onclick: busy(async () => { await api('POST', `/api/projects/${slug}/content/approve`, { ids: [params.id], on: false }); await again(); }) }, 'برداشتن تأیید'), !live && byMe)].filter(Boolean));
 }

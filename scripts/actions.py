@@ -18,8 +18,6 @@ import review
 import workspace as ws
 
 STATUSES = {"todo": "باز", "doing": "در حال انجام", "done": "انجام شد", "dismissed": "کنار گذاشته"}
-# CTR تقریبی هر جایگاه؛ فقط وقتی دادهٔ خود سایت در آن جایگاه کم است
-CURVE = {1: 25, 2: 14, 3: 9.5, 4: 6.5, 5: 5, 6: 4, 7: 3, 8: 2.5, 9: 2.2, 10: 2}
 OWN_CTR_IMPRESSIONS = 500
 MIN_LOST_CLICKS = 5
 MIN_GAIN = 2
@@ -56,7 +54,7 @@ def _ctr_at(rows: list[dict], brands: list[str]):
             spot = total.setdefault(round(r["position"]), [0, 0])
             spot[0] += r["clicks"]
             spot[1] += r["impressions"]
-    return lambda pos: total[pos][0] / total[pos][1] if total.get(pos, [0, 0])[1] >= OWN_CTR_IMPRESSIONS else CURVE[pos] / 100
+    return lambda pos: total[pos][0] / total[pos][1] if total.get(pos, [0, 0])[1] >= OWN_CTR_IMPRESSIONS else nz.CURVE[pos] / 100
 
 
 def suggest(slug: str, dashboard: dict | None = None) -> list[dict]:

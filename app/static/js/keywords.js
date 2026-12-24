@@ -1,4 +1,4 @@
-import { ago, api, busy, csv, el, field, go, listing, num, pageLink, range, signed, table, toast } from './core.js';
+import { ago, api, approve, busy, csv, el, field, go, listing, num, pageLink, range, signed, table, toast } from './core.js';
 
 const SOURCES = { gsc: 'سرچ کنسول', seosignal: 'سئو سیگنال', tracker: 'پایش سئو سیگنال', import: 'ورود دستی', sample: 'ساختگی' };
 export const act = (slug, action, body) => api('POST', `/api/projects/${slug}/keywords/${action}`, body);
@@ -199,7 +199,7 @@ export async function keywords({ root, project, state, params }) {
     }
     bankBox.append(el('div', { cls: 'row inline', style: 'margin-bottom:.6rem' }, filter, count, target, names,
       el('button', { cls: 'btn', onclick: busy(async () => { need(); await act(slug, 'move', { keys: [...chosen], cluster: target.value }); toast(target.value.trim() ? 'به خوشه منتقل شد.' : 'به خوشه‌بندی خودکار برگشت.'); await bank(); }) }, 'انتقال به خوشه'),
-      el('button', { cls: 'btn', onclick: busy(async () => { need(); if (!confirm(`${num(chosen.size)} عبارت از بانک حذف شود؟`)) return; await act(slug, 'remove', { keys: [...chosen] }); await bank(); }) }, 'حذف')), list);
+      el('button', { cls: 'btn', onclick: busy(async () => { need(); if (!await approve('حذف از بانک کلمات', { facts: [['عبارت', num(chosen.size)]], note: 'اگر دوباره از سرچ کنسول یا سئو سیگنال بگیرید، برمی‌گردند.', ok: 'حذف از بانک', danger: true })) return; await act(slug, 'remove', { keys: [...chosen] }); await bank(); }) }, 'حذف')), list);
   };
   await bank();
   const tracked = state.signal && !project.sample && !rivals;

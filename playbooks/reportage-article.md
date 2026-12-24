@@ -1,6 +1,7 @@
 ---
 title: نوشتن متن رپورتاژ
 description: متن کامل رپورتاژ برای یک رسانه، داخل سقف کلمه و لینک همان رسانه
+group: reportage
 order: 16
 sections: reportage, page_queries, context, rules, agents
 required: reportage

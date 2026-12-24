@@ -21,6 +21,8 @@ POSITION_DROP = 1.0
 IMPRESSION_DROP = -20.0
 CTR_DROP = -20.0
 
+# CTR تقریبی هر جایگاه؛ فقط وقتی دادهٔ خود سایت در آن جایگاه کم است
+CURVE = {1: 25, 2: 14, 3: 9.5, 4: 6.5, 5: 5, 6: 4, 7: 3, 8: 2.5, 9: 2.2, 10: 2}
 CHARS = str.maketrans({"ي": "ی", "ى": "ی", "ك": "ک", "ة": "ه", "ۀ": "ه", "أ": "ا", "إ": "ا", "آ": "ا", "ؤ": "و",
                         **{c: str(i % 10) for i, c in enumerate("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩")}})
 
@@ -40,6 +42,13 @@ def display_url(url: str) -> str:
 
 def strip_fragment(url: str) -> str:
     return url.split("#", 1)[0]
+
+
+def listing(url: str) -> str:
+    """صفحهٔ دوم و بعدیِ یک دسته همان دسته است: «/shop/page/3/» می‌شود «/shop/»."""
+    path, _, query = strip_fragment(url).partition("?")
+    rest = "&".join(p for p in query.split("&") if p and not re.fullmatch(r"(paged?|product-page)=\d+", p))
+    return re.sub(r"/page/\d+(?=/?$)", "", path) + (f"?{rest}" if rest else "")
 
 
 def pct_change(current: float, previous: float) -> float | None:
@@ -92,16 +101,21 @@ def compare_view(data: dict | None, dimension: str) -> dict:
     return {"losers": losers, "winners": winners, "new": sorted(rows("new"), key=lambda r: -r["impr_cur"])}
 
 
+def _by_listing(rows: list[dict]) -> list[dict]:
+    """هر عبارت برای هر فهرست یک ردیف: صفحهٔ ۲ همان دسته، فرصت جدایی نیست."""
+    best: dict[tuple, dict] = {}
+    for r in sorted(rows, key=lambda r: -r["impressions"]):
+        page = listing(r["page"])
+        best.setdefault((r["query"], page), {**r, "page": page, "label": r["query"], "page_label": display_url(page)})
+    return list(best.values())
+
+
 def striking_view(data: dict | None) -> list[dict]:
-    rows = [{**r, "label": r["query"], "page_label": display_url(r["page"]),
-             "zone": "page2" if r["position"] > 10 else "page1"} for r in (data or {}).get("striking_distance", [])]
-    return sorted(rows, key=lambda r: -r["impressions"])
+    return [{**r, "zone": "page2" if r["position"] > 10 else "page1"} for r in _by_listing((data or {}).get("striking_distance", []))]
 
 
 def low_ctr_view(data: dict | None) -> list[dict]:
-    rows = [{**r, "label": r["query"], "page_label": display_url(r["page"])}
-            for r in (data or {}).get("low_ctr_vs_site_median", [])]
-    return sorted(rows, key=lambda r: -r["impressions"])
+    return _by_listing((data or {}).get("low_ctr_vs_site_median", []))
 
 
 def zero_click_view(pages: dict | None, compare: dict | None, min_impressions: int) -> list[dict]:
@@ -111,7 +125,7 @@ def zero_click_view(pages: dict | None, compare: dict | None, min_impressions: i
     else:
         rows = [(r["page"], r["impr_cur"], r["pos_cur"]) for name in ("losers", "winners", "new")
                 for r in (compare or {}).get(name, []) if not r["clicks_cur"]]
-    out = [{"page": u, "label": display_url(u), "impressions": i, "position": p} for u, i, p in rows if i >= max(min_impressions, 1)]
+    out = [{"page": u, "label": display_url(u), "impressions": i, "position": p} for u, i, p in rows if i >= max(min_impressions, 1) and listing(u) == strip_fragment(u)]
     return sorted(out, key=lambda r: -r["impressions"])
 
 
@@ -125,10 +139,10 @@ def _finish_case(query: str, variants: list[str], impressions: int, pages: list[
 
 
 def _merge_pages(rows: list[dict], weight: str) -> list[dict]:
-    """نسخه‌های #fragment یک صفحه (لینک پرش) یک URL حساب می‌شوند، نه رقیب هم."""
+    """نسخه‌های #fragment یک صفحه (لینک پرش) و صفحه‌های بعدی یک دسته یک URL حساب می‌شوند، نه رقیب هم."""
     merged: dict[str, dict] = {}
     for row in rows:
-        url = strip_fragment(row["page"])
+        url = listing(row["page"])
         item = merged.setdefault(url, {"page": url, "label": display_url(url), "clicks": 0, "weight": 0, "_pos": 0.0})
         item["clicks"] += row["clicks"]
         item["weight"] += row[weight]

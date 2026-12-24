@@ -29,7 +29,7 @@ export function trend(current, previous, metric, mark) {
   }
   const labels = current.length ? current : previous;
   for (let i = 0; i < labels.length; i += Math.ceil(labels.length / 6)) svg.append(SVG('text', { x: x(i), y: H - 6, 'text-anchor': 'middle', direction: 'rtl' }, day(labels[i].date)));
-  svg.append(SVG('path', { d: path(previous), fill: 'none', stroke: '#b5b1a3', 'stroke-width': 2 }),
+  svg.append(SVG('path', { d: path(previous), fill: 'none', stroke: '#8f8b7e', 'stroke-width': 2 }),
     SVG('path', { d: path(current), fill: 'none', stroke: '#5f5b16', 'stroke-width': 2.5, 'stroke-linejoin': 'round' }));
   if (mark && mark.date > current[0]?.date && mark.date <= current.at(-1).date) {
     const at = x((new Date(mark.date) - new Date(current[0].date)) / (new Date(current.at(-1).date) - new Date(current[0].date)) * (count - 1));

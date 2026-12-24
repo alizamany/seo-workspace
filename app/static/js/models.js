@@ -1,4 +1,4 @@
-import { api, busy, copy, el, field, num, toast } from './core.js';
+import { api, approve, busy, copy, el, field, num, toast } from './core.js';
 
 /** مدل‌هایی که بسته را می‌شود با آن‌ها اجرا کرد. open صفحهٔ گفت‌وگوی تازه با اشتراک خود کاربر است. */
 export const MODELS = {
@@ -85,37 +85,38 @@ export function picker(changed) {
   } }, m.title)));
 }
 
+/** کاربر همین حالا خواسته تسک را بسازد؛ صفحهٔ تسک یک بار می‌خواندش و قدم‌ها را باز نشان می‌دهد، حتی اگر جواب قبلی هست. */
+let wanted = false;
+export const takeWanted = () => { const was = wanted; wanted = false; return was; };
+
 /** انتخاب مدل و دکمه‌ای که نام همان مدل را دارد، مثل «ساختن با GPT». */
 export function chooser(verb, onclick) {
   const name = () => `${verb} با ${MODELS[model()].title}`;
-  const button = el('button', { cls: 'btn pack', onclick }, name());
+  const button = el('button', { cls: 'btn pack', onclick: (e) => { wanted = true; return onclick(e); } }, name());
   return el('div', { cls: 'chooser' }, picker(() => { button.textContent = name(); }), button);
 }
 
-const API = {
-  claude: { keys: 'https://platform.claude.com/settings/keys', key: 'sk-ant-…', help: 'هزینه از حساب Claude Console شما کم می‌شود و از اشتراک Pro یا Max جداست.', note: 'مدل پیش‌فرض، Opus 5.6، به نگه‌داری ۳۰روزهٔ داده در Anthropic نیاز دارد. اگر درخواستی به‌اشتباه رد شود، خود Anthropic آن را با مدل دیگری تمام می‌کند.' },
-  openai: { keys: 'https://platform.openai.com/api-keys', key: 'sk-…', help: 'هزینه از حساب API در OpenAI کم می‌شود و از اشتراک ChatGPT جداست.', note: 'درخواست با گزینهٔ «ذخیره نشود» فرستاده می‌شود.' },
-  gemini: { keys: 'https://aistudio.google.com/apikey', key: 'AIza…', help: 'هزینه از حساب Google AI Studio کم می‌شود. بعضی مدل‌ها سطح رایگان دارند.', note: 'در سطح رایگان، گوگل ممکن است متن را برای بهبود محصولاتش استفاده کند. برای دادهٔ مشتری سطح پولی مناسب‌تر است.' },
+export const API = {
+  claude: { about: 'جواب با مدل‌های Claude داخل خود ابزار ساخته می‌شود؛ هزینه از Claude Console', keys: 'https://platform.claude.com/settings/keys', key: 'sk-ant-…', help: 'هزینه از حساب Claude Console شما کم می‌شود و از اشتراک Pro یا Max جداست.', note: 'مدل پیش‌فرض، Opus 5.6، به نگه‌داری ۳۰روزهٔ داده در Anthropic نیاز دارد. اگر درخواستی به‌اشتباه رد شود، خود Anthropic آن را با مدل دیگری تمام می‌کند.' },
+  openai: { about: 'جواب با مدل‌های GPT داخل خود ابزار ساخته می‌شود؛ هزینه از حساب API', keys: 'https://platform.openai.com/api-keys', key: 'sk-…', help: 'هزینه از حساب API در OpenAI کم می‌شود و از اشتراک ChatGPT جداست.', note: 'درخواست با گزینهٔ «ذخیره نشود» فرستاده می‌شود.' },
+  gemini: { about: 'جواب با Gemini داخل خود ابزار ساخته می‌شود؛ بعضی مدل‌ها سطح رایگان دارند', keys: 'https://aistudio.google.com/apikey', key: 'AIza…', help: 'هزینه از حساب Google AI Studio کم می‌شود. بعضی مدل‌ها سطح رایگان دارند.', note: 'در سطح رایگان، گوگل ممکن است متن را برای بهبود محصولاتش استفاده کند. برای دادهٔ مشتری سطح پولی مناسب‌تر است.' },
 };
 
-/** کارت‌های کلید API در «اتصال‌ها»، فقط برای مدیر. */
-export async function apiCards(reload) {
-  const all = await api('GET', '/api/models');
-  return el('div', { cls: 'two cards three' }, Object.entries(API).map(([id, s]) => {
-    const card = el('section', { cls: 'panel form' });
-    const send = (body, done) => busy(async () => { const info = await api('POST', `/api/models/${id}`, body()); await reload(); draw(info); toast(done(info)); });
-    const draw = (info) => {
-      const key = el('input', { type: 'password', dir: 'ltr', autocomplete: 'off', placeholder: s.key });
-      const pick = el('select', { onchange: send(() => ({ model: pick.value }), () => 'مدل عوض شد.') }, info.models.map((m) => el('option', { value: m.id, selected: m.id === info.model }, m.name)));
-      const enter = [field('کلید API', key), el('p', { cls: 'small' }, el('a', { href: s.keys, target: '_blank', rel: 'noreferrer' }, 'ساخت کلید'))];
-      const save = el('button', { cls: `btn${info.connected ? '' : ' main'}`, onclick: send(() => ({ key: key.value }), (r) => `کلید درست بود و ذخیره شد. ${num(r.models.length)} مدل در دسترس است.`) }, 'آزمایش و ذخیره');
-      card.replaceChildren(...[el('h2', {}, info.title), el('p', { cls: 'muted small' }, s.help),
-        info.connected && el('p', { cls: 'small up' }, 'وصل است.'), info.connected && field('مدل', pick), el('p', { cls: 'muted small' }, s.note),
-        ...(info.connected ? [el('details', {}, el('summary', { cls: 'small' }, 'کلید تازه'), el('div', { cls: 'form', style: 'margin-top:.6rem' }, enter, el('div', {}, save)))] : enter),
-        el('div', { cls: 'row' }, !info.connected && save,
-          info.connected && el('button', { cls: 'link small', onclick: (e) => { if (confirm(`کلید ${info.title} از سرور پاک شود؟`)) send(() => ({ off: true }), () => 'کلید پاک شد.')(e); } }, 'قطع اتصال'))].filter(Boolean));
-    };
-    draw(all[id]);
-    return card;
-  }));
+/** فرم کلید API یک سرویس در «اتصال‌ها»، فقط برای مدیر. */
+export function apiCard(id, given, changed) {
+  const s = API[id], card = el('div', { cls: 'form' });
+  const send = (body, done) => busy(async () => { const info = await api('POST', `/api/models/${id}`, body()); await changed(info); draw(info); toast(done(info)); });
+  const draw = (info) => {
+    const key = el('input', { type: 'password', dir: 'ltr', autocomplete: 'off', placeholder: s.key });
+    const pick = el('select', { onchange: send(() => ({ model: pick.value }), () => 'مدل عوض شد.') }, info.models.map((m) => el('option', { value: m.id, selected: m.id === info.model }, m.name)));
+    const enter = [field('کلید API', key), el('p', { cls: 'small' }, el('a', { href: s.keys, target: '_blank', rel: 'noreferrer' }, 'ساخت کلید'))];
+    const save = el('button', { cls: `btn${info.connected ? '' : ' main'}`, onclick: send(() => ({ key: key.value }), (r) => `کلید درست بود و ذخیره شد. ${num(r.models.length)} مدل در دسترس است.`) }, 'آزمایش و ذخیره');
+    card.replaceChildren(...[el('p', { cls: 'muted' }, 'جواب فقط وقتی ساخته می‌شود که خودتان دکمه را بزنید. همکارها هم با همین کلید اجرا می‌کنند. ', s.help),
+      info.connected && el('p', { cls: 'small up' }, 'وصل است.'), info.connected && field('مدل', pick), el('p', { cls: 'muted small' }, s.note),
+      ...(info.connected ? [el('details', {}, el('summary', { cls: 'small' }, 'کلید تازه'), el('div', { cls: 'form', style: 'margin-top:.6rem' }, enter, el('div', {}, save)))] : enter),
+      el('div', { cls: 'row' }, !info.connected && save,
+        info.connected && el('button', { cls: 'link small', onclick: async (e) => { const act = send(() => ({ off: true }), () => 'کلید پاک شد.'); if (await approve(`قطع اتصال ${info.title}`, { note: 'کلید از سرور پاک می‌شود. جواب‌هایی که با آن ساخته شده در پروژه‌ها می‌مانند.', ok: 'پاک کردن کلید', danger: true })) act({ currentTarget: e.target }); } }, 'قطع اتصال'))].filter(Boolean));
+  };
+  draw(given);
+  return card;
 }

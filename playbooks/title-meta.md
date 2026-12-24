@@ -2,6 +2,7 @@
 title: بهبود Title و Meta
 description: عبارت‌هایی که CTR پایین‌تر از میانهٔ خود سایت دارند؛ پیشنهاد Title و Meta تازه
 mode: optimize
+group: pages
 order: 13
 sections: low_ctr, zero_click, striking, context, rules, agents
 ---

@@ -1,6 +1,7 @@
 ---
 title: بازبینی یک صفحه
 description: یک صفحهٔ مشکل‌دار را از روی روند، عبارت‌ها و ایندکس تحلیل می‌کند و برنامهٔ اصلاح می‌دهد
+group: pages
 order: 1
 mode: optimize
 sections: page_report, page_content, losing_queries, winning_queries, new_queries, page_queries, striking, cannibalization, context, rules, agents

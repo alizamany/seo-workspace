@@ -1,6 +1,7 @@
 ---
 title: بازبینی کیورد مپ
 description: مدل خوشه‌ها را اصلاح می‌کند و جدولی می‌دهد که مستقیم در ابزار وارد می‌شود
+group: words
 order: 6
 sections: keyword_map, map_issues, site_pages, context, rules
 ---

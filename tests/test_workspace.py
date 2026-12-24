@@ -32,12 +32,16 @@ import actions  # noqa: E402
 import agent  # noqa: E402
 import answers  # noqa: E402
 import auto  # noqa: E402
+import backup  # noqa: E402
+import client_report  # noqa: E402
 import clusters  # noqa: E402
 import connect as connector  # noqa: E402
 import content  # noqa: E402
 import fetch  # noqa: E402
+import focus  # noqa: E402
 import intake  # noqa: E402
 import keywords as kw  # noqa: E402
+import links  # noqa: E402
 import mcp_client  # noqa: E402
 import models  # noqa: E402
 import normalize as nz  # noqa: E402
@@ -264,7 +268,7 @@ class Intake(unittest.TestCase):
 
     def test_own_pages_outweigh_rivals(self):
         rows = {k: {"keyword": k, "variants": [k], "volume": 10, "sources": [], "pages": [{"page": f"https://test.com/{n}/", "impressions": 50, "clicks": 1, "position": 8}]} for n, k in (("a", "کفش کوه"), ("b", "پوتین کوه"))}
-        project = {"brand_terms": [], "language": "fa", "slug": "test"}
+        project = {"brand_terms": [], "language": "fa", "slug": "test", "min_impressions": 30}
         near = {"results": {"کفش کوه": {"پوتین کوه": 9}, "پوتین کوه": {"کفش کوه": 9}}}
         self.assertEqual(len(kw.clusters.build(project, {"keywords": rows, "clusters": {}, "pages": []}, near)["clusters"]), 2)
         for row in rows.values():
@@ -772,7 +776,7 @@ class Keywords(unittest.TestCase):
     def test_targets(self):
         row = lambda q, p, i, pos: {"query": q, "page": "https://test.com" + p, "clicks": 1, "impressions": i, "position": pos}  # noqa: E731
         kw.load_gsc("test", [row("کفش کوه", "/product-category/shoes/", 100, 3), row("کفش کوه مردانه", "/product-category/shoes/", 90, 8),
-                             row("خرید چادر", "/blog/tent/", 80, 9), row("خرید چادر", "/product-category/tents/", 30, 15), row("خرید طناب", "/", 70, 12), row("کم", "/x/", 2, 1)],
+                             row("خرید چادر", "/blog/tent/", 180, 9), row("خرید چادر", "/product-category/tents/", 60, 15), row("خرید طناب", "/", 170, 12), row("کم", "/x/", 2, 1)],
                     ["2026-01-01", "2026-03-31"])
         shoes = self.find("کفش کوه")
         self.assertEqual(shoes, self.find("کفش کوه مردانه"))   # یک صفحه برای هر دو: ادغام با شاهد
@@ -783,6 +787,91 @@ class Keywords(unittest.TestCase):
         targets = [c["target_url"] for c in kw.view("test")["clusters"]]
         self.assertEqual(len(targets), len(set(targets)))
         self.assertEqual(kw.view("test")["count"], 4)
+
+    def test_word_forms_share_a_cluster_and_settled_ones_keep_their_id(self):
+        kw.import_text("test", "keyword,volume\nکیف دانشگاهی,300\nکیف دانشگاه,90\nتولیدی کیف,50\nتولید کننده کیف,40\nبزرگترین تولیدی کیف,30\nکفش مشکی,20\nکفش مشک,10")
+        names = sorted(sorted(k["keyword"] for k in c["keywords"]) for c in kw.view("test")["clusters"])
+        self.assertEqual(names, [["بزرگترین تولیدی کیف", "تولید کننده کیف", "تولیدی کیف"], ["کفش مشک"], ["کفش مشکی"], ["کیف دانشگاه", "کیف دانشگاهی"]])
+        # خوشهٔ کوچک‌تر وقتی تأیید شده باشد شناسه‌اش را نگه می‌دارد و صورت دیگر به آن می‌پیوندد
+        (ws.project_dir("test") / "keywords.json").unlink()
+        kw.import_text("test", "keyword,volume\nکیف دانشگاه,90")
+        mine = self.find("کیف دانشگاه")["id"]
+        kw.approve("test", [mine])
+        kw.import_text("test", "keyword,volume\nکیف دانشگاهی,300")
+        self.assertEqual((self.find("کیف دانشگاهی")["id"], self.find("کیف دانشگاهی")["status"]), (mine, "تأییدشده"))
+
+    def test_small_clusters_stay_on_the_page_google_shows(self):
+        row = lambda q, p, i, pos: {"query": q, "page": "https://test.com" + p, "clicks": 1, "impressions": i, "position": pos}  # noqa: E731
+        kw.load_gsc("test", [row("کفش کوه", "/product-category/shoes/", 900, 6), row("پوتین برفی", "/product-category/shoes/page/2/", 60, 38), row("پوتین ضد آب", "/product-category/shoes/", 700, 41),
+                             row("گتر شیک", "/", 90, 8), row("چادر حرفه ای کوه", "/", 400, 22), row("چادر حرفه ای کوه", "/چادر-حرفه-ای-کوه/", 100, 25)], ["2026-01-01", "2026-03-31"])
+        shoes, small, big, home, named = (self.find(q) for q in ("کفش کوه", "پوتین برفی", "پوتین ضد آب", "گتر شیک", "چادر حرفه ای کوه"))
+        self.assertEqual((small["under"], small["target_url"], small["work_type"]), ({"id": shoes["id"], "name": "کفش کوه"}, "https://test.com/product-category/shoes/", "بدون اقدام"))
+        self.assertEqual((big["under"], big["work_type"]), (None, "جدید"))                       # تقاضا زیاد است و صفحهٔ فعلی جواب نمی‌دهد
+        self.assertEqual((home["under"]["id"], home["section"]), ("", "صفحه اصلی"))
+        self.assertEqual(named["target_url"], kw.canonical("https://test.com/چادر-حرفه-ای-کوه/"))  # صفحه‌ای به همین نام هست
+        self.assertEqual([b["name"] for b in intake.briefs("test") if b["name"] in ("پوتین برفی", "گتر شیک")], [])
+
+    def test_brief_covers_the_topics_that_stay_on_its_page(self):
+        row = lambda q, i, pos: {"query": q, "page": "https://test.com/product-category/shoes/", "clicks": 1, "impressions": i, "position": pos}  # noqa: E731
+        kw.load_gsc("test", [row("کفش کوه", 900, 6), row("پوتین برفی", 60, 38)], ["2026-01-01", "2026-03-31"])
+        shoes, small = self.find("کفش کوه"), self.find("پوتین برفی")
+        self.assertEqual(small["under"]["id"], shoes["id"])
+        text = pc.build_pack("test", {"playbook": "category-brief", "cluster": shoes["id"]})["markdown"]
+        inside = text.split("موضوع‌های زیرمجموعه", 1)[1].split("###", 1)[0]
+        self.assertIn("پوتین برفی", inside)
+        # صفحهٔ جدا برای همان موضوع با آدرس پیشنهادی ساخته می‌شود و از زیرمجموعه بیرون می‌آید
+        self.assertEqual(small["fresh"], "/product-category/پوتین-برفی/")
+        kw.edit_cluster("test", small["id"], {"target_url": small["fresh"]})
+        alone = self.find("پوتین برفی")
+        self.assertEqual((alone["under"], alone["target_url"], alone["work_type"]), (None, "/product-category/پوتین-برفی/", "جدید"))
+
+    def test_shop_articles_at_the_root_are_blog(self):
+        shop = [f"https://test.com/product/{i}/" for i in range(12)]
+        posts = [f"https://test.com/نگهداری-کفش-{i}/" for i in "الفبپتثجچحخد"]
+        kind = clusters.kinds_of(shop + posts + ["https://test.com/blog/", "https://test.com/درباره-ما/", "https://test.com/خرید-عمده-کفش/"])
+        self.assertEqual([kind(u) for u in (posts[0], "https://test.com/درباره-ما/", "https://test.com/خرید-عمده-کفش/", shop[0])], ["بلاگ", "سایر", "لندینگ", "محصول"])
+        self.assertEqual(clusters.kinds_of(shop + posts + ["https://test.com/blog/one/"])(posts[0]), "سایر")   # سایت پوشهٔ بلاگ دارد
+        self.assertEqual(clusters.kinds_of(posts)(posts[0]), "سایر")                                            # فروشگاه نیست
+
+    def test_unrelated_searches_are_only_flagged(self):
+        kw.import_text("test", "کفش کوه\nat work\nالزامات کلاس دهم\nکفش زمستانی nike")
+        flagged = {i["keywords"] for i in kw.view("test")["issues"] if i["type"] == "off_topic"}
+        self.assertEqual((flagged, kw.view("test")["count"]), ({"at work", "الزامات کلاس دهم"}, 4))
+        kw.approve("test", [self.find("at work")["id"]])
+        self.assertNotIn("at work", {i["keywords"] for i in kw.view("test")["issues"] if i["type"] == "off_topic"})
+
+    def test_approved_cluster_keeps_its_page_with_new_data(self):
+        def fresh(first, second):
+            row = lambda page, i, pos: {"query": "خرید چادر کوهستان", "page": f"https://test.com/{page}/", "clicks": 1, "impressions": i, "position": pos}  # noqa: E731
+            kw.load_gsc("test", [row("mountain", *first), row("camping", *second)], ["2026-01-01", "2026-03-31"])
+            return self.find("خرید چادر کوهستان")
+        before = fresh((900, 8), (300, 14))
+        self.assertEqual(before["target_url"], "https://test.com/mountain/")
+        self.assertEqual(fresh((100, 15), (900, 6))["target_url"], "https://test.com/camping/")   # پیشنهاد تأییدنشده با داده عوض می‌شود
+        fresh((900, 8), (300, 14))
+        kw.approve("test", [before["id"]])
+        after = fresh((100, 15), (900, 6))
+        self.assertEqual((after["target_url"], after["position"], after["confidence"]), ("https://test.com/mountain/", 15, 5))
+        kw.edit_cluster("test", before["id"], {"target_url": ""})                                    # برگشت به پیشنهاد خودکار
+        self.assertEqual(self.find("خرید چادر کوهستان")["target_url"], "https://test.com/camping/")
+        kw.edit_cluster("test", before["id"], {"status": ""})
+        kw.mark_brief("test", before["id"])
+        self.assertEqual(fresh((900, 8), (300, 14))["target_url"], "https://test.com/camping/")
+        kw.edit_cluster("test", before["id"], {"status": clusters.STATUSES[0]})
+        self.assertEqual(self.find("خرید چادر کوهستان")["target_url"], "https://test.com/mountain/")
+
+    def test_missing_volume_is_a_question_only_when_it_is_rare(self):
+        asked = lambda: [i["keywords"] for i in kw.view("test")["issues"] if i["type"] == "no_data"]  # noqa: E731
+        kw.import_text("test", "کفش کوه\nچادر سبک\nکیسه خواب")
+        self.assertEqual((asked(), [c["issues"] for c in kw.view("test")["clusters"]]), ([], [[], [], []]))
+        kw.import_text("test", "keyword,volume\nکفش کوه,900\nچادر سبک,300")
+        self.assertEqual(asked(), ["کیسه خواب"])
+
+    def test_later_pages_of_a_listing_are_the_same_page(self):
+        for url, want in (("/shop/page/3/", "/shop/"), ("/shop/page/2", "/shop"), ("/shop/?paged=2&color=red", "/shop/?color=red"), ("/shop/?page=2", "/shop/"), ("/page/2/", "/"), ("/pages/2/", "/pages/2/"), ("/a/#x", "/a/")):
+            self.assertEqual(nz.listing("https://test.com" + url), "https://test.com" + want)
+        twin = {"query": "کفش", "impressions": 100, "pages": [{"page": "https://test.com/shop/", "share": 60, "clicks": 1, "position": 5}, {"page": "https://test.com/shop/page/2/", "share": 40, "clicks": 0, "position": 9}]}
+        self.assertEqual(nz.cannibalization_view({"cannibalization": [twin]}, None, 10), [])
 
     def test_content_site_follows_ranking_page(self):
         row = lambda q, i: {"query": q, "page": "https://test.com/blog/telegram/", "clicks": 1, "impressions": i, "position": 6}  # noqa: E731
@@ -915,6 +1004,28 @@ class Http(unittest.TestCase):
         self.assertEqual(status("/../server.py"), 404)
         self.assertEqual(status("/exports/%2e%2e/AGENTS.md"), 404)
         httpd.shutdown()
+
+    def test_every_read_answers_on_new_projects(self):
+        """هر درخواست خواندنی روی پروژهٔ خالی یا تازه‌شروع‌شده جواب یا پیام روشن می‌دهد، نه خطای داخلی."""
+        for slug, mode, gsc in (("bare", "new", "no"), ("begun", "optimize", "yes")):
+            shutil.rmtree(TMP / "projects" / slug, ignore_errors=True)
+            ws.create_project({"slug": slug, "name": slug, "site_url": f"https://{slug}.example/", "language": "fa", "mode": mode, "gsc": gsc})
+            self.addCleanup(shutil.rmtree, TMP / "projects" / slug, True)
+        kw.import_text("begun", "keyword,volume\nکفش کوه,900\nچادر سبک,\nراهنمای خرید چادر,50")
+        httpd, url = serve(server.Handler)
+        self.addCleanup(httpd.shutdown)
+        broken, good = [], set()
+        for method, pattern, *_ in server.ROUTES:
+            for slug in ("bare", "begun") if method == "GET" else ():
+                path = pattern.pattern.strip("^$").replace("([^/]+)", slug).replace("([a-z0-9.-]+)", "x.jpg").replace("([0-9]+)", "1")
+                try:
+                    with urllib.request.urlopen(url + path) as answer:
+                        good.add(path) if answer.status == 200 else None
+                except urllib.error.HTTPError as exc:
+                    with exc:
+                        broken += [path] if exc.code >= 500 else []
+        self.assertEqual(broken, [])
+        self.assertLessEqual({"/api/backup.zip", "/api/overview", "/api/projects/begun/links", "/api/projects/begun/calendar", "/api/projects/bare/report"}, good)
 
     def test_browser_login(self):
         remote, far = serve(FakeOauth)
@@ -2182,6 +2293,118 @@ Slug: tent
         self.assertNotIn("<f>", sheet)
         self.assertIn('rightToLeft="1"', sheet)
 
+    def test_plan_holds_only_what_the_team_can_do(self):
+        names = lambda plan, where, track="pages": [r["name"] for r in plan[where][track]]  # noqa: E731
+        schedule.change("site", {"start": "2027-01-02", "pages": 1, "blog": 1, "weeks": 4})
+        plan = schedule.view("site")
+        self.assertEqual((len(names(plan, "tracks")), len(names(plan, "waiting")), plan["end"]), (4, 1, "2027-01-29"))
+        with zipfile.ZipFile(io.BytesIO(schedule.excel("site"))) as book:
+            self.assertIn("فهرست انتظار", book.read("xl/workbook.xml").decode())
+        out, last = names(plan, "waiting")[0], names(plan, "tracks")[-1]
+        self.assertEqual(content.counts("site")["brief"], 5)                     # فهرست انتظار کار این مرحله نیست
+        # آوردن یک صفحه جای آخرین صفحه را می‌گیرد و ابزار نامش را می‌گوید
+        self.assertEqual(schedule.change("site", {"planned": True, "id": self.ids[out]}), {"ok": True, "left": [last]})
+        self.assertEqual(names(schedule.view("site"), "waiting"), [last])
+        # کنار گذاشتن یکی دیگر جا را برای همان صفحه باز می‌کند
+        schedule.change("site", {"planned": False, "ids": [self.ids["چادر"]]})
+        self.assertEqual(names(schedule.view("site"), "waiting"), ["چادر"])
+        # صفحه‌ای که بریفش آماده است با پر شدن ظرفیت هم بیرون نمی‌رود
+        tasks.keep("site", "category-brief", "چادر دو نفره", "بریف " * 40, self.ids["چادر دو نفره"])
+        schedule.change("site", {"pages": 0, "blog": 0})
+        self.assertIn("چادر دو نفره", names(schedule.view("site"), "tracks"))
+        schedule.change("site", {"weeks": 9})
+        self.assertEqual(focus.load("site")["weeks"], 4)
+
+    LINKS = '<h2>خرید چادر کوهستان</h2><p>پیش از <a href="/x/">خرید چادر کوهستان</a> وزن را بسنجید. بعد از خريد‌ چادر كوهستان، کف‌پوش بخرید.</p>'
+
+    def linked(self):
+        """چادر نزدیک صفحهٔ اول است و نوشتهٔ «tent-care» هم برای همان عبارت دیده می‌شود."""
+        self.link()
+        term = FakeWordpress.add("product_cat", slug="tent", name="چادر")
+        post = FakeWordpress.add("post", slug="tent-care", title="نگهداری چادر", content=self.LINKS)
+        page, care = f"{self.url}/product-category/tent/", f"{self.url}/tent-care/"
+        row = lambda q, p, i, pos: {"query": q, "page": p, "clicks": 3, "impressions": i, "position": pos}  # noqa: E731
+        kw.load_gsc("site", [row("خرید چادر کوهستان", page, 900, 8), row("خرید چادر کوهستان", care, 120, 30)], ["2026-01-01", "2026-03-31"])
+        path = ws.project_dir("site") / "project.json"
+        ws.write_text(path, json.dumps({**json.loads(path.read_text("utf-8")), "gsc": True}))
+        found = links.view("site")
+        target = next(t for t in found["targets"] if t["url"] == page)
+        return term, post, target, target["links"][0]
+
+    def test_internal_link_is_suggested_and_placed_once(self):
+        _, post, target, row = self.linked()
+        self.assertEqual((row["label"], row["anchor"], row["state"]), (f"{self.url}/tent-care/", "خرید چادر کوهستان", "unknown"))
+        # فایروال جلوی خواندن صفحه را گرفته؛ متن از خود وردپرس خوانده می‌شود
+        with mock.patch.object(onpage, "read", side_effect=ws.WorkspaceError("فایروال سایت اجازه نداد.")):
+            self.assertEqual(links.check("site")["blocked"], "")
+        row = next(r for t in links.view("site")["targets"] if t["key"] == target["key"] for r in t["links"])
+        self.assertEqual((row["state"], nz.query_key(row["says"])), ("missing", nz.query_key("خرید چادر کوهستان")))
+        FakeWordpress.log.clear()
+        look = links.insert("site", row["id"])
+        self.assertEqual((look["kind"], look["live"], {m for m, *_ in FakeWordpress.log}), ("نوشته", True, {"GET"}))
+        self.assertTrue(look["before"].endswith("بعد از ") and look["after"].startswith("، کف"))
+        links.insert("site", row["id"], True)
+        tag = f'<a href="{self.url}/product-category/tent/">خريد‌ چادر كوهستان</a>'
+        self.assertEqual(post["content"], self.LINKS.replace("خريد‌ چادر كوهستان", tag))
+        self.assertEqual(actions.load("site")[actions._key(target["url"])]["note"], "1 لینک داخلی اضافه شد")
+        self.assertEqual(links.insert("site", row["id"]), {"there": True})
+        self.refuse("برداشتن لینک", links.mark, "site", [row["id"]], "")
+        # متن بعد از آن ویرایش شده؛ فقط همان لینک برداشته می‌شود
+        post["content"] += "<p>تازه</p>"
+        self.assertEqual(links.undo("site", row["id"]), {"ok": True, "gone": False})
+        self.assertEqual(post["content"], self.LINKS + "<p>تازه</p>")
+        self.refuse("ابزار نگذاشته", links.undo, "site", row["id"])
+
+    def test_internal_link_stays_out_of_builders_and_firewalls(self):
+        _, post, target, row = self.linked()
+        post["content"] = '<div data-elementor-type="wp-post">خرید چادر کوهستان</div>'
+        self.refuse("صفحه‌ساز", links.insert, "site", row["id"], True)
+        post["content"] = "<h2>خرید چادر کوهستان</h2><p>متن دیگر</p>"
+        self.assertTrue(links.insert("site", row["id"], True)["missing"])
+        self.assertNotIn("<a", post["content"])
+        links.mark("site", [row["id"]], "done")
+        links.mark("site", [row["id"]], "")
+        self.assertEqual(links.load("site")["pairs"], {})
+        self.refuse("شناخته نشد", links.mark, "site", [row["id"]], "live")
+        self.refuse("پیدا نشد", links.mark, "site", ["0" * 12], "done")
+        wordpress.forget("site")
+        with mock.patch.object(onpage, "read", side_effect=ws.WorkspaceError("فایروال سایت اجازه نداد.")):
+            found = links.check("site")
+        self.assertEqual((found["left"], found["blocked"], links.load("site")["read"]), (0, "فایروال سایت اجازه نداد.", {}))
+        self.assertIsNone(links.spot("<p>خرید چادر کوهستانی</p>", ["خرید چادر کوهستان"]))   # وسط واژهٔ دیگر لینک نمی‌شود
+
+    def test_schema_follows_the_tree_and_the_text(self):
+        structure.approve("site")
+        cid = self.ids["چادر دو نفره"]
+        faq = "\n## پرسش‌های پرتکرار\n\n### چند نفر جا می‌شوند؟\n\nدو نفر با [کوله](/bag/) </script>.\n\n### گارانتی دارد؟\n\n[تکمیل شود: مدت]\n\n### ضدآب است؟\n\nبله، تا **سه هزار** میلی‌متر.\n\n## جمع‌بندی\n\nپایان."
+        content.take("site", cid, self.text(body=faq))
+        found = content.detail("site", cid)["schema"]
+        self.assertEqual((found["types"], found["questions"], found["plugin"]), (["BreadcrumbList", "FAQPage"], 2, ""))
+        blocks = [json.loads(b) for b in re.findall(r'<script type="application/ld\+json">(.*?)</script>', found["code"], re.S)]
+        steps = blocks[0]["itemListElement"]
+        self.assertEqual([(s["position"], s["name"], s["item"].removeprefix(self.url)) for s in steps], [(1, "خانه", "/"), (2, "چادر", "/tent/"), (3, "چادر کوه", "/tent/two/")])
+        self.assertEqual([(q["name"], q["acceptedAnswer"]["text"]) for q in blocks[1]["mainEntity"]], [("چند نفر جا می‌شوند؟", "دو نفر با کوله </script>."), ("ضدآب است؟", "بله، تا سه هزار میلی‌متر.")])
+        post = self.ids["راهنمای خرید چادر"]
+        content.take("site", post, self.text())
+        content.approve("site", [post])
+        article = content.detail("site", post)["schema"]
+        self.assertEqual(article["types"], ["BreadcrumbList", "Article"])
+        self.assertNotIn("datePublished", article["code"])                       # هنوز منتشر نشده است
+        with zipfile.ZipFile(io.BytesIO(content.handover("site"))) as pack:
+            self.assertTrue(any('"@type": "Article"' in pack.read(n).decode() for n in pack.namelist() if n.endswith(".html")))
+        self.link()
+        self.assertEqual(content.detail("site", cid)["schema"]["plugin"], "Rank Math")
+
+    def test_wording_is_checked_against_rules_and_the_cluster(self):
+        kw.import_text("site", "| keyword | cluster | section | volume |\n|---|---|---|---|\n| چادر برزنتی | چادر | دسته | 90 |")
+        cid = self.ids["چادر"]
+        content.take("site", cid, self.text(body="ارزان ترین مدل‌ها اینجاست. " + "چادر کوه سبک است. " * 9))
+        texts = " ".join(c["text"] for c in content.detail("site", cid)["checks"])
+        for words in ("«ارزان‌ترین» در متن هست", "«چادر کوه» در متن 1", "چادر برزنتی", "متن فقط"):
+            self.assertIn(words, texts)
+        self.assertNotIn("بهترین", texts)
+        self.assertEqual([c for c in content.detail("site", cid)["checks"] if c["level"] == "stop"], [])  # هیچ‌کدام جلوی انتشار را نمی‌گیرد
+
     def test_live_site_changes_need_an_admin(self):
         self.addCleanup(lambda: [(TMP / n).unlink(missing_ok=True) for n in (".users.json", ".sessions.json")])
         for n in (".users.json", ".sessions.json"):
@@ -2271,3 +2494,100 @@ class OnPage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Report(unittest.TestCase):
+    """گزارش کارفرما از دادهٔ پروژهٔ نمونه."""
+
+    def setUp(self):
+        self.addCleanup(lambda: [(TMP / "projects/sample-site" / n).unlink(missing_ok=True) for n in ("report.json", "actions.json")])
+
+    def test_three_languages_read_naturally(self):
+        self.assertEqual([client_report.number(12345.6, lang, 1) for lang in ("fa", "de", "en")], ["۱۲٬۳۴۵٫۶", "12.345,6", "12,345.6"])
+        self.assertEqual([client_report.day("2026-12-24", lang, True) for lang in ("fa", "de", "en")], ["۳ دی ۱۴۰۵", "24. Dezember 2026", "24 December 2026"])
+        for lang, words in (("fa", 'dir="rtl"'), ("de", "Zusammenfassung"), ("en", "Work completed")):
+            page, name = client_report.download("sample-site", "", lang)
+            text = page.decode()
+            self.assertIn(words if lang != "en" else "Average position", text)
+            self.assertTrue(name.endswith(f"-{lang}.html"))
+            self.assertIsNone(re.search(r"\{[a-z]+\}|None|undefined", text.split("</style>", 1)[1]))
+            self.assertIsNone(re.search(r"(?:src|href)=[\"']?(?:https?:)?//", text))     # بدون اینترنت هم کامل باز می‌شود
+        with self.assertRaises(ws.WorkspaceError):
+            client_report.render("sample-site", "", "fr")
+
+    def test_only_rewritten_text_is_kept(self):
+        first = client_report.view("sample-site", "", "de")
+        given = {"view": first["view"]["id"], "lang": "de", "summary": first["ready"]["summary"], "work": "Titel <b>überarbeitet</b>", "next": first["ready"]["next"], "by": "Agentur", "hide": ["losers", "x"]}
+        client_report.save("sample-site", given)
+        self.assertEqual(client_report.load("sample-site"), {"by": "Agentur", "hide": ["losers"], "texts": {f"{first['view']['id']}|de": {"work": "Titel <b>überarbeitet</b>"}}})
+        page = client_report.view("sample-site", "", "de")["html"]
+        self.assertIn("Titel &lt;b&gt;überarbeitet&lt;/b&gt;", page)
+        self.assertNotIn(client_report.WORDS["de"]["losers"], page)
+        self.assertNotIn("überarbeitet", client_report.view("sample-site", "", "en")["html"])
+        client_report.save("sample-site", {**given, "work": first["ready"]["work"]})
+        self.assertEqual(client_report.load("sample-site")["texts"], {})
+
+    def test_finished_work_is_listed_with_its_date(self):
+        data = nz.build_dashboard("sample-site")
+        start, site = data["view"]["current"][0], data["project"]["site_url"].removeprefix("sc-domain:")
+        base = site if site.startswith("http") else f"https://{site}"
+        ws.write_text(ws.project_dir("sample-site") / "actions.json", json.dumps({"a": {"id": "a", "url": base.rstrip("/") + "/shoes/", "status": "done", "done_at": start, "note": "3 لینک داخلی اضافه شد", "kinds": []}}))
+        media = {"items": [{"media": [{"host": "news.example", "published": "https://news.example/a", "published_at": start}, {"host": "old.example", "published": "https://old.example/", "published_at": "2020-01-01"}]}]}
+        with mock.patch.object(reportage, "load", return_value=media):
+            work = client_report.drafts("sample-site", data, "en")["work"]
+        self.assertIn("/shoes/", work)
+        self.assertIn("news.example", work)
+        self.assertNotIn("old.example", work)
+        self.assertNotIn("لینک", work)
+
+    def test_viewer_reads_and_only_editor_writes(self):
+        roles = {(method, handler.__name__): role for method, _, handler, role, _ in server.ROUTES}
+        self.assertEqual({role for (method, name), role in roles.items() if "report" in name and method == "GET" and "reportage" not in name}, {"viewer"})
+        self.assertEqual({role for (method, name), role in roles.items() if name.startswith("backup")}, {"admin"})
+
+
+class Backup(unittest.TestCase):
+    def setUp(self):
+        for slug in ("one", "two"):
+            shutil.rmtree(TMP / "projects" / slug, ignore_errors=True)
+            ws.create_project({"slug": slug, "name": slug.title(), "site_url": f"https://{slug}.example/", "language": "de", "mode": "new", "gsc": "no"})
+            self.addCleanup(shutil.rmtree, TMP / "projects" / slug, True)
+        kw.import_text("one", "zelt kaufen\nwanderschuhe")
+        (TMP / ".sites.json").write_text('{"one": {"password": "very-secret"}}')
+        (ws.project_dir("one") / ".hidden.json").write_text("very-secret")
+        self.addCleanup((TMP / ".sites.json").unlink, True)
+
+    def zipped(self, files):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as pack:
+            for name, text in files.items():
+                pack.writestr(name, text)
+        return out.getvalue()
+
+    def test_round_trip_without_secrets(self):
+        data = backup.make(["one", "two"])
+        with zipfile.ZipFile(io.BytesIO(data)) as pack:
+            names = pack.namelist()
+            self.assertNotIn(b"very-secret", b"".join(pack.read(n) for n in names))
+        self.assertIn("projects/one/keywords.json", names)
+        kept = (ws.project_dir("two") / "context.md").read_text("utf-8")
+        before = (ws.project_dir("one") / "keywords.json").read_bytes()
+        shutil.rmtree(ws.project_dir("one"))
+        ws.write_doc("two", "context.md", kept + "\nبعد از پشتیبان")
+        self.assertEqual(backup.restore(data), {"added": ["One"], "kept": ["Two"], "broken": []})
+        self.assertEqual((ws.project_dir("one") / "keywords.json").read_bytes(), before)
+        self.assertIn("بعد از پشتیبان", ws.read_doc("two", "context.md"))        # پروژهٔ موجود بازنویسی نشد
+        self.assertEqual([p.name for p in ws.PROJECTS.iterdir() if p.name.startswith(".")], [])
+
+    def test_strange_files_are_refused(self):
+        good = json.dumps({"slug": "new-one", "name": "New", "site_url": "https://n.example/", "language": "de"})
+        for bad in ("projects/new-one/../../.users.json", "projects/new-one/.secret.json", "projects/new-one/run.py", "projects/New One/a.json"):
+            with self.assertRaisesRegex(ws.WorkspaceError, "مجاز نیست"):
+                backup.restore(self.zipped({"projects/new-one/project.json": good, bad: "x"}))
+        for data in (b"not a zip", self.zipped({"other.txt": "x"})):
+            with self.assertRaises(ws.WorkspaceError):
+                backup.restore(data)
+        self.assertEqual(backup.restore(self.zipped({"projects/new-one/project.json": good.replace('"de"', '"xx"')})), {"added": [], "kept": [], "broken": ["new-one"]})
+        self.assertFalse((TMP / "projects/new-one").exists())
+        with mock.patch.object(backup, "MAX_SIZE", 10), self.assertRaisesRegex(ws.WorkspaceError, "بزرگ‌تر"):
+            backup.restore(self.zipped({"projects/new-one/project.json": good}))

@@ -158,7 +158,7 @@ def parse(html: str, url: str) -> dict:
     return {"title": _tidy(page.title), "meta": _tidy(page.meta.get("description", "")), "robots": page.meta.get("robots", "").lower() + " " + page.meta.get("googlebot", "").lower(),
             "canonical": urljoin(url, page.canonical) if page.canonical else "", "lang": page.lang, "heads": [{"level": h["level"], "text": h["text"][:300]} for h in page.heads if not h["chrome"] or h["level"] == 1][:120],
             "words": len(re.findall(r"\w+", text)), "text": text[:KEEP_TEXT], "body": " ".join(sorted(set(clusters.tokenize(text)))), "images": page.images, "no_alt": page.no_alt,
-            "links": len(inside), "schema": sorted(set(page.schema)), "hreflang": sorted(set(page.hreflang))}
+            "links": len(inside), "inside": sorted(inside)[:600], "schema": sorted(set(page.schema)), "hreflang": sorted(set(page.hreflang))}
 
 
 REFUSED = (401, 403, 406, 418, 429, 503)

@@ -1,4 +1,5 @@
-import { SVG, api, app, el, go, link as address, logo } from './core.js';
+import { api, app, badge, el, go, host, link as address, logo, num, popup } from './core.js';
+import { icon } from './icons.js';
 import { account, firstSetup, join, signIn, users } from './account.js';
 import { actions } from './actions.js';
 import { consent } from './connect.js';
@@ -7,10 +8,14 @@ import { data } from './data.js';
 import { keywords } from './keywords.js';
 import { map } from './map.js';
 import { THEN, pack, playbooks } from './pack.js';
+import { remember } from './composer.js';
 import { guide, leave } from './flow.js';
 import { home as overview } from './home.js';
 import { docs } from './projects.js';
 import { intake, newProject } from './intake.js';
+import { links } from './links.js';
+import { report } from './report.js';
+import { backup } from './backup.js';
 import { reportage } from './reportage.js';
 import { review } from './review.js';
 import { briefs } from './calendar.js';
@@ -18,23 +23,24 @@ import { content } from './content.js';
 import { site } from './site.js';
 import { launch } from './stages.js';
 import { structure } from './structure.js';
-import { connections, start } from './start.js';
+import { connections } from './connections.js';
+import { start } from './start.js';
 
 // عضو سوم می‌گوید تب برای کدام پروژه نشان داده شود
 const gsc = (p) => p.gsc;
-const TABS = { start: ['شروع پروژه', start], intake: ['پرسش‌ها', intake, () => false], dashboard: ['داشبورد', dashboard, gsc], actions: ['اقدام‌ها', actions, gsc], review: ['بررسی صفحه‌ها', review, gsc], keywords: ['کلمات کلیدی', keywords], map: ['کیورد مپ', map], structure: ['ساختار سایت', structure, (p) => p.mode === 'new'], site: ['ساخت در سایت', site, (p) => p.mode === 'new'], briefs: ['تقویم و بریف‌ها', briefs], content: ['محتوا و انتشار', content], launch: ['راه‌اندازی', launch, () => false], reportage: ['رپورتاژ', reportage], playbooks: ['پلی‌بوک‌ها', playbooks], pack: ['بستهٔ زمینه', pack], docs: ['زمینه و قوانین', docs], data: ['داده‌ها', data, gsc] };
-// نقش «فقط دیدن» همین سه بخش را دارد؛ سرور هم جداگانه همین را اجرا می‌کند
-const VIEWER = ['dashboard', 'actions', 'review'];
-const PAGES = { home: [overview, 'viewer'], new: [newProject, 'admin'], connections: [connections, 'editor'], connect: [consent, 'viewer'], users: [users, 'admin'], account: [account, 'viewer'] };
-const RANK = { viewer: 0, editor: 1, admin: 2 };
+const TABS = { start: ['شروع پروژه', start], intake: ['پرسش‌ها', intake, () => false], dashboard: ['داشبورد', dashboard, gsc], actions: ['اقدام‌ها', actions, gsc], review: ['بررسی صفحه‌ها', review, gsc], links: ['لینک داخلی', links, gsc], report: ['گزارش کارفرما', report, gsc], keywords: ['کلمات کلیدی', keywords], map: ['کیورد مپ', map], structure: ['ساختار سایت', structure, (p) => p.mode === 'new'], site: ['ساخت در سایت', site, (p) => p.mode === 'new'], briefs: ['تقویم و بریف‌ها', briefs], content: ['محتوا و انتشار', content], launch: ['راه‌اندازی', launch, () => false], reportage: ['رپورتاژ', reportage], playbooks: ['پلی‌بوک‌ها', playbooks], pack: ['بستهٔ زمینه', pack], docs: ['زمینه و قوانین', docs], data: ['داده‌ها', data, gsc] };
+// نقش «فقط دیدن» همین چهار بخش را دارد؛ سرور هم جداگانه همین را اجرا می‌کند
+const VIEWER = ['dashboard', 'actions', 'review', 'report'];
+const PAGES = { home: [overview, 'viewer'], new: [newProject, 'admin'], connections: [connections, 'editor'], connect: [consent, 'viewer'], users: [users, 'admin'], backup: [backup, 'admin'], account: [account, 'viewer'] };
+const RANK = { viewer: 0, editor: 1, admin: 2 }, ROLES = { admin: 'مدیر', editor: 'همکار', viewer: 'فقط دیدن' };
 const allowed = (role) => RANK[state.user.role] >= RANK[role];
 const main = document.getElementById('main'), side = document.getElementById('side');
 let state, serial = 0;
 const WIDTHS = { narrow: 'باریک', medium: 'متوسط', wide: 'پهن' };
 const setWidth = (value) => { main.dataset.width = WIDTHS[value] ? value : 'medium'; };
 setWidth(localStorage.getItem('width'));
-const widthPicker = () => el('div', { cls: 'width', role: 'group', 'aria-label': 'پهنای صفحه' }, el('span', {}, 'پهنای صفحه'), el('div', {}, Object.entries(WIDTHS).map(([key, title]) =>
-  el('button', { 'aria-pressed': String(main.dataset.width === key), onclick: (e) => {
+const widthPicker = () => el('div', { cls: 'width', role: 'group', 'aria-label': 'پهنای صفحه' }, el('span', {}, 'پهنای صفحه'), el('div', { cls: 'seg' }, Object.entries(WIDTHS).map(([key, title]) =>
+  el('button', { type: 'button', 'aria-pressed': String(main.dataset.width === key), onclick: (e) => {
     setWidth(key);
     localStorage.setItem('width', key);
     for (const b of e.currentTarget.parentNode.children) b.setAttribute('aria-pressed', String(b === e.currentTarget));
@@ -48,31 +54,39 @@ const parse = () => {
   return { slug, tab: TABS[tab] ? tab : 'start', params: Object.fromEntries(new URLSearchParams(query)) };
 };
 
-// آیکن‌های خطی ۲۰×۲۰ هر بخش
-const ICONS = { site: 'M3 5h14v10H3zM3 8h14M7 18h6M10 15v3', content: 'M4 16l1-4 8-8 3 3-8 8zM11 6l3 3', structure: 'M10 3v4M4 13v-3h12v3M10 7v6M2.500 13h3v3h-3zM8.500 13h3v3h-3zM14.500 13h3v3h-3zM8 3h4', home: 'M3 9.500l7-6 7 6V17H3zM8 17v-5h4v5', users: 'M7.500 9a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM3 16c0-3 2-4.500 4.500-4.500S12 13 12 16M13 9a2 2 0 1 0 0-4M14 11.700c2 .3 3 1.800 3 4.300', account: 'M10 9.500a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 17c0-3.500 2.500-5 6-5s6 1.500 6 5', actions: 'M4 5l1.500 1.500L8 4M4 11l1.500 1.500L8 10M11 5.500h5M11 11.500h5M4 16h12', start: 'M4 10l4 4 8-9', intake: 'M4 5h12M4 10h12M4 15h7', dashboard: 'M4 16V9m4 7V4m4 12v-5m4 5V7', review: 'M9 4a5 5 0 1 0 0 10A5 5 0 0 0 9 4zm3.6 8.6L17 17', keywords: 'M4 7h12M4 13h12M8 3L6 17M14 3l-2 14', briefs: 'M5 3h10v14H5zM8 7h4M8 10h4M8 13h2', launch: 'M10 3v10M6 7l4-4 4 4M4 16h12', map: 'M3 4h5v4H3zM12 3h5v4h-5zM12 13h5v4h-5zM8 6h4M10 6v9h2', reportage: 'M4 8v4h3l6 4V4L7 8zM16 8v4M7 12v4', playbooks: 'M4 4h5a1 1 0 0 1 1 1v11a2 2 0 0 0-2-1H4zM16 4h-5a1 1 0 0 0-1 1v11a2 2 0 0 1 2-1h4z', pack: 'M10 3l6 3v8l-6 3-6-3V6zM4 6l6 3 6-3M10 9v8', docs: 'M6 3h6l3 3v11H6zM8.500 10h4M8.500 13h4', data: 'M4 6c0-3 12-3 12 0s-12 3-12 0v8c0 3 12 3 12 0V6', new: 'M10 4v12M4 10h12', connections: 'M8 12l4-4M7 9l-2 2a2.800 2.800 0 0 0 4 4l2-2M13 11l2-2a2.800 2.800 0 0 0-4-4L9 7' };
-const icon = (name) => SVG('svg', { viewBox: '0 0 20 20', class: 'icon', 'aria-hidden': 'true' }, SVG('path', { d: ICONS[name] }));
-const sections = (project, tab, params) => Object.entries(TABS).filter(([key, [, , show]]) => (allowed('editor') || VIEWER.includes(key)) && (!show || show(project) || key === tab))
-  .map(([key, [title]]) => el('a', { href: `#/${project.slug}/${key}${params.view ? `?${new URLSearchParams({ view: params.view })}` : ''}`, 'aria-current': key === tab ? 'page' : null }, icon(key), title));
-
-const links = () => {
-  const [on, off] = [true, false].map((yes) => [['سرچ کنسول', state.mcp], ['سئو سیگنال', state.signal], ['تریبون', state.triboon], ...[...state.apps.map((name) => [name, true]), ['API مدل‌ها', Object.keys(state.models).length > 0]].filter(([, ok]) => ok)].filter(([, ok]) => Boolean(ok) === yes).map(([title]) => title).join('، '));
-  return [on && el('small', {}, el('i', { cls: 'ok' }), `وصل: ${on}`), off && el('small', {}, el('i'), `وصل نیست: ${off}`)];
-};
+// بخش‌های پروژه به ترتیب کار؛ در پروژهٔ از صفر، تحلیل بعد از محتوا می‌آید چون هنوز داده‌ای ندارد
+const GROUPS = { analyse: ['تحلیل', 'dashboard', 'actions', 'review', 'links', 'report'], words: ['کلمات و ساختار', 'keywords', 'map', 'structure', 'site'], text: ['محتوا', 'briefs', 'content', 'launch', 'reportage'], tools: ['ابزارها', 'playbooks', 'pack', 'docs', 'data'] };
+const groups = (project) => [['', 'start', 'intake'], ...(project.mode === 'new' ? ['words', 'text', 'analyse', 'tools'] : ['analyse', 'words', 'text', 'tools']).map((key) => GROUPS[key])];
+const item = (href, name, title, current, more) => el('a', { cls: 'item', href, 'aria-current': current ? 'page' : null }, icon(name), el('span', {}, title), more);
+const group = (title, ...items) => { const list = items.flat().filter(Boolean); return list.length > 0 && el('div', { cls: 'group' }, title && el('h2', {}, title), list); };
+/** بخش‌هایی که این کاربر در این پروژه می‌بیند، گروه‌به‌گروه. */
+const sections = (project, tab, params, flat) => groups(project).map(([title, ...keys]) => {
+  const items = keys.filter((key) => (allowed('editor') || VIEWER.includes(key)) && (!TABS[key][2] || TABS[key][2](project) || key === tab))
+    .map((key) => item(`#/${project.slug}/${key}${params.view ? `?${new URLSearchParams({ view: params.view })}` : ''}`, key, TABS[key][0], key === tab));
+  if (!title || flat || !items.length) return group(title, items);
+  const kept = `group:${title}`, open = keys.includes(tab) || (localStorage.getItem(kept) ?? String(title !== 'ابزارها')) === 'true';
+  // فقط کلیک خود کاربر به یاد می‌ماند، نه گروهی که چون بخش بازش آنجاست باز شده است
+  return el('details', { cls: 'group', open }, el('summary', { onclick: (e) => localStorage.setItem(kept, String(!e.currentTarget.parentNode.open)) }, title), items);
+});
+const projects = (now) => state.projects.map((p) => el('a', { cls: 'proj', href: `#/${p.slug}/${home(p)}`, 'aria-current': p.slug === now ? 'true' : null }, badge(p.name), el('span', {}, p.name, el('small', {}, host(p)))));
 
 function drawSide() {
-  const { slug, tab: open, params } = parse();
+  const { slug, tab: open, params } = parse(), project = state.projects.find((p) => p.slug === slug), { user } = state;
   // نوشتن بریف و بازبینی نقشه در صفحهٔ بسته انجام می‌شود ولی جزو همان بخش‌هاست
   const tab = (open === 'pack' && { brief: 'briefs', map: 'map', structure: 'structure', site: 'site', content: 'content' }[params.step]) || open;
-  const link = (key, title, ...more) => el('a', { cls: 'act', href: `#/${key}`, 'aria-current': slug === key ? 'page' : null }, icon(key), el('span', {}, title, ...more));
-  const menu = el('button', { cls: 'btn menu', 'aria-expanded': 'false', onclick: () => menu.setAttribute('aria-expanded', String(side.classList.toggle('open'))) }, 'پروژه‌ها');
+  const page = (key, title, more) => allowed(PAGES[key][1]) && item(`#/${key}`, key, title, slug === key, more);
+  const menu = el('button', { cls: 'btn menu', 'aria-expanded': 'false', onclick: () => menu.setAttribute('aria-expanded', String(side.classList.toggle('open'))) }, 'منو');
+  const linked = [state.mcp, state.signal, state.triboon].filter(Boolean).length + state.apps.length + Object.keys(state.models).length;
+  const about = (title, note) => el('span', {}, el('strong', {}, title), el('small', {}, note));
   side.classList.remove('open');
-  side.replaceChildren(el('div', { cls: 'brand' }, el('a', { href: '#/home', 'aria-label': 'SEO Workspace، همهٔ پروژه‌ها' }, logo(), 'SEO Workspace'), menu), el('div', { cls: 'drawer' }, link('home', 'همهٔ پروژه‌ها'), allowed('admin') && link('new', 'پروژهٔ تازه'),
-    el('nav', { 'aria-label': 'پروژه‌ها' }, el('h2', {}, 'پروژه‌ها'), state.projects.map((p) => [
-      el('a', { cls: 'proj', href: `#/${p.slug}/${home(p)}`, 'aria-current': p.slug === slug ? 'true' : null }, p.name, el('small', {}, p.site_url.replace(/^(sc-domain:|https?:\/\/)/, '').replace(/\/$/, ''))),
-      p.slug === slug && el('div', { cls: 'sections' }, sections(p, tab, params))])),
-    widthPicker(), allowed('editor') && link('connections', 'اتصال‌ها', ...links()),
-    state.user.username && [allowed('admin') && link('users', 'کاربران'), el('div', { cls: 'me' }, link('account', state.user.name),
-      el('button', { cls: 'link small', onclick: async () => { await api('POST', '/api/logout').catch(() => {}); gate(); } }, 'خروج'))]));
+  side.replaceChildren(el('div', { cls: 'brand' }, el('a', { href: '#/home', 'aria-label': 'SEO Workspace، همهٔ پروژه‌ها' }, logo(), 'SEO Workspace'), menu), el('div', { cls: 'drawer' },
+    el('nav', { 'aria-label': 'بخش‌ها' }, ...[group('', page('home', 'همهٔ پروژه‌ها'), !project && page('new', 'پروژهٔ تازه')),
+      ...(project ? [...popup(el('button', { type: 'button', cls: 'box', 'aria-label': `پروژهٔ ${project.name}؛ عوض کردن پروژه` }, badge(project.name), about(project.name, host(project)), icon('updown')), el('div', { cls: 'list' }, projects(slug)), allowed('admin') && el('div', { cls: 'foot' }, page('new', 'پروژهٔ تازه'))), ...sections(project, tab, params)]
+        : [group('پروژه‌ها', projects())]),
+      group(project ? '' : 'تنظیمات', page('connections', 'اتصال‌ها', linked > 0 && el('small', {}, `${num(linked)} وصل`)))].filter(Boolean)),
+    ...popup(el('button', { type: 'button', cls: 'box me', 'aria-label': 'حساب و ظاهر' }, badge(user.name || 'من', 'round'), about(user.name || 'اجرای لوکال', ROLES[user.role]), icon('updown')),
+      widthPicker(), el('div', { cls: 'foot' }, user.username && page('account', 'حساب من'), user.username && page('users', 'کاربران'), page('backup', 'نسخهٔ پشتیبان'),
+        user.username && el('button', { type: 'button', cls: 'item', onclick: async () => { await api('POST', '/api/logout').catch(() => {}); gate(); } }, icon('out'), el('span', {}, 'خروج'))))));
 }
 
 /** ورود، دعوت و اولین تنظیم حساب؛ ستون کناری تا بعد از ورود خالی است. */
@@ -128,15 +142,16 @@ async function render() {
     return;
   }
   const project = known;
+  remember(slug);
   const view = params.view ? { view: params.view } : {};
   document.title = `${project.name} | SEO Workspace`;
   root.append(el('p', { cls: 'muted' }, 'در حال خواندن داده‌ها'));
   const stage = allowed('editor') ? await guide({ project, tab, params }).catch(() => null) : null;
   if (mine !== serial) return;
   main.replaceChildren(
-    stage ? stage.head : el('div', { cls: 'head' }, el('div', {}, el('div', { cls: 'site' }, project.name), el('h1', {}, TABS[tab][0])),
-      tab !== 'pack' && allowed('editor') && el('button', { cls: 'btn pack', onclick: () => go(slug, 'pack', view) }, 'Build Context Pack')),
-    el('nav', { cls: 'tabs', 'aria-label': 'بخش‌های پروژه' }, sections(project, tab, params)), root, ...(stage ? [stage.dock] : []));
+    el('nav', { cls: 'tabs', 'aria-label': 'بخش‌های پروژه' }, sections(project, tab, params, true)),
+    ...(stage ? [stage.head] : tab === 'start' ? [] : [el('div', { cls: 'head' }, el('div', {}, el('h1', {}, TABS[tab][0]), TABS[tab][3] && el('p', { cls: 'muted' }, TABS[tab][3])),
+      tab !== 'pack' && allowed('editor') && el('button', { cls: 'btn', onclick: () => go(slug, 'pack', view) }, icon('pack'), 'Build Context Pack'))]), root, ...(stage ? [stage.dock] : []));
   news();
   try {
     await TABS[tab][1]({ root, project, state, params, reload });

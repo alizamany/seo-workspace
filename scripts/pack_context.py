@@ -82,7 +82,7 @@ def load_playbooks() -> list[dict]:
         def names(field, allowed):
             return [n for n in (x.strip() for x in meta.get(field, "").split(",")) if n in allowed]
 
-        books.append({"id": path.stem, "title": meta.get("title", path.stem), "description": meta.get("description", ""), "mode": meta.get("mode", ""),
+        books.append({"id": path.stem, "title": meta.get("title", path.stem), "description": meta.get("description", ""), "mode": meta.get("mode", ""), "group": meta.get("group", ""),
                       "order": int(meta.get("order", "99")) if meta.get("order", "99").isdigit() else 99,
                       "sections": names("sections", SECTIONS) or DEFAULT_SECTIONS,
                       "required": names("required", INPUTS), "optional": names("optional", INPUTS), "task": body.strip()})
@@ -349,7 +349,11 @@ class Pack:
             link = lambda n: f"{n['title']} ({self.page(n['url'])})"
             path = [["نام صفحه در منو", where["node"]["title"]], ["صفحهٔ والد", link(where["parent"]) if where["parent"] else "-"], ["زیرصفحه‌ها", "، ".join(map(link, where["children"][:20])) or "-"], ["موج ساخت", num(where["node"]["wave"])]]
             parts.append("### جای این صفحه در ساختار سایت (برای breadcrumb و لینک داخلی)\n\n" + table(["ویژگی", "مقدار"], path))
-        near = [o for o in self.map["clusters"] if o["topic"] == c["topic"] and o["id"] != c["id"] and not o["skip"]][: self.limit]
+        inside = [o for o in self.map["clusters"] if o["under"] and o["under"]["id"] == c["id"]]
+        if inside:
+            parts.append("### موضوع‌های زیرمجموعه که همین صفحه باید پوشش بدهد (صفحهٔ جدا نمی‌گیرند)\n\n" + self.capped(inside, lambda items: table(["موضوع", "عبارت‌ها", "حجم ماهانه", "نمایش", "جایگاه"],
+                         [[o["name"], "، ".join(k["keyword"] for k in o["keywords"][:8]), num(o["volume"]), num(o["impressions"]), num(o["position"])] for o in items])))
+        near = [o for o in self.map["clusters"] if o["topic"] == c["topic"] and o["id"] != c["id"] and not o["skip"] and o not in inside][: self.limit]
         if near:
             parts.append("### خوشه‌های هم‌موضوع (برای لینک داخلی؛ عبارت‌هایشان را در این صفحه هدف نگیر)\n\n" + table(["خوشه", "نوع صفحه", "صفحه", "وضعیت URL"],
                          [[o["name"], o["section"], self.page(o["target_url"]), o["url_status"]] for o in near]))

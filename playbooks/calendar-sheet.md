@@ -1,6 +1,7 @@
 ---
 title: ساخت گوگل شیت تقویم محتوا
 description: تقویم دو مسیر دسته‌ها و بلاگ در یک فایل گوگل شیت؛ برای مدلی که به Google Drive یا Google Sheets شما وصل است
+group: plan
 order: 20
 sections: calendar
 ---

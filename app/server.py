@@ -17,6 +17,7 @@ import sys
 import threading
 import webbrowser
 import zipfile
+from base64 import b64decode
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -28,11 +29,14 @@ import fetch  # noqa: E402
 import actions  # noqa: E402
 import agent  # noqa: E402
 import answers  # noqa: E402
+import backup  # noqa: E402
+import client_report  # noqa: E402
 import connect as connector  # noqa: E402
 import content  # noqa: E402
 import auto  # noqa: E402
 import intake  # noqa: E402
 import keywords  # noqa: E402
+import links  # noqa: E402
 import mcp_client  # noqa: E402
 import models  # noqa: E402
 import oauth  # noqa: E402
@@ -252,6 +256,22 @@ def overview(_):
     return {"projects": auto.overview(mine(ws.list_projects()))}
 
 
+@route("GET", "/api/projects/([^/]+)/report", "viewer")
+def report_view(params, slug):
+    return client_report.view(slug, str(params.get("view") or ""), str(params.get("lang") or ""))
+
+
+@route("POST", "/api/projects/([^/]+)/report")
+def report_save(params, slug):
+    return client_report.save(slug, params)
+
+
+@route("GET", "/api/projects/([^/]+)/report.html", "viewer")
+def report_file(params, slug):
+    page, name = client_report.download(slug, str(params.get("view") or ""), str(params.get("lang") or ""))
+    return File(page, MIME[".html"], name)
+
+
 @route("GET", "/api/projects/([^/]+)/actions", "viewer")
 def action_list(_, slug):
     return actions.view(slug)
@@ -265,6 +285,31 @@ def action_change(params, slug):
 @route("POST", "/api/projects/([^/]+)/actions/measure")
 def action_measure(params, slug):
     return actions.measure(slug, str(params.get("id") or ""))
+
+
+LINK_ACTIONS = {
+    "check": lambda s, p: links.check(s, bool(p.get("again"))),
+    "mark": lambda s, p: links.mark(s, _list(p, "ids"), str(p.get("state") or "")),
+}
+LINK_ADMIN = {
+    "insert": lambda s, p: links.insert(s, str(p.get("id") or ""), p.get("sure") is True),
+    "undo": lambda s, p: links.undo(s, str(p.get("id") or "")),
+}
+
+
+@route("GET", "/api/projects/([^/]+)/links")
+def link_list(_, slug):
+    return links.view(slug)
+
+
+@route("POST", f"/api/projects/([^/]+)/links/({'|'.join(LINK_ACTIONS)})")
+def link_action(params, slug, action):
+    return LINK_ACTIONS[action](slug, params)
+
+
+@route("POST", f"/api/projects/([^/]+)/links/({'|'.join(LINK_ADMIN)})", "admin")
+def link_change(params, slug, action):
+    return LINK_ADMIN[action](slug, params)
 
 
 @route("GET", "/api/projects/([^/]+)/review", "viewer")
@@ -390,6 +435,24 @@ def site_change(params, slug, action):
 @route("GET", "/api/projects/([^/]+)/pages.xlsx")
 def site_file(_, slug):
     return File(rollout.excel(slug), XLSX, f"{slug}-site-pages-{date.today().isoformat()}.xlsx")
+
+
+@route("GET", "/api/backup.zip", "admin")
+def backup_file(params):
+    """همهٔ پروژه‌ها، یا فقط پروژهٔ خواسته‌شده؛ بدون رمز، کلید و کاربران."""
+    wanted = str(params.get("project") or "")
+    chosen = [p["slug"] for p in ws.list_projects() if not p.get("sample") and wanted in ("", p["slug"])]
+    if not chosen:
+        raise ws.WorkspaceError("پروژه‌ای برای پشتیبان گرفتن نیست.")
+    return File(backup.make(chosen), "application/zip", f"seo-workspace-{wanted or 'backup'}-{date.today().isoformat()}.zip")
+
+
+@route("POST", "/api/backup/restore", "admin")
+def backup_restore(params):
+    try:
+        return backup.restore(b64decode(str(params.get("data") or ""), validate=True))
+    except ValueError:
+        raise ws.WorkspaceError("فایل درست فرستاده نشد؛ دوباره امتحان کنید.") from None
 
 
 @route("GET", "/api/helper.zip")

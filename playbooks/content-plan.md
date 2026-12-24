@@ -2,6 +2,7 @@
 title: برنامهٔ شروع پروژه
 description: نقشهٔ راه ۹۰روزه از روی کیورد مپ، وضعیت سرچ کنسول و زمینهٔ پروژه
 mode: optimize
+group: plan
 order: 7
 sections: summary, keyword_map, map_issues, site_pages, losing_pages, striking, context, rules, agents
 ---

@@ -99,7 +99,7 @@ def _status(user: dict, args: dict) -> str:
         "next": next(({"title": s["title"], "how": s["how"], **_task_of(s)} for s in steps if _open(s)), None),
         "steps": [{"title": s["title"], "done": s["done"], "skipped": s["passed"], "state": s["state"], **_task_of(s)} for s in steps],
         "tasks": [{"task": b["id"], "title": b["title"], "description": b["description"], "needs": b["required"]} for b in _fitting(project)],
-        "pages": [{"cluster": b["id"], "name": b["name"], "section": b["section"], "wave": b["wave"], "state": b["state"], "date": dates.get(b["id"], ""), **({"feedback": wishes[b["id"]]} if b["id"] in wishes else {})} for b in content.queue(slug)[:200]],
+        "pages": [{"cluster": b["id"], "name": b["name"], "section": b["section"], "wave": b["wave"], "state": b["state"], "date": dates.get(b["id"], ""), **({"feedback": wishes[b["id"]]} if b["id"] in wishes else {})} for b in content.queue(slug) if b["planned"]][:200],
         "reportages": [{"reportage": r["id"], "keyword": r["keyword"]} for r in reportage.view(slug)["items"]],
     }, ensure_ascii=False, indent=1)
 

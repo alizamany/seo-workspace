@@ -94,7 +94,7 @@ export async function dashboard({ root, project, params, state }) {
     totals ? el('div', { cls: 'figures' }, figure('کلیک', 'clicks', { pct: true }), figure('نمایش', 'impressions', { pct: true }), figure('CTR', 'ctr', { suffix: '٪' }), figure('میانگین جایگاه', 'position', { good: false })) : '',
     hasDaily ? el('section', { cls: 'panel' }, el('header', {}, el('h2', {}, 'روند روزانه'), el('div', { cls: 'row inline small' },
       el('span', { cls: 'key' }, el('i', { style: 'background:var(--accent)' }), 'دورهٔ فعلی'),
-      data.daily.previous.length > 0 && el('span', { cls: 'key' }, el('i', { style: 'background:#b5b1a3' }), 'دورهٔ قبل'),
+      data.daily.previous.length > 0 && el('span', { cls: 'key' }, el('i', { style: 'background:#8f8b7e' }), 'دورهٔ قبل'),
       el('select', { 'aria-label': 'سنجه', onchange: (e) => drawChart(e.target.value) }, el('option', { value: 'clicks' }, 'کلیک'), el('option', { value: 'impressions' }, 'نمایش')))), chart) : '',
     lists);
   draw();

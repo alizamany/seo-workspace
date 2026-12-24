@@ -1,6 +1,7 @@
 ---
 title: موضوع‌های تازه برای بلاگ
 description: موضوع‌هایی که از صفحه‌های پولساز پشتیبانی می‌کنند و در کیورد مپ نیستند؛ جدولش به تقویم بلاگ اضافه می‌شود
+group: content
 order: 19
 sections: keyword_map, site_structure, context, rules, agents
 ---

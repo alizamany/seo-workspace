@@ -1,6 +1,7 @@
 ---
 title: بریف رپورتاژ آگهی
 description: برای هر رسانه زاویه، تیتر، ساختار، انکر و محل لینک را با توجه به سقف‌های همان رسانه می‌دهد
+group: reportage
 order: 15
 sections: reportage, page_queries, context, rules, agents
 required: reportage

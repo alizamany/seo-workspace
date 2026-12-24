@@ -2,6 +2,7 @@
 title: به‌روزرسانی محتوا
 description: صفحه‌های رو به افت و صفحه‌های پرنمایش بدون کلیک؛ اولویت‌بندی و جدول اجرایی تغییرات
 mode: optimize
+group: pages
 order: 10
 sections: summary, losing_pages, zero_click, losing_page_queries, cannibalization, context, rules, agents
 ---

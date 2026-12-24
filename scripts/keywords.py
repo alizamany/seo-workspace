@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import csv
 import gzip
+import hashlib
 import html
 import io
 import ipaddress
 import json
+import pickle
 import re
 import socket
 import threading
@@ -65,8 +67,23 @@ def evidence(slug: str) -> dict:
     return {"rival": rival, "results": results}
 
 
+_built: dict[str, bytes] = {}
+_built_lock = threading.Lock()
+
+
 def build(project: dict, store: dict) -> dict:
-    return clusters.build(project, store, evidence(project["slug"]))
+    """کیورد مپ. یک صفحه چند بار به آن نیاز دارد، پس تا ورودی عوض نشده دوباره حساب نمی‌شود."""
+    given = (project, store, evidence(project["slug"]))
+    key = hashlib.sha256(pickle.dumps(given)).hexdigest()
+    with _built_lock:
+        done = _built.get(key)
+    if done is None:
+        done = pickle.dumps(clusters.build(*given))
+        with _built_lock:
+            while len(_built) >= 6:
+                _built.pop(next(iter(_built)))
+            _built[key] = done
+    return pickle.loads(done)  # هر بار رونوشت تازه؛ تغییرش روی بقیه اثر ندارد
 
 
 def _save(slug: str, store: dict) -> None:
@@ -168,18 +185,29 @@ def _edit(project: dict, record: dict, changes: dict) -> None:
         del record[name]
 
 
-def _record(project: dict, store: dict, cid: str) -> dict:
+def _hold(item: dict, record: dict) -> None:
+    """صفحهٔ موجودِ خوشهٔ تأییدشده همان می‌ماند؛ دادهٔ تازه فقط پیشنهادهای تأییدنشده را عوض می‌کند."""
+    if item["url_status"] == "موجود" and not item["under"] and item["bucket"] != "brand" and not record.get("target_url"):
+        record.setdefault("held", item["target_url"])
+
+
+def _record(project: dict, store: dict, cid: str) -> tuple[dict, dict]:
     item = next((c for c in build(project, store)["clusters"] if c["id"] == cid), None)
     if not item:
         raise ws.WorkspaceError("این خوشه دیگر وجود ندارد؛ صفحه را تازه کنید.")
     # ویرایشی که زیر شناسهٔ قبلی مانده به شناسهٔ فعلی منتقل می‌شود
-    return store["clusters"].setdefault(cid, store["clusters"].pop(item["record"], {}))
+    return item, store["clusters"].setdefault(cid, store["clusters"].pop(item["record"], {}))
 
 
 def edit_cluster(slug: str, cid: str, changes: dict) -> dict:
     with _lock:
         store, project = load(slug), ws.load_project(slug)
-        _edit(project, _record(project, store, cid), changes)
+        item, record = _record(project, store, cid)
+        _edit(project, record, changes)
+        if "target_url" in changes or record.get("status", clusters.STATUSES[0]) == clusters.STATUSES[0]:
+            record.pop("held", None)
+        elif "status" in changes:
+            _hold(item, record)
         _save(slug, store)
         return {"ok": True}
 
@@ -190,7 +218,9 @@ def approve(slug: str, ids: list) -> dict:
         store, wanted, count = load(slug), set(map(str, ids)), 0
         for item in build(ws.load_project(slug), store)["clusters"]:
             if item["id"] in wanted and item["status"] == clusters.STATUSES[0]:
-                store["clusters"].setdefault(item["id"], store["clusters"].pop(item["record"], {}))["status"] = clusters.STATUSES[1]
+                record = store["clusters"].setdefault(item["id"], store["clusters"].pop(item["record"], {}))
+                record["status"] = clusters.STATUSES[1]
+                _hold(item, record)
                 count += 1
         _save(slug, store)
         return {"approved": count}
@@ -226,7 +256,8 @@ def merge(slug: str, ids: list, name: str = "") -> dict:
 def mark_brief(slug: str, cid: str) -> None:
     with _lock:
         store = load(slug)
-        record = _record(ws.load_project(slug), store, cid)
+        item, record = _record(ws.load_project(slug), store, cid)
+        _hold(item, record)
         record["brief_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         if record.get("status") != "منتشرشده":
             record["status"] = "بریف آماده"

@@ -6,7 +6,6 @@ exports/*
 # دادهٔ مشتری‌ها وارد git نشود؛ فقط پروژهٔ نمونه نگه داشته می‌شود
 projects/*
 !projects/sample-site/
-.connections.json*
-.users.json*
-.sessions.json*
-.models.json*
+# کلیدها، اتصال‌ها، رمز برنامهٔ وردپرس و کاربران
+/.*.json*
+/projects/.restore-*

@@ -1,4 +1,4 @@
-import { ago, busy, el, go, num, toast } from './core.js';
+import { ago, approve, busy, el, go, num, toast } from './core.js';
 import { chooser } from './models.js';
 
 const wave = (n) => `موج ${num(n)}`;
@@ -87,7 +87,7 @@ export function pagesPanel({ slug, data, act, does, again, ask, builds, traits, 
 
     async function run() {
       const cats = chosen().some((r) => r.kind === 'product_cat');
-      if (!confirm(`این‌ها در سایت ساخته شوند؟\n\n${says().map((t) => `• ${t}`).join('\n')}\n\n${cats ? 'دسته‌ها تا متنشان منتشر نشود خالی‌اند. ' : ''}چیزی حذف یا بازنویسی نمی‌شود.`)) return;
+      if (!await approve('ساخت در سایت', { items: says(), note: `${cats ? 'دسته‌ها تا متنشان منتشر نشود خالی‌اند. ' : ''}چیزی حذف یا بازنویسی نمی‌شود.`, ok: 'ساختن در سایت' })) return;
       let stop = false, done = 0;
       const failed = new Set(), errors = [], halt = el('button', { cls: 'btn', onclick: () => { stop = true; halt.disabled = true; } }, 'توقف');
       const jobs = [...chosen().map((r) => ({ name: r.title, key: r.key, up: r.after, run: () => act('build', { key: r.key }) })), ...extra().map((a) => ({ name: `ویژگی ${a.name}`, run: () => act('attribute', { name: a.name }) }))];

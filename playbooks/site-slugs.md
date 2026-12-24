@@ -1,6 +1,7 @@
 ---
 title: یک‌دست کردن آدرس صفحه‌ها
 description: اسلاگ کوتاه و یک‌دست برای صفحه‌هایی که هنوز ساخته نشده‌اند؛ جدولش آدرس‌های ساختار سایت را عوض می‌کند
+group: words
 order: 17
 sections: site_structure, context, rules
 ---

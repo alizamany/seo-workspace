@@ -1,6 +1,7 @@
 ---
 title: اجرای ساختار و محتوا در سایت
 description: دستور کار کامل برای مدلی که خودش به سایت یا کد آن دسترسی دارد، یا برای برنامه‌نویس: دسته‌ها، صفحه‌ها، ویژگی‌ها و محتوای تأییدشده
+group: plan
 order: 21
 sections: site_structure, attributes, approved_content, context, rules
 ---

@@ -1,4 +1,4 @@
-import { api, busy, el, field, go, num, pageLink, table, toast } from './core.js';
+import { api, approve, busy, el, field, go, num, pageLink, table, toast } from './core.js';
 
 const money = (v) => (v ? num(v, 0) : '–');
 const share = (v) => (v === null || v === undefined ? '–' : `${num(v)}٪`);
@@ -92,7 +92,7 @@ async function one({ root, project, state, params }, item, act, again) {
     el('p', {}, el('a', { href: `#/${slug}/reportage` }, 'همهٔ رپورتاژها')),
     el('section', { cls: 'panel' }, el('header', {}, el('div', {}, el('h2', {}, item.keyword), el('p', { cls: 'small' }, 'صفحهٔ هدف: ', pageLink(item.url, item.label)), item.related.length > 0 && el('p', { cls: 'muted small' }, `عبارت‌های نزدیک: ${item.related.join('، ')}`)),
       el('div', { cls: 'row' }, el('label', { cls: 'row' }, 'بودجه (تومان)', budget), el('button', { cls: 'btn', onclick: busy(async () => { await send('budget', { budget: budget.value }); await refresh(); toast('بودجه ذخیره شد.'); }) }, 'ذخیره'),
-        el('button', { cls: 'link small', onclick: busy(async () => { if (!confirm('این رپورتاژ و رسانه‌هایش از پروژه حذف شود؟')) return; await send('remove'); go(slug, 'reportage'); }) }, 'حذف')))),
+        el('button', { cls: 'link small', onclick: busy(async () => { if (!await approve('حذف رپورتاژ', { facts: [['صفحهٔ هدف', item.keyword], ['رسانه', num(item.media.length)]], note: 'فقط از این ابزار پاک می‌شود و سفارشی در تریبون لغو نمی‌شود.', ok: 'حذف رپورتاژ', danger: true })) return; await send('remove'); go(slug, 'reportage'); }) }, 'حذف')))),
     el('section', { cls: 'panel' }, el('h2', {}, '۱. پیدا کردن رسانه'),
       state.triboon ? [el('div', { cls: 'filters form' }, field('موضوع', filters.category), field('حداکثر قیمت (تومان)', filters.max_price), field('حداقل ترافیک ماهانه', filters.min_organic_traffic), field('حداقل ایندکس (٪)', filters.min_index_rate), field('جست‌وجو', filters.text)),
         el('div', { cls: 'row' }, el('button', { cls: 'btn main', onclick: busy(search) }, 'جست‌وجو در تریبون'), state.signal && el('button', { cls: 'btn', onclick: busy(() => topical()) }, 'رسانه‌های هم‌موضوع'), el('button', { cls: 'link', onclick: () => pack('reportage-media') }, 'پیدا کردن با Claude'))]

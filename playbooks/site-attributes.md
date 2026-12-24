@@ -1,6 +1,7 @@
 ---
 title: ویژگی‌های محصول
 description: ویژگی‌های سراسری فروشگاه برای فیلتر و مقایسه، با مقدارها و دسته‌های مرتبط؛ جدولش وارد فهرست ویژگی‌ها می‌شود
+group: words
 order: 18
 sections: keyword_map, attributes, context, rules
 ---

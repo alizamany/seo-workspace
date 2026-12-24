@@ -1,6 +1,7 @@
 ---
 title: نوشتن محتوای صفحه
 description: متن کامل یک صفحه از روی بریفش: Title، Meta، H1، متن آمادهٔ انتشار، تصویرها و چیزهایی که کارفرما باید تکمیل کند
+group: content
 order: 6
 sections: cluster_brief, page_brief, link_targets, page_content, context, rules, agents
 required: cluster

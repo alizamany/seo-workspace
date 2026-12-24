@@ -118,17 +118,19 @@ def pass_step(slug: str, step: str) -> dict:
     return workflow(slug)
 
 
-def _briefs(items: list[dict], waves: dict[str, int]) -> list[dict]:
-    """خوشه‌هایی که بریف می‌خواهند: تأییدشده‌ها اول، بعد موج ساخت، بعد ترتیب کیورد مپ. صفحه‌ای که اقدامی لازم ندارد نمی‌آید."""
+def briefs(slug: str) -> list[dict]:
+    """خوشه‌هایی که بریف می‌خواهند، به ترتیب کار: تأییدشده‌ها، موج ساخت، بعد بیشترین کلیک در دسترس. صفحه‌ای که اقدامی لازم ندارد نمی‌آید.
+
+    planned: در برنامهٔ همین دوره هست؛ بقیه در فهرست انتظارند.
+    """
+    import focus
+    project = ws.load_project(slug)
+    found = kw.build(project, kw.load(slug))["clusters"]
+    items = _pages(found)
+    waves = structure.status(slug, project, items)["waves"]
     out = [{**{k: c[k] for k in ("id", "name", "section", "work_type", "target_url", "target_label", "url_status", "volume", "priority", "status", "brief_at")},
             "ready": bool(c["brief_at"]) or c["status"] in clusters.STATUSES[2:], "wave": waves.get(c["id"])} for c in items]
-    return sorted((b for b in out if b["ready"] or b["work_type"] != "بدون اقدام"), key=lambda b: (b["status"] == clusters.STATUSES[0], b["wave"] or 0))
-
-
-def briefs(slug: str) -> list[dict]:
-    project = ws.load_project(slug)
-    items = _pages(kw.build(project, kw.load(slug))["clusters"])
-    return _briefs(items, structure.status(slug, project, items)["waves"])
+    return focus.mark(slug, project, [b for b in out if b["ready"] or b["work_type"] != "بدون اقدام"], found)
 
 
 def _pages(found: list[dict]) -> list[dict]:
@@ -160,9 +162,12 @@ def workflow(slug: str) -> dict:
     pending = [k for k in open_questions(slug) if (project["mode"] or "optimize") in QUESTIONS[k][2]]
     snaps, total = ws.list_snapshots(slug), len(store["keywords"])
     volumes = sum(k["volume"] is not None for k in store["keywords"].values())
-    approved = sum(c["status"] != clusters.STATUSES[0] for c in items)
-    wanted = _briefs(items, site["waves"])
-    ready = sum(b["ready"] for b in wanted)
+    # خوشه‌ای که صفحهٔ دیگری پوششش می‌دهد تصمیم جدا نمی‌خواهد
+    decide = [c for c in items if not c["under"] or c["status"] != clusters.STATUSES[0]]
+    approved = sum(c["status"] != clusters.STATUSES[0] for c in decide)
+    rows = briefs(slug)
+    wanted = [b for b in rows if b["planned"]]
+    ready, waiting = sum(b["ready"] for b in wanted), len(rows) - len(wanted)
     pages = review.load(slug)["pages"]
     reviewed = sum(bool(p.get("data")) for p in pages)
     looked = kw.history(slug)
@@ -183,9 +188,9 @@ def workflow(slug: str) -> dict:
     context = step("context", "پرسش‌ها", "پرسش‌های شروع", "به پرسش‌های بی‌جواب پاسخ دهید؛ جواب‌ها در همهٔ بریف‌ها و گزارش‌ها استفاده می‌شوند.", "intake",
                    not ESSENTIAL & set(pending), len(pending) < len(QUESTIONS), f"{len(pending)} پرسش بی‌جواب" if pending else "همهٔ پرسش‌ها جواب دارند")
     keyword_map = step("map", "کیورد مپ", "خوشه‌بندی و کیورد مپ", "هر خوشه یک صفحه می‌شود. عبارت‌هایی را که یک صفحه جوابشان را می‌دهد یکی کنید، بی‌ربط‌ها را حذف کنید و بعد تأیید کنید.", "map",
-                       items and approved == len(items), approved, f"{approved} از {len(items)} خوشه تأیید شده" if items else "بانک کلمات هنوز خالی است", needs=words)
+                       items and approved == len(decide), approved, f"{approved} از {len(decide)} خوشه تأیید شده" if items else "بانک کلمات هنوز خالی است", needs=words)
     brief = step("brief", "تقویم و بریف", "تقویم محتوا و بریف‌ها", "صفحه‌های فروش و بلاگ دو تقویم جدا دارند. تاریخ‌ها را تنظیم کنید و بریف‌ها را به همان ترتیب بسازید.", "briefs",
-                 wanted and ready == len(wanted), ready, f"{ready} از {len(wanted)} بریف ساخته شده" if items else "بانک کلمات هنوز خالی است", needs=words)
+                 wanted and ready == len(wanted), ready, f"{ready} از {len(wanted)} بریف ساخته شده" + (f"، {waiting} صفحه در فهرست انتظار" if waiting else "") if items else "بانک کلمات هنوز خالی است", needs=words)
     have = content.counts(slug)
     pages_total, live = sum(have.values()), have["live"]
     written = have["review"] + have["ready"] + have["draft"] + have["scheduled"]

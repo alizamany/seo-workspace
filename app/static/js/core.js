@@ -53,6 +53,10 @@ export const num = (v, digits = 1) => (v === null || v === undefined ? '–' : f
 export const signed = (v, suffix = '') => (v === null || v === undefined ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${num(Math.abs(v))}${suffix}`);
 /** نشان برنامه یا کانکتور؛ نامش کنارش نوشته می‌شود، پس برای صفحه‌خوان تزئینی است. */
 export const logo = (name = 'app', size = 28) => el('img', { cls: 'logo', src: `/icons/${name}.svg`, width: size, height: size, alt: '' });
+/** حرف اول نام در یک کاشی کوچک؛ پروژه‌ها و کاربران با همین از هم جدا می‌شوند. */
+export const badge = (name, cls = '') => el('i', { cls: `badge ${cls}`, 'aria-hidden': 'true' }, name.trim().slice(0, 1).toUpperCase());
+/** دامنهٔ پروژه بدون پیشوند سرچ کنسول. */
+export const host = (project) => project.site_url.replace(/^(sc-domain:|https?:\/\/)/, '').replace(/\/$/, '');
 /** رقم‌های وسط متن فارسی می‌شوند، نه رقم‌های داخل آدرس و تاریخ. */
 export const digits = (text) => text.replace(/(?<![\w/.-])\d+(\.\d+)?(?![\w/-])/g, (n) => num(+n, 2));
 export const day = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('fa-IR-u-ca-gregory', { day: 'numeric', month: 'long' });
@@ -65,10 +69,12 @@ export const ago = (iso) => {
   return `${num(minutes / 1440, 0)} روز پیش`;
 };
 
+/** مسیر بدون دامنه؛ برای ریشهٔ سایت «صفحهٔ اصلی». */
+export const shortUrl = (url) => { const path = String(url).replace(/^https?:\/\/[^/]+/, '') || '/'; return path === '/' ? 'صفحهٔ اصلی' : el('bdi', { cls: 'url' }, path); };
+
 /** مسیر کوتاه برای نمایش؛ آدرس کامل در title می‌ماند. */
 export const pageLink = (url, label) => {
-  const path = label.replace(/^https?:\/\/[^/]+/, '') || '/';
-  return el('a', { href: /^https?:/.test(url) ? url : null, title: label, target: '_blank', rel: 'noreferrer' }, el('bdi', { cls: 'url' }, path));
+  return el('a', { href: /^https?:/.test(url) ? url : null, title: label, target: '_blank', rel: 'noreferrer' }, shortUrl(label));
 };
 
 export function table(columns, rows) {
@@ -132,9 +138,64 @@ export const busy = (work) => async (event) => {
   button.disabled = true;
   try { await work(event); } catch (error) { toast(error.message); } finally { button.disabled = false; }
 };
+
+/** منوی شناور کنار یک دکمه؛ با Esc، کلیک بیرون و انتخاب یک لینک بسته می‌شود. */
+export function popup(button, ...items) {
+  const box = el('div', { cls: 'popup', popover: 'auto', onclick: (e) => { if (e.target.closest('a')) box.hidePopover(); } }, ...items);
+  box.addEventListener('beforetoggle', (e) => {
+    const open = e.newState === 'open', at = button.getBoundingClientRect(), up = at.top > innerHeight / 2;
+    button.setAttribute('aria-expanded', String(open));
+    if (open) Object.assign(box.style, { right: `${document.documentElement.clientWidth - at.right}px`, minWidth: `${at.width}px`, top: up ? 'auto' : `${at.bottom + 6}px`, bottom: up ? `${innerHeight - at.top + 6}px` : 'auto' });
+  });
+  button.setAttribute('aria-expanded', 'false');
+  button.popoverTargetElement = box;
+  return [button, box];
+}
+
+/** پنجرهٔ روی صفحه. با Esc، کلیک بیرون و رفتن به صفحهٔ دیگر بسته می‌شود. */
+export function sheet(title, ...body) {
+  const close = el('button', { type: 'button', cls: 'x', 'aria-label': 'بستن', onclick: () => box.close() }, '×');
+  const box = el('dialog', { cls: 'sheet', 'aria-label': title }, el('div', { cls: 'inside' }, close, ...body));
+  box.addEventListener('mousedown', (e) => { if (e.target === box) box.close(); });
+  box.addEventListener('close', () => box.remove());
+  document.body.append(box);
+  box.showModal();
+  return box;
+}
+
+/**
+ * کارت تأیید: چه کاری، روی چه چیزی، و بعدش چه می‌شود. جواب true یا false است.
+ * facts جفت‌های [نام، مقدار] است و items فهرست چیزهایی که اتفاق می‌افتد.
+ */
+export const approve = (title, { facts = [], items = [], note = '', ok = 'انجام بده', danger = false, mark = null } = {}) => new Promise((resolve) => {
+  let answer = false;
+  const yes = el('button', { type: 'button', cls: `btn main yes${danger ? ' danger' : ''}`, onclick: () => { answer = true; box.close(); } }, ok);
+  const no = el('button', { type: 'button', cls: 'btn', onclick: () => box.close() }, 'انصراف');
+  const box = el('dialog', { cls: 'sheet ask', 'aria-label': title }, el('div', { cls: 'inside' }, el('div', { cls: 'what' }, mark, el('h2', {}, title)),
+    facts.length > 0 && el('dl', {}, facts.map(([name, value]) => el('div', {}, el('dt', {}, name), el('dd', {}, value)))),
+    items.length > 0 && el('ul', { cls: 'plain' }, items.map((i) => el('li', {}, i))), note && el('p', { cls: 'muted' }, note),
+    el('div', { cls: 'row spread' }, no, yes)));
+  box.addEventListener('mousedown', (e) => { if (e.target === box) box.close(); });
+  box.addEventListener('close', () => { box.remove(); resolve(answer); });
+  document.body.append(box);
+  box.showModal();
+  (danger ? no : yes).focus();
+});
+addEventListener('hashchange', () => document.querySelectorAll('dialog[open]').forEach((d) => d.close()));
 export const field = (title, input) => el('label', {}, el('span', {}, title), input);
 export const link = (slug, tab = 'dashboard', params = {}) => {
   const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString();
   return `#/${slug}/${tab}${query ? `?${query}` : ''}`;
 };
 export const go = (...place) => { location.hash = link(...place); };
+
+/** انتخاب فایل با همان دکمه‌های ابزار؛ ورودی خام مرورگر انگلیسی و بدقواره است. */
+export function filePicker(title, { accept, multiple = false }, take) {
+  const name = el('span', { cls: 'muted small' }), input = el('input', { type: 'file', hidden: true, accept, multiple, onchange: async () => {
+    if (!input.files.length) return;
+    name.textContent = input.files.length > 1 ? `${num(input.files.length)} فایل` : input.files[0].name;
+    // همان فایل بعد از خطا یا اصلاح دوباره انتخاب شدنی بماند
+    try { await take([...input.files]); } catch (error) { toast(error.message); } finally { input.value = ''; }
+  } });
+  return el('div', { cls: 'row' }, el('button', { type: 'button', cls: 'btn', onclick: () => input.click() }, title), name, input);
+}

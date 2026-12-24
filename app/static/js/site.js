@@ -1,5 +1,5 @@
 import { pagesPanel } from './build.js';
-import { ago, api, busy, el, field, go, num, toast } from './core.js';
+import { ago, api, approve, busy, el, field, go, num, toast } from './core.js';
 import { chooser } from './models.js';
 
 const WP = ['woocommerce', 'wordpress'];
@@ -70,7 +70,7 @@ export async function site({ root, project, state, params, carry }) {
         !info.seo && ['افزونهٔ سئویی مثل Yoast یا Rank Math پیدا نشد؛ Title و Meta Description جایی برای ذخیره ندارند.']].filter(Boolean);
       const old = info.helper && info.helper !== data.helper;
       return el('section', { cls: 'panel' }, el('header', {}, el('div', {}, el('h2', {}, `وصل به ${info.name || project.name}`), el('p', { cls: 'muted small' }, 'با کاربر ', el('bdi', {}, info.user), ` (${info.roles.map((r) => ROLES[r] || r).join('، ')})، ${info.shop ? 'ووکامرس' : 'بدون فروشگاه'}${info.seo ? `، ${SEO[info.seo]}` : ''}، بررسی ${ago(info.checked_at)}`)),
-        el('div', { cls: 'row' }, el('button', { cls: 'btn', onclick: does(() => act('refresh'), 'وضعیت سایت تازه شد.') }, 'بررسی دوباره'), el('button', { cls: 'link small', onclick: does(() => confirm('اتصال قطع و رمز از سرور پاک شود؟ چیزی در سایت عوض نمی‌شود.') && act('forget'), 'اتصال قطع شد.') }, 'قطع اتصال'))),
+        el('div', { cls: 'row' }, el('button', { cls: 'btn', onclick: does(() => act('refresh'), 'وضعیت سایت تازه شد.') }, 'بررسی دوباره'), el('button', { cls: 'link small', onclick: busy(async () => { if (!await approve('قطع اتصال سایت', { facts: [['سایت', info.name || project.name], ['کاربر', info.user]], note: 'رمز برنامه از این سرور پاک می‌شود. در سایت چیزی عوض نمی‌شود؛ خود رمز را هم می‌توانید در وردپرس باطل کنید.', ok: 'قطع اتصال', danger: true })) return; await act('forget'); toast('اتصال قطع شد.'); await again(); }) }, 'قطع اتصال'))),
       bad.length > 0 && el('ul', { cls: 'decide' }, bad.map(([t]) => el('li', {}, el('p', {}, t)))),
       (!info.helper || old) && el('div', { cls: 'notice', style: 'margin:.8rem 0 0' }, el('strong', {}, old ? 'نسخهٔ تازهٔ افزونهٔ کمکی را نصب کنید' : 'یک افزونهٔ کوچک لازم است'),
         el('p', {}, 'وردپرس تیتر و جدول را از متن دسته حذف می‌کند و Title و Meta را از بیرون نمی‌پذیرد. این افزونه همین دو را ممکن می‌کند. بدون آن ساختار ساخته می‌شود، ولی متن دسته‌ها منتشر نمی‌شود.'),

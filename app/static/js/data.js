@@ -1,4 +1,4 @@
-import { ago, api, busy, copy, el, field, go, num, range, table, toast } from './core.js';
+import { ago, api, busy, copy, el, field, filePicker, go, num, range, table, toast } from './core.js';
 
 const KINDS = { compare_page: 'مقایسهٔ صفحات', compare_query: 'مقایسهٔ عبارت‌ها', opportunities: 'فرصت‌ها', query_page: 'عبارت و صفحه', pages: 'صفحه‌ها', daily: 'روند روزانه', keyword: 'یک عبارت' };
 const SOURCES = { mcp: 'MCP', import: 'ورود دستی', file: 'فایل پوشه', sample: 'ساختگی' };
@@ -55,7 +55,7 @@ export async function data({ root, project, state }) {
             await copy(prompt); toast('درخواست کپی شد.');
           }) }, 'کپی درخواست آماده'), ' و اجرای آن در Claude با کانکتور MarketMetrik'),
           el('li', {}, 'چسباندن پاسخ یا انتخاب فایل JSON')),
-        text, el('input', { type: 'file', accept: '.json,.txt,.md', 'aria-label': 'فایل JSON', onchange: async (e) => { if (e.target.files[0]) text.value = await e.target.files[0].text(); } }),
+        text, filePicker('انتخاب فایل JSON', { accept: '.json,.txt,.md' }, async ([file]) => { text.value = await file.text(); }),
         el('div', {}, el('button', { cls: 'btn main', onclick: importNow }, 'ذخیره در پروژه')), imported)),
     el('section', { cls: 'panel' }, el('header', {}, el('h2', {}, 'اسنپ‌شات‌های ذخیره‌شده'), el('bdi', { cls: 'muted small ltr' }, `projects/${slug}/snapshots/`)),
       snapshots.length ? table([{ title: 'نوع', cell: (s) => KINDS[s.kind] + (s.query ? `: ${s.query}` : '') }, { title: 'بازه', cell: (s) => range(s.range) },
