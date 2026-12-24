@@ -34,6 +34,7 @@ FEW, MANY = nextstep.FEW, 30  # نمایش: کمتر از FEW برای جایگ�
 SHIFT, SHARE = 1, 0.1         # تغییر جایگاه از یک پله و از ۱۰٪ جایگاه قبلی به بالا حساب می‌شود
 LESS, MORE = 0.6, 1.7         # نسبت نمایش؛ بیرون از این بازه، میانگین جایگاه به‌تنهایی گمراه‌کننده است
 SPLIT, BOTH = 25, 1.5         # درصد نمایش صفحهٔ دوم؛ و نسبتی که یعنی گوگل هر دو صفحه را هم‌زمان نشان می‌دهد
+JUMP, STILL = 0.25, 1.15      # رشد شمار کلمه‌های صفحهٔ اول که باید در کلیک هم دیده شود، و رشدی از کلیک که هنوز «ثابت» است
 BLANK = 0.1                   # هفته‌ای که نمایشش کمتر از این سهم هفتهٔ معمول است، داده ندارد
 SIDE, TURN = 4, 0.15          # هفتهٔ دو طرف نقطهٔ چرخش، و سهمی از کلمه‌ها که جابه‌جایی‌شان گفتنی است
 SUGGEST = 12
@@ -342,7 +343,8 @@ def compare(slug: str, now: list[str], before: list[str], store: dict | None = N
         for r in rows:
             r.update(move="few", delta=None)
     count = lambda field: [sum(r[field] == i for r in rows) for i in range(len(BANDS))]
-    return {"rows": rows, "now": count("band"), "before": count("was") if known else None, "moves": {m: sum(r["move"] == m for r in rows) for m in MOVES}, "spans": {"now": now, "before": before}, "quiet": quiet, "only": only(slug, data)}
+    clicks = {when: sum(r[when]["clicks"] for r in rows) for when in ("now", "before")}
+    return {"rows": rows, "now": count("band"), "before": count("was") if known else None, "clicks": clicks if known else {**clicks, "before": None}, "moves": {m: sum(r["move"] == m for r in rows) for m in MOVES}, "spans": {"now": now, "before": before}, "quiet": quiet, "only": only(slug, data)}
 
 
 def _quiet(rows: list[dict], days: dict, before: list[str]) -> str:
@@ -357,6 +359,12 @@ def _quiet(rows: list[dict], days: dict, before: list[str]) -> str:
 
 def first_page(counts: list[int] | None) -> int | None:
     return None if counts is None else counts[0] + counts[1]
+
+
+def _flat(table: dict) -> bool:
+    """کلمه‌های صفحهٔ اول خیلی بیشتر شده‌اند ولی کلیکشان نه؛ چنین جهشی همیشه نتیجهٔ کار نیست و باید پیش از گزارش بررسی شود."""
+    now, before, clicks = first_page(table["now"]), first_page(table["before"]), table["clicks"]
+    return before is not None and now - before >= max(3, before * JUMP) and clicks["before"] >= MANY and clicks["now"] < clicks["before"] * STILL
 
 
 def _end(project: dict, data: dict) -> date:
@@ -544,7 +552,7 @@ def view(slug: str, baseline: str = "") -> dict:
     rows = [c.card(r) for r in c.table["rows"]]
     rows.sort(key=lambda r: (ORDER[r["step"]["level"]], -r["gain"], r["step"]["level"] != "bad", -max(r["now"]["impressions"], r["before"]["impressions"])))
     chart, lines = _chart(c)
-    return {"rows": [{**r, "trend": lines[r["key"]][-SPARK:]} for r in rows], "turn": _turn(chart), "bands": BANDS, "now": c.table["now"], "before": c.table["before"], "moves": c.table["moves"], "quiet": c.table["quiet"], "spans": c.table["spans"], "baseline": c.baseline, "baselines": {k: BASELINES[k] for k in c.spans}, "weeks": chart,
+    return {"rows": [{**r, "trend": lines[r["key"]][-SPARK:]} for r in rows], "turn": _turn(chart), "bands": BANDS, "now": c.table["now"], "before": c.table["before"], "moves": c.table["moves"], "clicks": c.table["clicks"], "flat": _flat(c.table), "quiet": c.table["quiet"], "spans": c.table["spans"], "baseline": c.baseline, "baselines": {k: BASELINES[k] for k in c.spans}, "weeks": chart,
             "counts": {level: sum(r["step"]["level"] == level for r in rows) for level in nextstep.LEVELS}, "today": c.today.isoformat(), "at": c.data["at"], "error": c.data["error"], "land": lands(c.data["country"]), "only": bool(c.table["only"]), "started": c.project["work_started"],
             "trackers": [{**t, "on": t["id"] not in c.store["skip"]} for t in c.store["trackers"]], "off": len(c.store["off"]), "waiting": len(c.store["words"]) - len(rows), "suggest": _suggest(c), "signal": mcp_client.configured("seosignal"),
             "gsc": c.project["gsc"], "sample": bool(c.project.get("sample")), "auto": bool(c.project["auto_fetch"])}
@@ -634,7 +642,7 @@ def digest(slug: str, now: list[str] | None = None, before: list[str] | None = N
     # جابه‌جایی کلمهٔ کم‌جست‌وجو جلوی کلمهٔ مهم نمی‌افتد
     weight = lambda r: -abs(r["delta"] or FEW) * max(r["now"]["impressions"], r["before"]["impressions"]) ** 0.5
     pick = lambda *moves: [slim(r) for r in sorted((r for r in table["rows"] if r["move"] in moves), key=weight)[:limit]]
-    return {**out, "ready": len(table["rows"]), "bands": BANDS, **{k: table[k] for k in ("now", "before", "moves", "quiet", "spans")}, "only": lands(table["only"]), "up": pick("up", "new"), "down": pick("down", "lost")}
+    return {**out, "ready": len(table["rows"]), "bands": BANDS, **{k: table[k] for k in ("now", "before", "moves", "clicks", "quiet", "spans")}, "only": lands(table["only"]), "up": pick("up", "new"), "down": pick("down", "lost")}
 
 
 def turning(slug: str) -> dict | None:
@@ -671,6 +679,6 @@ def brief(slug: str, limit: int = 15) -> dict | None:
         return None
     site = ws.load_project(slug)["site_url"]
     rows = [r for r in found["rows"] if r["step"]["level"] in ("bad", "todo")][:limit]
-    return {"total": len(found["rows"]), "on_first_page": first_page(found["now"]), "on_first_page_28_days_earlier": first_page(found["before"]), "span": found["spans"]["now"], "searches_from": lands(_data(slug)["country"], "en") or "all countries",
+    return {"total": len(found["rows"]), "on_first_page": first_page(found["now"]), "on_first_page_28_days_earlier": first_page(found["before"]), "clicks": found["clicks"]["now"], "clicks_28_days_earlier": found["clicks"]["before"], "span": found["spans"]["now"], "searches_from": lands(_data(slug)["country"], "en") or "all countries",
             "needing_work": [{"keyword": r["keyword"], "position": r["now"]["position"], "position_28_days_earlier": r["before"]["position"], "impressions": r["now"]["impressions"], "clicks_within_reach": r["gain"],
                               "ranking_page": nz.short_page(r["page"]["url"], site) if r["page"] else "", "next": r["step"]["title"], "why": followup.plain(r["step"]["why"])} for r in rows]}

@@ -33,7 +33,7 @@ _lock = threading.RLock()
 
 WORDS = {
     "fa": {"title": "گزارش سئو", "versus": "در مقایسه با", "by": "تهیه‌کننده", "summary": "خلاصه", "chart": "کلیک روزانه از گوگل", "now": "این دوره", "before": "دورهٔ قبل", "ranks": "رتبهٔ کلمه‌های هدف", "winners": "صفحه‌هایی که رشد کردند",
-           "r_first": "{n} از {all} کلمهٔ هدف در صفحهٔ اول گوگل است{old}.", "r_old": " (دورهٔ قبل {n})", "r_top": "{n} کلمهٔ پرنمایش‌تر:", "r_none": "هنوز در نتیجه‌ها دیده نمی‌شود: {n} کلمه.", "r_only": "در این بخش فقط جست‌وجوهای {land} شمرده شده و در بقیهٔ گزارش همهٔ کشورها.", "unseen": "دیده نشد", "was": "قبلاً",
+           "r_first": "{n} از {all} کلمهٔ هدف در صفحهٔ اول گوگل است{old}.", "r_old": " (دورهٔ قبل {n})", "r_clicks": "همهٔ این کلمه‌ها با هم {n} کلیک گرفتند{old}.", "r_top": "{n} کلمهٔ پرنمایش‌تر:", "r_none": "هنوز در نتیجه‌ها دیده نمی‌شود: {n} کلمه.", "r_only": "در این بخش فقط جست‌وجوهای {land} شمرده شده و در بقیهٔ گزارش همهٔ کشورها.", "unseen": "دیده نشد", "was": "قبلاً",
            "firsts": "عبارت‌هایی که به صفحهٔ اول گوگل رسیدند", "losers": "صفحه‌هایی که کلیک کمتری گرفتند", "work": "کارهای انجام‌شده", "published": "صفحه‌های تازه و نتیجهٔ آن‌ها", "live_on": "انتشار", "stage": "تا کجا رسیده", "rungs": followup.RUNGS, "results": "اثر کارهای قبلی", "next": "قدم‌های بعدی",
            "clicks": "کلیک", "impressions": "نمایش", "position": "میانگین جایگاه", "ctr": "نرخ کلیک", "page": "صفحه", "query": "عبارت", "change": "تغییر", "from": "از", "home": "صفحهٔ اصلی", "week": "کلیک هفتگی", "site": "کل سایت در همین مدت",
            "s_clicks": "سایت در این دوره {n} کلیک از جست‌وجوی گوگل گرفت؛ {change}.", "s_more": "{p} بیشتر از دورهٔ قبل", "s_less": "{p} کمتر از دورهٔ قبل", "s_same": "تقریباً برابر دورهٔ قبل", "s_new": "دورهٔ قبل کلیکی ثبت نشده بود",
@@ -42,7 +42,7 @@ WORDS = {
            "do": {"technical": "رفع مشکل فنی", "recover": "برگرداندن کلیک ازدست‌رفته", "title": "بهبود عنوان و توضیح نتیجه", "strengthen": "تقویت برای رسیدن به نتیجه‌های بالاتر", "cannibal": "رفع هم‌خوری صفحه‌ها", "content": "تکمیل محتوا", "create": "ساخت صفحه"}, "write": "محتوای صفحهٔ {name}",
            "good": "بهتر از کل سایت", "bad": "پایین‌تر از کل سایت", "info": "هم‌سو با کل سایت"},
     "de": {"title": "SEO-Bericht", "versus": "im Vergleich zu", "by": "Erstellt von", "summary": "Zusammenfassung", "chart": "Klicks pro Tag aus der Google-Suche", "now": "Dieser Zeitraum", "before": "Vorheriger Zeitraum", "ranks": "Positionen der wichtigsten Suchbegriffe", "winners": "Seiten mit mehr Klicks",
-           "r_first": "Auf Seite 1 von Google: {n} von {all} Ziel-Suchbegriffen{old}.", "r_old": " (zuvor {n})", "r_top": "Die {n} Suchbegriffe mit den meisten Impressionen:", "r_none": "Noch nicht in den Suchergebnissen: {n}.", "r_only": "Hier zählen nur Suchen aus {land}, im übrigen Bericht alle Länder.", "unseen": "nicht sichtbar", "was": "zuvor",
+           "r_first": "Auf Seite 1 von Google: {n} von {all} Ziel-Suchbegriffen{old}.", "r_old": " (zuvor {n})", "r_clicks": "Alle Ziel-Suchbegriffe zusammen brachten {n} Klicks{old}.", "r_top": "Die {n} Suchbegriffe mit den meisten Impressionen:", "r_none": "Noch nicht in den Suchergebnissen: {n}.", "r_only": "Hier zählen nur Suchen aus {land}, im übrigen Bericht alle Länder.", "unseen": "nicht sichtbar", "was": "zuvor",
            "firsts": "Suchbegriffe, die es auf Seite 1 geschafft haben", "losers": "Seiten mit weniger Klicks", "work": "Erledigte Arbeiten", "published": "Neue Seiten und ihr Stand", "live_on": "Veröffentlicht", "stage": "Stand bei Google", "rungs": ("Veröffentlicht", "Indexiert", "In den Suchergebnissen", "Seite 1", "Top 3"), "results": "Wirkung früherer Arbeiten", "next": "Nächste Schritte",
            "clicks": "Klicks", "impressions": "Impressionen", "position": "Ø Position", "ctr": "Klickrate", "page": "Seite", "query": "Suchbegriff", "change": "Veränderung", "from": "von", "home": "Startseite", "week": "Klicks pro Woche", "site": "Gesamte Website im selben Zeitraum",
            "s_clicks": "Die Website erhielt in diesem Zeitraum {n} Klicks aus der Google-Suche, {change}.", "s_more": "{p} mehr als im vorherigen Zeitraum", "s_less": "{p} weniger als im vorherigen Zeitraum", "s_same": "etwa so viele wie im vorherigen Zeitraum", "s_new": "im vorherigen Zeitraum gab es keine Klicks",
@@ -51,7 +51,7 @@ WORDS = {
            "do": {"technical": "Technisches Problem beheben", "recover": "Verlorene Klicks zurückholen", "title": "Titel und Beschreibung verbessern", "strengthen": "Für bessere Positionen ausbauen", "cannibal": "Überschneidung von Seiten auflösen", "content": "Inhalt ergänzen", "create": "Seite erstellen"}, "write": "Inhalt für die Seite {name}",
            "good": "besser als die gesamte Website", "bad": "schwächer als die gesamte Website", "info": "im Rahmen der gesamten Website"},
     "en": {"title": "SEO report", "versus": "compared with", "by": "Prepared by", "summary": "Summary", "chart": "Daily clicks from Google Search", "now": "This period", "before": "Previous period", "ranks": "Target keyword positions", "winners": "Pages that gained clicks",
-           "r_first": "On page one of Google: {n} of {all} target keywords{old}.", "r_old": " (previously {n})", "r_top": "The {n} keywords with the most impressions:", "r_none": "Not in the search results yet: {n}.", "r_only": "Only searches from {land} count here; the rest of the report covers all countries.", "unseen": "not visible", "was": "was",
+           "r_first": "On page one of Google: {n} of {all} target keywords{old}.", "r_old": " (previously {n})", "r_clicks": "All target keywords together brought {n} clicks{old}.", "r_top": "The {n} keywords with the most impressions:", "r_none": "Not in the search results yet: {n}.", "r_only": "Only searches from {land} count here; the rest of the report covers all countries.", "unseen": "not visible", "was": "was",
            "firsts": "Search terms that reached page one", "losers": "Pages that lost clicks", "work": "Work completed", "published": "New pages and how they are doing", "live_on": "Published", "stage": "Status in Google", "rungs": ("Published", "Indexed", "Appearing in results", "Page one", "Top three"), "results": "Effect of earlier work", "next": "Next steps",
            "clicks": "Clicks", "impressions": "Impressions", "position": "Average position", "ctr": "Click-through rate", "page": "Page", "query": "Search term", "change": "Change", "from": "from", "home": "Home page", "week": "Clicks per week", "site": "Whole site over the same time",
            "s_clicks": "The site received {n} clicks from Google Search in this period, {change}.", "s_more": "{p} more than in the previous period", "s_less": "{p} fewer than in the previous period", "s_same": "about the same as in the previous period", "s_new": "with none recorded in the previous period",
@@ -150,8 +150,11 @@ def targets(slug: str, data: dict) -> dict | None:
 
 
 def _first(found: dict, lang: str) -> str:
-    w, before = WORDS[lang], ranks.first_page(found["before"])
-    return w["r_first"].format(n=number(ranks.first_page(found["now"]), lang), all=number(len(found["rows"]), lang), old="" if before is None else w["r_old"].format(n=number(before, lang)))
+    return WORDS[lang]["r_first"].format(n=number(ranks.first_page(found["now"]), lang), all=number(len(found["rows"]), lang), old=_was(ranks.first_page(found["before"]), lang))
+
+
+def _was(before: int | None, lang: str) -> str:
+    return "" if before is None else WORDS[lang]["r_old"].format(n=number(before, lang))
 
 
 def _path(url: str, data: dict, lang: str) -> str:
@@ -305,7 +308,8 @@ def render(slug: str, view: str = "", lang: str = "", embed: bool = False) -> tu
         rows = [[f'<bdi>{esc(r["keyword"])}</bdi>', f'<bdi class="num{cls(r)}">{spot(r["now"])}</bdi>{old(r)}', number(r["now"]["impressions"], lang), number(r["now"]["clicks"], lang)] for r in seen[:RANK_ROWS]]
         missing = len(found["rows"]) - len(seen)
         after = [w["r_none"].format(n=number(missing, lang))] * bool(missing) + [w["r_only"].format(land=ranks.lands(found["only"], lang))] * bool(found["only"])
-        return f'<p>{_first(found, lang)}{" " + w["r_top"].format(n=number(RANK_ROWS, lang)) if len(seen) > RANK_ROWS else ""}</p>' + (table([w["query"], w["position"], w["impressions"], w["clicks"]], rows) if rows else "") + (f'<p class="after">{" ".join(after)}</p>' if after else "")
+        clicks = w["r_clicks"].format(n=number(found["clicks"]["now"], lang), old=_was(found["clicks"]["before"], lang))
+        return f'<p>{_first(found, lang)} {clicks}{" " + w["r_top"].format(n=number(RANK_ROWS, lang)) if len(seen) > RANK_ROWS else ""}</p>' + (table([w["query"], w["position"], w["impressions"], w["clicks"]], rows) if rows else "") + (f'<p class="after">{" ".join(after)}</p>' if after else "")
 
     def block(name: str, body: str, long: bool = False) -> str:
         return f'<section{" class=long" if long else ""}><h2>{w[name]}</h2>{body}</section>' if show(name) and body else ""

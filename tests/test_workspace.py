@@ -3041,6 +3041,9 @@ class Ranks(unittest.TestCase):
             page = client_report.render("sample-site", "", lang)[0]
             self.assertEqual(page.count(said), 2, lang)                                        # در خلاصه و در بخش خودش
             self.assertIn(client_report.WORDS[lang]["ranks"], page)
+            clicks = client_report.targets("sample-site", data)["clicks"]
+            self.assertIn(client_report.WORDS[lang]["r_clicks"].split("{")[0] + client_report.number(clicks["now"], lang), page)
+            self.assertIn(client_report._was(clicks["before"], lang), page)
             self.assertIn(client_report.WORDS[lang]["r_none"].format(n=client_report.number(2, lang)), page)
         found = client_report.targets("sample-site", data)
         with mock.patch.object(client_report, "targets", return_value={**found, "before": None}):  # بدون دورهٔ مقایسه حرفی از «قبلاً» نیست
@@ -3050,6 +3053,21 @@ class Ranks(unittest.TestCase):
         self.addCleanup((TMP / "projects/sample-site/report.json").unlink, True)
         client_report.save("sample-site", {"view": data["view"]["id"], "lang": "en", "hide": ["ranks"], **client_report.drafts("sample-site", data, "en")})
         self.assertEqual(client_report.render("sample-site", "", "en")[0].count("On page one of Google"), 1)
+
+    def test_a_jump_without_more_clicks_is_flagged(self):
+        names = [f"کفش مدل {n}" for n in "الف ب پ ت".split()]
+        for name in names:
+            self.show(name, (400, 33, 20, 1, 14), (32, 3, 20, 1, 6))
+        ranks.add("rk", {"items": [{"keyword": n} for n in names]})
+        self.refresh()
+        view = ranks.view("rk")
+        self.assertEqual((ranks.first_page(view["before"]), ranks.first_page(view["now"]), view["flat"]), (0, 4, True))
+        self.assertEqual(view["clicks"]["now"], sum(r["now"]["clicks"] for r in view["rows"]))
+        self.assertEqual((ranks.brief("rk")["clicks"], ranks.digest("rk", *view["spans"].values())["clicks"]), (view["clicks"]["now"], view["clicks"]))
+        table = ranks.compare("rk", *view["spans"].values())
+        self.assertFalse(ranks._flat({**table, "clicks": {"now": 200, "before": 100}}))            # کلیک هم بالا رفته است
+        self.assertFalse(ranks._flat({**table, "clicks": {"now": 5, "before": 6}}))                # کلیک کم‌تر از آن است که حرفی داشته باشد
+        self.assertFalse(ranks._flat({**table, "before": None, "clicks": {"now": 5, "before": None}}))
 
     def test_country_that_only_ranks_are_limited_to_is_said(self):
         """پایش سئو سیگنال فقط ایران است و داشبورد همهٔ کشورها؛ بدون توضیح، یک عبارت دو عدد متفاوت دارد."""
@@ -3066,7 +3084,7 @@ class Ranks(unittest.TestCase):
     def test_packs_show_ranks_only_where_they_help(self):
         title = "## رتبهٔ کلمه‌های هدف"
         month = pc.build_pack("sample-site", {"playbook": "monthly-report"})["markdown"]
-        self.assertIn("8 از 11 کلمهٔ هدف در صفحهٔ اول است (دورهٔ قبل 7).", month)
+        self.assertRegex(month, r"8 از 11 کلمهٔ هدف در صفحهٔ اول است \(دورهٔ قبل 7\)\. همهٔ کلمه‌ها با هم \d+ کلیک گرفته‌اند \(دورهٔ قبل \d+\)\.")
         self.assertIn("| خرید کفش کوهنوردی | 7.2 | 9.7 | بدتر |", month)
         word = pc.build_pack("sample-site", {"playbook": "query-drop", "query": "راهنمای خرید كفش كوهنوردی"})
         self.assertIn("### مسیر هفتگی", word["markdown"])

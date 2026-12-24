@@ -230,6 +230,7 @@ class Pack:
             return None
         first, before, turn = ranks.first_page(found["now"]), ranks.first_page(found["before"]), ranks.turning(slug)
         lead = f"{num(first)} از {num(len(found['rows']))} کلمهٔ هدف در صفحهٔ اول است" + (f" (دورهٔ قبل {num(before)})." if before is not None else "؛ دورهٔ مقایسه داده ندارد.")
+        lead += f" همهٔ کلمه‌ها با هم {num(found['clicks']['now'])} کلیک گرفته‌اند" + (f" (دورهٔ قبل {num(found['clicks']['before'])})." if before is not None else ".")
         if turn:
             lead += f" بیشترین تغییر ماندگار از هفتهٔ `{turn['date']}` شروع شده است: کلمه‌های صفحهٔ اول از حدود {num(turn['before'])} به {num(turn['after'])}؛ علتش معلوم نیست."
         return about + lead + "\n\n" + self.capped(found["rows"], lambda items: table(["کلمه", "جایگاه قبل", "جایگاه فعلی", "وضعیت", "نمایش قبل", "نمایش فعلی", "کلیک قبل", "کلیک فعلی", "صفحه"],
