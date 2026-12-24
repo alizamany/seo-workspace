@@ -199,6 +199,20 @@ def _iso(n: int) -> str:
     return (EPOCH + timedelta(days=n)).isoformat()
 
 
+# نام کشور به فارسی، آلمانی (بعد از «aus») و انگلیسی (بعد از «from»)؛ کد دیگر همان‌طور نوشته می‌شود
+LANDS = {"irn": ("ایران", "dem Iran", "Iran"), "deu": ("آلمان", "Deutschland", "Germany"), "aut": ("اتریش", "Österreich", "Austria"), "che": ("سوئیس", "der Schweiz", "Switzerland"), "usa": ("آمریکا", "den USA", "the USA"),
+         "gbr": ("بریتانیا", "Großbritannien", "the UK"), "tur": ("ترکیه", "der Türkei", "Turkey"), "are": ("امارات", "den VAE", "the UAE"), "can": ("کانادا", "Kanada", "Canada"), "afg": ("افغانستان", "Afghanistan", "Afghanistan")}
+
+
+def lands(codes: str, lang: str = "fa") -> str:
+    return {"fa": " و ", "de": " und ", "en": " and "}[lang].join(LANDS[c][("fa", "de", "en").index(lang)] if c in LANDS else c.upper() for c in codes.split(",") if c)
+
+
+def only(slug: str, data: dict | None = None) -> str:
+    """کشوری که فقط رتبه‌ها به آن محدودند. بقیهٔ بخش‌ها بدون فیلتر پروژه همهٔ کشورها را می‌شمارند، پس عدد یک عبارت در آن‌ها فرق دارد."""
+    return "" if ws.load_project(slug)["country"] else (data or _data(slug))["country"]
+
+
 def _country(project: dict, store: dict) -> str:
     """فیلتر کشور پروژه، وگرنه کشورهایی که در پایش سئو سیگنال انتخاب شده‌اند."""
     return project["country"] or ",".join(sorted({c for t in store["trackers"] if t["id"] not in store["skip"] for c in t["country"].split(",") if c}))
@@ -328,7 +342,7 @@ def compare(slug: str, now: list[str], before: list[str], store: dict | None = N
         for r in rows:
             r.update(move="few", delta=None)
     count = lambda field: [sum(r[field] == i for r in rows) for i in range(len(BANDS))]
-    return {"rows": rows, "now": count("band"), "before": count("was") if known else None, "moves": {m: sum(r["move"] == m for r in rows) for m in MOVES}, "spans": {"now": now, "before": before}, "quiet": quiet}
+    return {"rows": rows, "now": count("band"), "before": count("was") if known else None, "moves": {m: sum(r["move"] == m for r in rows) for m in MOVES}, "spans": {"now": now, "before": before}, "quiet": quiet, "only": only(slug, data)}
 
 
 def _quiet(rows: list[dict], days: dict, before: list[str]) -> str:
@@ -531,7 +545,7 @@ def view(slug: str, baseline: str = "") -> dict:
     rows.sort(key=lambda r: (ORDER[r["step"]["level"]], -r["gain"], r["step"]["level"] != "bad", -max(r["now"]["impressions"], r["before"]["impressions"])))
     chart, lines = _chart(c)
     return {"rows": [{**r, "trend": lines[r["key"]][-SPARK:]} for r in rows], "turn": _turn(chart), "bands": BANDS, "now": c.table["now"], "before": c.table["before"], "moves": c.table["moves"], "quiet": c.table["quiet"], "spans": c.table["spans"], "baseline": c.baseline, "baselines": {k: BASELINES[k] for k in c.spans}, "weeks": chart,
-            "counts": {level: sum(r["step"]["level"] == level for r in rows) for level in nextstep.LEVELS}, "today": c.today.isoformat(), "at": c.data["at"], "error": c.data["error"], "country": c.data["country"], "started": c.project["work_started"],
+            "counts": {level: sum(r["step"]["level"] == level for r in rows) for level in nextstep.LEVELS}, "today": c.today.isoformat(), "at": c.data["at"], "error": c.data["error"], "land": lands(c.data["country"]), "only": bool(c.table["only"]), "started": c.project["work_started"],
             "trackers": [{**t, "on": t["id"] not in c.store["skip"]} for t in c.store["trackers"]], "off": len(c.store["off"]), "waiting": len(c.store["words"]) - len(rows), "suggest": _suggest(c), "signal": mcp_client.configured("seosignal"),
             "gsc": c.project["gsc"], "sample": bool(c.project.get("sample")), "auto": bool(c.project["auto_fetch"])}
 
@@ -620,7 +634,7 @@ def digest(slug: str, now: list[str] | None = None, before: list[str] | None = N
     # جابه‌جایی کلمهٔ کم‌جست‌وجو جلوی کلمهٔ مهم نمی‌افتد
     weight = lambda r: -abs(r["delta"] or FEW) * max(r["now"]["impressions"], r["before"]["impressions"]) ** 0.5
     pick = lambda *moves: [slim(r) for r in sorted((r for r in table["rows"] if r["move"] in moves), key=weight)[:limit]]
-    return {**out, "ready": len(table["rows"]), "bands": BANDS, **{k: table[k] for k in ("now", "before", "moves", "quiet", "spans")}, "up": pick("up", "new"), "down": pick("down", "lost")}
+    return {**out, "ready": len(table["rows"]), "bands": BANDS, **{k: table[k] for k in ("now", "before", "moves", "quiet", "spans")}, "only": lands(table["only"]), "up": pick("up", "new"), "down": pick("down", "lost")}
 
 
 def turning(slug: str) -> dict | None:
@@ -657,6 +671,6 @@ def brief(slug: str, limit: int = 15) -> dict | None:
         return None
     site = ws.load_project(slug)["site_url"]
     rows = [r for r in found["rows"] if r["step"]["level"] in ("bad", "todo")][:limit]
-    return {"total": len(found["rows"]), "on_first_page": first_page(found["now"]), "on_first_page_28_days_earlier": first_page(found["before"]), "span": found["spans"]["now"],
+    return {"total": len(found["rows"]), "on_first_page": first_page(found["now"]), "on_first_page_28_days_earlier": first_page(found["before"]), "span": found["spans"]["now"], "searches_from": lands(_data(slug)["country"], "en") or "all countries",
             "needing_work": [{"keyword": r["keyword"], "position": r["now"]["position"], "position_28_days_earlier": r["before"]["position"], "impressions": r["now"]["impressions"], "clicks_within_reach": r["gain"],
                               "ranking_page": nz.short_page(r["page"]["url"], site) if r["page"] else "", "next": r["step"]["title"], "why": followup.plain(r["step"]["why"])} for r in rows]}

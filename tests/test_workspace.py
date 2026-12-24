@@ -3043,6 +3043,18 @@ class Ranks(unittest.TestCase):
         client_report.save("sample-site", {"view": data["view"]["id"], "lang": "en", "hide": ["ranks"], **client_report.drafts("sample-site", data, "en")})
         self.assertEqual(client_report.render("sample-site", "", "en")[0].count("On page one of Google"), 1)
 
+    def test_country_that_only_ranks_are_limited_to_is_said(self):
+        """پایش سئو سیگنال فقط ایران است و داشبورد همهٔ کشورها؛ بدون توضیح، یک عبارت دو عدد متفاوت دارد."""
+        said = lambda: ("فقط جست‌وجوهای ایران را می‌شمارد" in pc.build_pack("sample-site", {"playbook": "monthly-report"})["markdown"], ranks.digest("sample-site", *ranks.view("sample-site")["spans"].values())["only"], ranks.view("sample-site")["only"],
+                        *(client_report.WORDS[lang]["r_only"].format(land=ranks.LANDS["irn"][i]) in client_report.render("sample-site", "", lang)[0] for i, lang in enumerate(("fa", "de", "en"))))
+        self.assertEqual(said(), (True, "ایران", True, True, True, True))
+        path = TMP / "projects/sample-site/project.json"
+        old = path.read_text("utf-8")
+        self.addCleanup(path.write_text, old, "utf-8")
+        path.write_text(json.dumps({**json.loads(old), "country": "irn"}), "utf-8")               # وقتی کل پروژه همین فیلتر را دارد، حرفی از آن نیست
+        self.assertEqual(said(), (False, "", False, False, False, False))
+        self.assertEqual((ranks.lands("aut,deu", "de"), ranks.lands("deu,xyz"), ranks.lands("")), ("Österreich und Deutschland", "آلمان و XYZ", ""))
+
     def test_packs_show_ranks_only_where_they_help(self):
         title = "## رتبهٔ کلمه‌های هدف"
         month = pc.build_pack("sample-site", {"playbook": "monthly-report"})["markdown"]
