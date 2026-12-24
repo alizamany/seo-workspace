@@ -22,6 +22,7 @@ import fetch
 import mcp_client
 import normalize as nz
 import workspace as ws
+from robots import Robots
 
 RESEARCH = {"similar": "عبارت‌های مشابه", "topical": "هم‌موضوع و مرتبط", "questions": "پرسش‌ها", "starting_with": "شروع با عبارت",
             "ending_with": "پایان با عبارت", "competitor": "کلمات یک رقیب (دامنه)"}
@@ -608,11 +609,23 @@ def home_url(project: dict) -> str:
     return f"https://{_domain(project)}/" if project["site_url"].startswith("sc-domain:") else project["site_url"]
 
 
+def _said_maps(project: dict) -> list[str]:
+    """نقشه‌هایی که خود سایت در robots.txt اعلام کرده است."""
+    try:
+        body = download(project, urljoin(home_url(project), "/robots.txt"), 500_000)[0].decode("utf-8", "replace")
+    except (ws.WorkspaceError, OSError, EOFError, ValueError):
+        return []
+    return [u for u in dict.fromkeys(Robots(body).sitemaps) if _own_url(project, u)][:20]
+
+
 def sitemap_urls(project: dict, url: str = "") -> tuple[list[str], int]:
     """(آدرس صفحه‌ها، تعداد نقشه‌هایی که باز نشد)؛ چیزی ذخیره نمی‌کند."""
-    queue = [url.strip()] if url.strip() else [urljoin(home_url(project), n) for n in ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml")]
-    guessing, seen, pages, failed, last, blocked = not url.strip(), set(), [], 0, "", False
-    while queue and len(seen) < 40 and len(pages) < MAX_PAGES:
+    names = [] if url.strip() else [urljoin(home_url(project), n) for n in ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml")]
+    queue = [url.strip()] if url.strip() else _said_maps(project)
+    guessing, seen, pages, failed, last, blocked = False, set(), [], 0, "", False
+    while (queue or names and not pages) and len(seen) < 40 and len(pages) < MAX_PAGES:
+        if not queue:  # robots.txt نقشه‌ای نداشت یا هیچ‌کدام باز نشد؛ نام‌های معمول
+            queue, names, guessing, failed = names, [], True, 0
         current = queue.pop(0)
         if current in seen:
             continue

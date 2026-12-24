@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 
+import audit
 import content
 import followup
 import intake
@@ -104,6 +105,7 @@ def _status(user: dict, args: dict) -> str:
         "pages": [{"cluster": b["id"], "name": b["name"], "section": b["section"], "wave": b["wave"], "state": b["state"], "date": dates.get(b["id"], ""), **({"feedback": wishes[b["id"]]} if b["id"] in wishes else {})} for b in content.queue(slug) if b["planned"]][:200],
         "published_pages_needing_work": followup.brief(slug),
         "target_words": ranks.brief(slug),
+        "technical_audit": audit.brief(slug),
         "reportages": [{"reportage": r["id"], "keyword": r["keyword"]} for r in reportage.view(slug)["items"]],
     }, ensure_ascii=False, indent=1)
 

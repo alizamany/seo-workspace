@@ -1,4 +1,4 @@
-"""به‌روزرسانی خودکار روزانهٔ سرچ کنسول، سنجش اثر اقدام‌ها، پیگیری صفحه‌های منتشرشده، رتبهٔ کلمه‌های هدف و هشدارها.
+"""به‌روزرسانی خودکار روزانهٔ سرچ کنسول، سنجش اثر اقدام‌ها، پیگیری صفحه‌های منتشرشده، رتبهٔ کلمه‌های هدف، سر زدن به صفحه‌های مهم و هشدارها.
 
 فقط ابزارهای خواندنی صدا زده می‌شوند. سهمیهٔ سئو سیگنال هرگز خودکار مصرف نمی‌شود؛ از آن فقط فهرست کلمه‌های پایش خوانده می‌شود که سهمیه ندارد.
 """
@@ -10,6 +10,7 @@ import threading
 from datetime import date, datetime, timedelta, timezone
 
 import actions
+import audit
 import fetch
 import followup
 import mcp_client
@@ -67,6 +68,11 @@ def _note(slug: str, errors: list[str]) -> dict:
 def round_all() -> None:
     """خطای پیش‌بینی‌نشدهٔ یک پروژه نوبت بقیه را نمی‌گیرد و همان پروژه هم تا چند ساعت بعد تکرار نمی‌شود."""
     for project in ws.list_projects():
+        try:
+            if audit.watching(project):  # سرچ کنسول لازم ندارد
+                audit.watch(project["slug"])
+        except Exception as exc:  # noqa: BLE001
+            print(f"سر زدن به {project['slug']}: {exc!r}", file=sys.stderr, flush=True)
         # رتبه‌ها برای اولین بار منتظر دور روز بعد نمی‌مانند
         job = run if due(project) else ranks.refresh if ranks.waiting(project) and _status(project["slug"]).get("ok", True) else None
         if not job or not mcp_client.configured():
@@ -136,10 +142,13 @@ def _week(daily: list[dict]) -> dict | None:
     return {"current": now, "previous": before, "pct": nz.pct_change(now, before) or 0}
 
 
-def overview(projects: list[dict]) -> list[dict]:
+def overview(projects: list[dict], staff: bool = True) -> list[dict]:
+    """هشدارهای فنی برای کارفرما (نقش فقط دیدن) نمی‌آید."""
     out = []
     for project in projects:
-        slug, item = project["slug"], {"slug": project["slug"]}
+        slug = project["slug"]
+        broken = audit.alerts(slug) if staff else []
+        item = {"slug": slug, "alerts": broken}
         out.append(item)
         if not project["gsc"]:
             continue
@@ -147,7 +156,7 @@ def overview(projects: list[dict]) -> list[dict]:
         kept, found, status = actions.load(slug), actions.suggest(slug, data), _status(slug)
         fetched = [s["fetched_at"] for s in data["sources"].values()]
         top = [f for f in found if kept.get(f["id"], {}).get("status", "todo") == "todo"]
-        item.update(totals=data["totals"], daily=[r["clicks"] for r in sorted(data["daily"]["current"], key=lambda r: r["date"])], view=data["view"], week=_week(data["daily"]["current"]), alerts=alerts(data) + followup.alerts(slug) + ranks.alerts(slug), words=ranks.headline(slug),
+        item.update(totals=data["totals"], daily=[r["clicks"] for r in sorted(data["daily"]["current"], key=lambda r: r["date"])], view=data["view"], week=_week(data["daily"]["current"]), alerts=broken + alerts(data) + followup.alerts(slug) + ranks.alerts(slug), words=ranks.headline(slug),
                     fetched_at=max(fetched) if fetched else None, open=len(top), doing=sum(i["status"] == "doing" for i in kept.values()),
                     top=[{k: t[k] for k in ("url", "label", "kinds", "gain")} for t in top[:2]], auto_error=status["errors"][0] if status.get("errors") else "")
     return out

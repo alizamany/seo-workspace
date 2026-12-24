@@ -149,7 +149,9 @@ class Packs(unittest.TestCase):
     def test_every_playbook_is_fully_filled(self):
         made = reportage.create("sample-site", "/product-category/hiking-shoes/", "کفش کوهنوردی")["id"]
         self.addCleanup(reportage.remove, "sample-site", made)
-        for book in pc.load_playbooks():
+        with self.assertRaisesRegex(ws.WorkspaceError, "اول در «ممیزی فنی»"):  # بدون ممیزی داده‌ای برای این تسک نیست؛ بسته‌اش در test_audit.py سنجیده می‌شود
+            pc.build_pack("sample-site", {"playbook": "technical-audit"})
+        for book in (b for b in pc.load_playbooks() if b["id"] != "technical-audit"):
             needed = {"query": "خرید کفش کوهنوردی", "url": "https://example.com/product-category/hiking-shoes/"} | ({"cluster": kw.view("sample-site")["clusters"][0]["id"]} if "cluster" in book["required"] else {}) | ({"reportage": made} if "reportage" in book["required"] else {})
             for options in (needed, {}):
                 if book["required"] and not options:
@@ -928,11 +930,20 @@ class Keywords(unittest.TestCase):
             kw.download = original
 
     def test_sitemap_index(self):
-        files = {"https://test.com/sitemap.xml": b"<sitemapindex><loc>https://test.com/a.xml</loc></sitemapindex>",
+        # آدرسی که خود سایت در robots.txt گفته مقدم است؛ دامنهٔ دیگر خوانده نمی‌شود
+        files = {"https://test.com/robots.txt": b"User-agent: *\nSitemap: https://test.com/maps/all.xml\nSitemap: https://other.com/x.xml\n",
+                 "https://test.com/maps/all.xml": b"<sitemapindex><loc>https://test.com/a.xml</loc></sitemapindex>",
                  "https://test.com/a.xml": "<urlset><loc>https://test.com/x/?a=1&amp;b=2</loc><loc>https://test.com/p.jpg</loc><loc>https://other.com/</loc></urlset>".encode()}
-        original, kw.download = kw.download, lambda project, url: (files[url], {}, url)
+
+        def fake(project, url, limit=0):
+            if url not in files:
+                raise urllib.error.HTTPError(url, 404, "", {}, None)
+            return files[url], {}, url
+        original, kw.download = kw.download, fake
         try:
             self.assertEqual(kw.read_sitemap("test"), {"found": 2, "added": 1, "failed": 0})
+            files["https://test.com/sitemap.xml"] = files.pop("https://test.com/maps/all.xml")
+            self.assertEqual(kw.read_sitemap("test"), {"found": 2, "added": 0, "failed": 0}, "نقشهٔ اعلام‌شده نبود؛ نام‌های معمول امتحان می‌شوند")
         finally:
             kw.download = original
         self.assertEqual(kw.load("test")["pages"], ["https://test.com/x/?a=1&b=2"])

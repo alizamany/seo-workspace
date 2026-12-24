@@ -33,6 +33,12 @@ class _Page(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.stack: list[str] = []
         self.title, self.meta, self.canonical, self.lang = "", {}, "", ""
+        # فقط برای ممیزی کل سایت: همهٔ لینک‌ها با منو و فوتر، همهٔ canonicalها، نسخه‌های زبانی و نشانه‌های قالب
+        self.anchors: list[tuple[str, str, bool]] = []
+        self.canonicals: list[str] = []
+        self.alternates: list[tuple[str, str]] = []
+        self.base = self.body = self.refresh = ""
+        self.insecure, self.shell = [], False
         self.heads: list[dict] = []
         self.text: list[str] = []
         self.links: list[tuple[str, str]] = []
@@ -56,12 +62,20 @@ class _Page(HTMLParser):
             name = (a.get("name") or a.get("property") or "").lower()
             if name and name not in self.meta:
                 self.meta[name] = a.get("content", "").strip()
+            if a.get("http-equiv", "").lower() == "refresh":
+                self.refresh = self.refresh or a.get("content", "")
+        elif tag == "base":
+            self.base = self.base or a.get("href", "").strip()
+        elif tag == "body":
+            self.body = self.body or a.get("class", "")
         elif tag == "link":
             rel = a.get("rel", "").lower().split()
-            if "canonical" in rel and not self.canonical:
-                self.canonical = a.get("href", "").strip()
+            if "canonical" in rel:
+                self.canonical = self.canonical or a.get("href", "").strip()
+                self.canonicals.append(a.get("href", "").strip())
             if "alternate" in rel and a.get("hreflang"):
                 self.hreflang.append(a["hreflang"])
+                self.alternates.append((a["hreflang"], a.get("href", "").strip()))
         elif tag == "script" and "ld+json" in a.get("type", ""):
             self._json = []
         elif re.fullmatch(r"h[1-6]", tag):
@@ -71,8 +85,15 @@ class _Page(HTMLParser):
             self.no_alt += not a.get("alt", "").strip()
             if self._head is not None:
                 self._head["text"] += " " + a.get("alt", "")
-        elif tag == "a" and a.get("href") and not self._chrome():
-            self._link = [a["href"], ""]
+        elif tag == "a" and a.get("href"):
+            self._close_link()  # لینک بازمانده با شروع لینک بعدی بسته می‌شود
+            self._link = [a["href"], "", self._chrome()]
+        elif tag == "div" and a.get("id") in ("root", "app", "__next", "__nuxt", "___gatsby"):
+            self.shell = True
+        if tag == "img" and self._link is not None:
+            self._link[1] += " " + a.get("alt", "")
+        if (tag in ("img", "script", "iframe") and a.get("src", "").startswith("http://")) or (tag == "link" and "stylesheet" in a.get("rel", "").lower() and a.get("href", "").startswith("http://")):
+            self.insecure.append(a.get("src") or a.get("href"))
         if tag in BLOCKS and not self._hidden():
             self.text.append("\n")
 
@@ -87,9 +108,8 @@ class _Page(HTMLParser):
             if self._head["text"]:
                 self.heads.append(self._head)
             self._head = None
-        elif tag == "a" and self._link is not None:
-            self.links.append((self._link[0], _tidy(self._link[1])))
-            self._link = None
+        elif tag == "a":
+            self._close_link()
         # HTML واقعی تگ‌های بازمانده دارد؛ تا همان تگ برمی‌گردیم
         if tag in self.stack:
             while self.stack.pop() != tag:
@@ -112,6 +132,14 @@ class _Page(HTMLParser):
         if not self._chrome() and "head" not in self.stack:
             self.text.append(data)
         return None
+
+    def _close_link(self) -> None:
+        if self._link is not None:
+            href, label, chrome = self._link
+            self.anchors.append((href, _tidy(label), chrome))
+            if not chrome:
+                self.links.append((href, _tidy(label)))
+            self._link = None
 
     def _hidden(self) -> bool:
         return any(t in SKIP for t in self.stack)

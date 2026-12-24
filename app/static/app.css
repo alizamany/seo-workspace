@@ -274,6 +274,12 @@ main[data-width=narrow] .words .trail{display:none}
 @media(max-width:760px){.words thead,.words .extra,.words .reach{display:none}.words,.words tbody{display:block}.words tr:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.3rem .8rem;border-top:1px solid var(--line);padding:.7rem 0}.words tr:has(.inner){border-top:0}.words>tbody>tr>td{border:0;padding:0;min-width:0!important}.words .todo,.words td[colspan]{grid-column:1/-1;width:auto}.words .inner tr:not([hidden]){display:table-row}.words .inner{width:auto}.words .inner table{display:table}.words .inner thead{display:table-header-group}.words .inner tbody{display:table-row-group}}
 @media(max-width:760px){.ladder{gap:.7rem}.ladder strong{font-size:1.3rem}.ladder span{font-size:.76rem;line-height:1.5}.inner{padding:.9rem}}
 
+/* ممیزی فنی: همان جدول بازشونده؛ شدت مشکل پیش از نامش می‌آید */
+.ladder.three{grid-template-columns:repeat(auto-fit,minmax(0,1fr))}.finds .named{display:grid;grid-template-columns:5.4rem minmax(0,1fr);gap:.2rem .9rem;align-items:start}.finds .named>.tag{text-align:center;margin-top:.15rem}.finds .named .small>.tag{margin-inline-start:.5rem}
+.finds>tbody>tr>td{vertical-align:top}.finds .word{font-size:1rem}.finds .n strong{font-size:1.05rem}.finds .inner h3{margin-bottom:.25rem}.finds .inner .row{gap:.5rem 1.1rem}.finds .inner td{overflow-wrap:anywhere}
+.form .seg[aria-label="حداکثر تعداد صفحه"]{max-width:34rem;margin-bottom:.35rem}
+@media(max-width:760px){.finds .named{grid-template-columns:minmax(0,1fr)}.finds .named>.tag{justify-self:start}}
+
 /* بستهٔ زمینه: نوار ابزار ثابت، تنظیمات کنار، سند در وسط */
 .bar{position:sticky;top:0;z-index:4;display:flex;gap:1rem;align-items:center;background:var(--ground);padding:.7rem 0;margin-bottom:.8rem;border-bottom:1px solid var(--line)}
 .bar select{width:auto!important;min-width:260px;font-weight:600}.bar .end{margin-inline-start:auto}

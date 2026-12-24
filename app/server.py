@@ -30,6 +30,7 @@ import followup  # noqa: E402
 import actions  # noqa: E402
 import agent  # noqa: E402
 import answers  # noqa: E402
+import audit  # noqa: E402
 import backup  # noqa: E402
 import client_report  # noqa: E402
 import connect as connector  # noqa: E402
@@ -255,7 +256,7 @@ def answer(params, slug):
 
 @route("GET", "/api/overview", "viewer")
 def overview(_):
-    return {"projects": auto.overview(mine(ws.list_projects()))}
+    return {"projects": auto.overview(mine(ws.list_projects()), REQUEST.user["role"] != "viewer")}
 
 
 @route("GET", "/api/projects/([^/]+)/report", "viewer")
@@ -364,6 +365,45 @@ def rank_action(params, slug, action):
     return RANK_ACTIONS[action](slug, params)
 
 
+AUDIT_ACTIONS = {
+    "start": lambda s, p: audit.start(s, _count(p, "limit")),
+    "stop": lambda s, p: audit.stop(s),
+    "resume": lambda s, p: audit.resume(s, _count(p, "limit")),
+    "finish": lambda s, p: audit.finish(s),
+    "table": lambda s, p: audit.table(s, str(p.get("text") or "")),
+    "console": lambda s, p: audit.console_only(s),
+    "recheck": lambda s, p: audit.recheck(s, str(p.get("rule") or "")),
+    "mark": lambda s, p: audit.mark(s, str(p.get("rule") or ""), str(p.get("state") or ""), REQUEST.user["username"] or ""),
+    "skip": lambda s, p: audit.skip(s, str(p.get("rule") or ""), _list(p, "urls"), p.get("on") is True),
+    "watch": lambda s, p: audit.set_watch(s, p.get("on") is True),
+}
+
+
+@route("GET", "/api/projects/([^/]+)/audit")
+def audit_view(_, slug):
+    return audit.view(slug)
+
+
+@route("GET", "/api/projects/([^/]+)/audit/progress")
+def audit_progress(_, slug):
+    return audit.progress(slug)
+
+
+@route("GET", "/api/projects/([^/]+)/audit/finding")
+def audit_finding(params, slug):
+    return audit.detail(slug, str(params.get("rule") or ""))
+
+
+@route("GET", "/api/projects/([^/]+)/audit/excel")
+def audit_excel(_, slug):
+    return File(audit.excel(slug), XLSX, f"{slug}-technical-audit-{date.today().isoformat()}.xlsx")
+
+
+@route("POST", f"/api/projects/([^/]+)/audit/({'|'.join(AUDIT_ACTIONS)})")
+def audit_action(params, slug, action):
+    return AUDIT_ACTIONS[action](slug, params)
+
+
 @route("GET", "/api/projects/([^/]+)/review", "viewer")
 def review_pages(_, slug):
     return review.view(slug)
@@ -393,6 +433,13 @@ def _list(params: dict, name: str) -> list:
     if not isinstance(params.get(name), list):
         raise ws.WorkspaceError("فهرستی فرستاده نشده است.")
     return params[name]
+
+
+def _count(params: dict, name: str) -> int:
+    value = params.get(name) or 0
+    if not isinstance(value, int):
+        raise ws.WorkspaceError("تعداد باید عدد باشد.")
+    return value
 
 
 def own_tracker(slug: str, project_id: str) -> bool:

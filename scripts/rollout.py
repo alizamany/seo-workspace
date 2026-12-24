@@ -13,7 +13,6 @@ import threading
 import urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from html import unescape
-from urllib import robotparser
 from urllib.parse import urljoin, urlsplit
 
 import clusters
@@ -23,6 +22,7 @@ import onpage
 import structure
 import wordpress as wp
 import workspace as ws
+from robots import Robots
 
 PLATFORMS = {"woocommerce": "وردپرس با ووکامرس", "wordpress": "وردپرس بدون فروشگاه", "custom": "سایت اختصاصی یا سیستم دیگر", "none": "هنوز سایتی نیست"}
 WORDPRESS = ("woocommerce", "wordpress")
@@ -246,9 +246,7 @@ def _robots(project: dict) -> str:
 
 
 def _allowed(robots: str, url: str) -> bool:
-    rules = robotparser.RobotFileParser()
-    rules.parse(robots.splitlines())
-    return rules.can_fetch("Googlebot", url)
+    return not Robots(robots).closes(url)
 
 
 def _map(project: dict) -> list[str]:

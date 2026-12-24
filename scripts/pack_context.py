@@ -14,6 +14,7 @@ import sys
 from datetime import datetime
 
 import answers
+import audit
 import content
 import followup
 import keywords as kw
@@ -30,6 +31,7 @@ import workspace as ws
 SECTIONS = {
     "summary": "خلاصهٔ عددی",
     "ranks": "رتبهٔ کلمه‌های هدف",
+    "audit": "ممیزی فنی سایت",
     "losing_pages": "صفحه‌های رو به افت",
     "zero_click": "بیشترین نمایش بدون کلیک",
     "losing_page_queries": "عبارت‌های صفحه‌های رو به افت",
@@ -151,6 +153,8 @@ class Pack:
             self.book = next((b for b in load_playbooks() if b["id"] == options["playbook"]), None)
             if not self.book:
                 raise ws.WorkspaceError("این پلی‌بوک پیدا نشد.")
+            if self.book["id"] == "technical-audit" and not audit.ready(slug):
+                raise ws.WorkspaceError("این تسک از نتیجهٔ ممیزی ساخته می‌شود. اول در «ممیزی فنی» سایت را بررسی کنید.")
             names = {"query": "عبارت", "url": "آدرس صفحه", "cluster": "انتخاب یک خوشه از کیورد مپ", "reportage": "یک رپورتاژ از بخش رپورتاژ"}
             for field in self.book["required"]:
                 if not getattr(self, "item" if field == "reportage" else field):
@@ -160,7 +164,7 @@ class Pack:
         wanted = options.get("sections") or (self.book["sections"] if self.book else DEFAULT_SECTIONS)
         # بخش وابسته به ورودی، بدون آن ورودی معنایی ندارد
         aimed = ranks.load(slug)["words"]
-        needs = {"ranks": nz.query_key(self.query) in aimed if self.query else bool(aimed), "keyword": self.query, "page_queries": self.url, "page_report": self.url, "page_content": self.url, "cluster_brief": self.cluster, "page_brief": self.brief, "link_targets": self.cluster, "reportage": self.item, "attributes": bool(self.setup["attributes"]), "published": bool(followup.tracked(slug)), "site_structure": structure.started(structure.load(slug))}
+        needs = {"ranks": nz.query_key(self.query) in aimed if self.query else bool(aimed), "keyword": self.query, "page_queries": self.url, "page_report": self.url, "page_content": self.url, "cluster_brief": self.cluster, "page_brief": self.brief, "link_targets": self.cluster, "reportage": self.item, "attributes": bool(self.setup["attributes"]), "published": bool(followup.tracked(slug)), "audit": audit.ready(slug), "site_structure": structure.started(structure.load(slug))}
         self.sections = [s for s in SECTIONS if s in wanted and needs.get(s, True) and (self.project["gsc"] or s not in GSC_ONLY)]
         self.report = None
         self.scoped = bool(self.book and self.book["id"] == "page-review")
@@ -241,6 +245,9 @@ class Pack:
         return about + lead + "\n\n" + self.capped(found["rows"], lambda items: table(["کلمه", "جایگاه قبل", "جایگاه فعلی", "وضعیت", "نمایش قبل", "نمایش فعلی", "کلیک قبل", "کلیک فعلی", "صفحه"],
                      [[r["keyword"], num(r["before"]["position"]), num(r["now"]["position"]), ranks.MOVES[r["move"]], num(r["before"]["impressions"]), num(r["now"]["impressions"]), num(r["before"]["clicks"]), num(r["now"]["clicks"]),
                        self.page(r["page"]) if r["page"] else "-"] for r in items]), 60)
+
+    def audit(self):
+        return audit.markdown(self.project["slug"])
 
     def _path_of(self, slug: str) -> str:
         """هفته‌به‌هفتهٔ یک کلمهٔ هدف، صفحه‌هایش و کارهای ثبت‌شده؛ برای پیدا کردن شروع افت."""

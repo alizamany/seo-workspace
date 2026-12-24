@@ -154,6 +154,7 @@ def _site_state(built: dict) -> str:
 
 def workflow(slug: str) -> dict:
     """مرحله‌های مسیر پروژه، از روی چیزی که واقعاً ذخیره شده است."""
+    import audit
     import content  # content خودش از briefs همین فایل استفاده می‌کند
     import followup
     import rollout
@@ -198,7 +199,7 @@ def workflow(slug: str) -> dict:
     said = "، ".join(f"{have[k]} {t}" for k, t in (("review", "منتظر تأیید"), ("ready", "آمادهٔ سایت"), ("draft", "پیش‌نویس"), ("scheduled", "زمان‌بندی‌شده"), ("live", "منتشرشده")) if have[k])
     produce = step("content", "محتوا و انتشار", "تولید محتوا و انتشار", "برای هر بریف متن و تصویر بسازید، بخوانید و تأیید کنید؛ بعد با هم در سایت بگذارید.", "content",
                    pages_total and live == pages_total, written or live, "بانک کلمات هنوز خالی است" if not items else f"{pages_total} صفحه: {said}" if said else f"{have['text']} بریف آمادهٔ نوشتن است" if have["text"] else "هنوز متنی نوشته نشده", needs=words)
-    watch = followup.summary(slug)
+    watch, checked = followup.summary(slug), audit.headline(slug)
     follow = step("follow", "پیگیری", "پیگیری بعد از انتشار", "هر صفحهٔ منتشرشده تا رسیدن به نتیجه زیر نظر می‌ماند: ایندکس، نمایش و جایگاه. کار بعدی هر صفحه را انجام دهید.", "follow",
                   watch["pages"] and not watch["act"], watch["pages"], watch["text"])
     if project["mode"] == "new":
@@ -227,6 +228,7 @@ def workflow(slug: str) -> dict:
             context,
             step("gsc", "سرچ کنسول", "وضعیت کل سایت در سرچ کنسول", "دادهٔ سرچ کنسول را بگیرید تا افت‌ها و فرصت‌های سایت معلوم شود.", "data" if project["gsc"] else "launch", snaps, False,
                  f"{len(snaps)} اسنپ‌شات" if snaps else "هنوز داده‌ای نیست"),
+            step("audit", "ممیزی فنی", "ممیزی فنی سایت", "سایت مثل گوگل خوانده می‌شود تا مشکل‌هایی که جلوی ایندکس و رتبه را می‌گیرند پیدا شوند. اول بحرانی‌ها را رفع کنید.", "audit", checked["done"], checked["started"], checked["text"]),
             step("review", "صفحه‌ها", "بررسی صفحه‌های مشکل‌دار", "صفحه‌های مشکل‌دار را اضافه و بررسی کنید: روند، عبارت‌ها و وضعیت ایندکس.", "review", pages and reviewed == len(pages), reviewed,
                  f"{reviewed} از {len(pages)} صفحه بررسی شده" if pages else "صفحه‌ای انتخاب نشده"),
             step("pages", "فهرست صفحه‌ها", "فهرست صفحه‌های سایت", "آدرس صفحه‌های موجود را بگیرید تا برای صفحه‌ای که هست، صفحهٔ تکراری پیشنهاد نشود.", "map", store["pages"], False,

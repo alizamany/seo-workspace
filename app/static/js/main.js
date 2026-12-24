@@ -2,6 +2,7 @@ import { api, app, badge, el, go, host, link as address, logo, num, popup } from
 import { icon } from './icons.js';
 import { account, firstSetup, join, signIn, users } from './account.js';
 import { actions } from './actions.js';
+import { audit } from './audit.js';
 import { consent } from './connect.js';
 import { dashboard } from './dashboard.js';
 import { data } from './data.js';
@@ -30,7 +31,7 @@ import { ranks } from './ranks.js';
 
 // عضو سوم می‌گوید تب برای کدام پروژه نشان داده شود
 const gsc = (p) => p.gsc;
-const TABS = { start: ['شروع پروژه', start], intake: ['پرسش‌ها', intake, () => false], dashboard: ['داشبورد', dashboard, gsc], ranks: ['رتبه‌ها', ranks, gsc, 'کلمه‌های هدف در گوگل کجا هستند، چه عوض شده و کار بعدی هرکدام چیست.'], actions: ['اقدام‌ها', actions, gsc], review: ['بررسی صفحه‌ها', review, gsc], links: ['لینک داخلی', links, gsc], report: ['گزارش کارفرما', report, gsc], keywords: ['کلمات کلیدی', keywords], map: ['کیورد مپ', map], structure: ['ساختار سایت', structure, (p) => p.mode === 'new'], site: ['ساخت در سایت', site, (p) => p.mode === 'new'], briefs: ['تقویم و بریف‌ها', briefs], content: ['محتوا و انتشار', content], launch: ['راه‌اندازی', launch, () => false], follow: ['پیگیری', follow, () => true, 'هر صفحهٔ منتشرشده تا رسیدن به نتیجه زیر نظر می‌ماند و کار بعدی‌اش اینجاست.'], reportage: ['رپورتاژ', reportage], playbooks: ['پلی‌بوک‌ها', playbooks], pack: ['بستهٔ زمینه', pack], docs: ['زمینه و قوانین', docs], data: ['داده‌ها', data, gsc] };
+const TABS = { start: ['شروع پروژه', start], intake: ['پرسش‌ها', intake, () => false], dashboard: ['داشبورد', dashboard, gsc], ranks: ['رتبه‌ها', ranks, gsc, 'کلمه‌های هدف در گوگل کجا هستند، چه عوض شده و کار بعدی هرکدام چیست.'], actions: ['اقدام‌ها', actions, gsc], review: ['بررسی صفحه‌ها', review, gsc], audit: ['ممیزی فنی', audit, null, 'مشکل‌های فنی که جلوی دیده شدن صفحه‌های باارزش را می‌گیرند، به ترتیب اهمیت و با راه‌حل هرکدام.'], links: ['لینک داخلی', links, gsc], report: ['گزارش کارفرما', report, gsc], keywords: ['کلمات کلیدی', keywords], map: ['کیورد مپ', map], structure: ['ساختار سایت', structure, (p) => p.mode === 'new'], site: ['ساخت در سایت', site, (p) => p.mode === 'new'], briefs: ['تقویم و بریف‌ها', briefs], content: ['محتوا و انتشار', content], launch: ['راه‌اندازی', launch, () => false], follow: ['پیگیری', follow, () => true, 'هر صفحهٔ منتشرشده تا رسیدن به نتیجه زیر نظر می‌ماند و کار بعدی‌اش اینجاست.'], reportage: ['رپورتاژ', reportage], playbooks: ['پلی‌بوک‌ها', playbooks], pack: ['بستهٔ زمینه', pack], docs: ['زمینه و قوانین', docs], data: ['داده‌ها', data, gsc] };
 // نقش «فقط دیدن» همین شش بخش را دارد؛ سرور هم جداگانه همین را اجرا می‌کند
 const VIEWER = ['dashboard', 'ranks', 'actions', 'review', 'report', 'follow'];
 const PAGES = { home: [overview, 'viewer'], new: [newProject, 'admin'], connections: [connections, 'editor'], connect: [consent, 'viewer'], users: [users, 'admin'], backup: [backup, 'admin'], account: [account, 'viewer'] };
@@ -57,7 +58,7 @@ const parse = () => {
 };
 
 // بخش‌های پروژه به ترتیب کار؛ در پروژهٔ از صفر، تحلیل بعد از محتوا می‌آید چون هنوز داده‌ای ندارد
-const GROUPS = { analyse: ['تحلیل', 'dashboard', 'ranks', 'actions', 'review', 'links', 'report'], words: ['کلمات و ساختار', 'keywords', 'map', 'structure', 'site'], text: ['محتوا', 'briefs', 'content', 'launch', 'follow', 'reportage'], tools: ['ابزارها', 'playbooks', 'pack', 'docs', 'data'] };
+const GROUPS = { analyse: ['تحلیل', 'dashboard', 'ranks', 'actions', 'review', 'audit', 'links', 'report'], words: ['کلمات و ساختار', 'keywords', 'map', 'structure', 'site'], text: ['محتوا', 'briefs', 'content', 'launch', 'follow', 'reportage'], tools: ['ابزارها', 'playbooks', 'pack', 'docs', 'data'] };
 const groups = (project) => [['', 'start', 'intake'], ...(project.mode === 'new' ? ['words', 'text', 'analyse', 'tools'] : ['analyse', 'words', 'text', 'tools']).map((key) => GROUPS[key])];
 const item = (href, name, title, current, more) => el('a', { cls: 'item', href, 'aria-current': current ? 'page' : null }, icon(name), el('span', {}, title), more);
 const group = (title, ...items) => { const list = items.flat().filter(Boolean); return list.length > 0 && el('div', { cls: 'group' }, title && el('h2', {}, title), list); };
