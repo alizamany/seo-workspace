@@ -346,7 +346,9 @@ def view(slug: str, chosen: str = "", lang: str = "") -> dict:
     if not data["view"] or not data["totals"]:
         return {"empty": True}
     page, more = render(slug, chosen, lang)
-    return {"empty": False, "html": page, "view": data["view"], "views": data["views"], "lang": more["lang"], "languages": ws.LANGUAGES, "by": more["saved"]["by"], "hide": more["saved"]["hide"], "texts": more["texts"], "ready": more["ready"],
+    found = targets(slug, data)
+    doubt = found and ranks._flat(found) and {"way": ranks._flat(found), "first": [ranks.first_page(found["before"]), ranks.first_page(found["now"])], "clicks": [found["clicks"]["before"], found["clicks"]["now"]]}
+    return {"empty": False, "doubt": doubt or None, "html": page, "view": data["view"], "views": data["views"], "lang": more["lang"], "languages": ws.LANGUAGES, "by": more["saved"]["by"], "hide": more["saved"]["hide"], "texts": more["texts"], "ready": more["ready"],
             "parts": {p: WORDS["fa"][p] for p in PARTS}}
 
 

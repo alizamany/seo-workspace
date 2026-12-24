@@ -18,6 +18,11 @@ const changed = (r) => ({
   up: () => el('span', { cls: 'up' }, `${num(r.delta)} بهتر`), down: () => el('span', { cls: 'down' }, `${num(-r.delta)} بدتر`), new: () => el('span', { cls: 'up' }, 'تازه دیده شد'), lost: () => el('span', { cls: 'down' }, 'از نتیجه‌ها رفت'),
   less: () => 'نمایش کمتر', more: () => 'نمایش بیشتر', same: () => 'ثابت', few: () => 'دادهٔ کم',
 })[r.move]();
+/** شمار صفحهٔ اول با کلیک نمی‌خواند. turn تغییری است که بین دو دوره افتاده و مقایسه‌شان را بی‌معنا می‌کند. */
+const doubt = (way, turn = null) => (turn ? `این دو دوره را با شمار صفحهٔ اول مقایسه نکنید: تغییر ${day(turn.day || turn.date)} بینشان است و ${turn.reading === 'google' ? 'احتمالاً از شمارش گوگل است' : 'شاید از شمارش گوگل باشد'}، نه از رتبهٔ سایت. کلیک معیار مطمئن‌تری است.`
+  : `کلمه‌های صفحهٔ اول خیلی ${way === 'up' ? 'بیشتر' : 'کمتر'} شده‌اند، ولی کلیکشان به این اندازه ${way === 'up' ? 'بیشتر' : 'کمتر'} نشده است. شاید فقط شمارش گوگل عوض شده باشد، نه رتبه؛ کلیک معیار مطمئن‌تری است.`);
+const fewer = ({ words, clicks: [before, now], demand }, year = false) => `نمایش ${num(words)} کلمه بیش از ۴۰٪ کم شده، ولی جایگاهشان نیفتاده است. ${demand === false ? `کلیکشان هم به این اندازه کم نشده (${num(before)} به ${num(now)})؛ پس شاید گوگل نمایش‌های پایین نتیجه‌ها را کمتر شمرده باشد، نه اینکه جست‌وجوی این کلمه‌ها کم شده باشد.`
+  : `${demand ? `کلیکشان هم از ${num(before)} به ${num(now)} رسیده؛ ` : ''}علت معمولاً ${year ? 'تقاضای کمتر' : 'فصل یا تقاضا'}ست، نه رتبه.`}`;
 const told = (text) => digits(text).replace(/\{(\d{4}-\d\d-\d\d)\}/g, (_, date) => day(date));
 
 export async function ranks(place, problems = []) {
@@ -105,9 +110,10 @@ export async function ranks(place, problems = []) {
 
   // ---------- جزئیات یک کلمه ----------
   const detail = (r, d) => {
+    const marks = [...d.marks, ...d.turns.map((t) => ({ date: t.day, text: `کلمه‌های زیادی یک‌باره با هم ${t.change < 0 ? 'پایین' : 'بالا'} رفتند` }))].sort((a, b) => a.date.localeCompare(b.date));
     const extra = el('div'), plot = el('div', { cls: 'plot' }), METRICS = [['position', 'جایگاه'], ['impressions', 'نمایش'], ['clicks', 'کلیک']];
     const pick = el('div', { cls: 'seg', role: 'group', 'aria-label': 'سنجهٔ نمودار' }, METRICS.map(([key, title]) => el('button', { type: 'button', 'data-key': key, onclick: () => draw(key) }, title)));
-    const draw = (key) => { for (const b of pick.children) b.setAttribute('aria-pressed', String(b.dataset.key === key)); plot.replaceChildren(climb(d.weeks, key, d.marks)); };
+    const draw = (key) => { for (const b of pick.children) b.setAttribute('aria-pressed', String(b.dataset.key === key)); plot.replaceChildren(climb(d.weeks, key, marks)); };
     if (d.weeks.length > 1) draw('position');
     const pct = (p) => (p?.impressions ? `${num(p.share)}٪` : '–'), two = (now, before) => el('span', {}, el('strong', {}, now), was(before));
     const pages = d.found.length > 0 && el('section', {}, el('h3', {}, 'صفحه‌هایی که برای این کلمه دیده می‌شوند'), el('p', { cls: 'muted small' }, '۲۸ روز اخیر، از ۲۸ روز پیش از آن.'), table([{ title: 'صفحه', cell: (p) => el('span', {}, pageLink(p.url, p.label), d.target && p.url === d.target && [' ', el('span', { cls: 'tag' }, 'هدف')]) }, { title: 'سهم نمایش', n: 1, cell: (p) => two(pct(p), pct(p.before)) }, { title: 'جایگاه', n: 1, cell: (p) => two(spot(p), p.before ? spot(p.before) : '–') }, { title: 'کلیک', n: 1, cell: (p) => two(num(p.clicks), num(p.before?.clicks || 0)) }], d.found));
@@ -115,7 +121,7 @@ export async function ranks(place, problems = []) {
       ['از کجا آمد', [r.from.length && 'سئو سیگنال', r.hand && 'افزودهٔ خودتان'].filter(Boolean).join(' و ')]].filter(Boolean);
     const page = el('input', { dir: 'ltr', value: d.own, placeholder: '/product-category/example/' });
     return [el('div', { cls: 'todo-next' }, el('p', {}, told(r.step.why), r.step.until && el('span', { cls: 'muted' }, ` بررسی بعدی ${day(r.step.until)}.`)), el('div', { cls: 'row' }, buttons(r, extra)), extra),
-      d.weeks.length > 1 && el('section', {}, el('header', { cls: 'row spread' }, el('h3', {}, 'مسیر هفته‌به‌هفته'), pick), plot, d.marks.length > 0 && el('p', { cls: 'marked small muted' }, el('i', { 'aria-hidden': 'true' }), d.marks.map((m) => `${day(m.date)}: ${m.text}`).join('، ')),
+      d.weeks.length > 1 && el('section', {}, el('header', { cls: 'row spread' }, el('h3', {}, 'مسیر هفته‌به‌هفته'), pick), plot, marks.length > 0 && el('p', { cls: 'marked small muted' }, el('i', { 'aria-hidden': 'true' }), marks.map((m) => `${day(m.date)}: ${m.text}`).join('، ')),
         el('details', { cls: 'small' }, el('summary', {}, 'عددهای هر هفته'), table([{ title: 'هفته از', cell: (w) => day(w.date) }, { title: 'جایگاه', n: 1, cell: spot }, { title: 'نمایش', n: 1, cell: (w) => num(w.impressions) }, { title: 'کلیک', n: 1, cell: (w) => num(w.clicks) }, { title: 'CTR', n: 1, cell: (w) => (w.impressions ? `${num(w.ctr)}٪` : '–') }], [...d.weeks].reverse()))),
       el('div', { cls: 'two' }, pages || el('p', { cls: 'muted' }, 'در دو ماه اخیر صفحه‌ای برای این کلمه دیده نشده است.'), el('section', {}, el('h3', {}, 'دربارهٔ این کلمه'), el('dl', { cls: 'facts' }, facts.map(([name, value]) => el('div', {}, el('dt', {}, name), el('dd', {}, value)))))),
       live && el('div', { cls: 'tune' }, el('div', { cls: 'row inline' }, field('صفحه‌ای که باید رتبه بگیرد', page), el('button', { cls: 'btn', onclick: busy(async () => { await act('change', { id: r.key, page: page.value }); toast('ذخیره شد.'); await again(); }) }, 'ذخیره')),
@@ -147,13 +153,20 @@ export async function ranks(place, problems = []) {
   const select = el('select', { 'aria-label': 'مقایسه با', onchange: (e) => compare(e.target.value) }, Object.entries(data.baselines).map(([key, title]) => el('option', { value: key, selected: key === data.baseline }, `مقایسه با ${title}`)));
   const ladder = el('ol', { cls: 'ladder', 'aria-label': 'پراکندگی کلمه‌ها در نتیجه‌های گوگل' }, data.bands.map((title, i) => el('li', {}, el('strong', {}, num(data.now[i])), el('i', { style: `--n:${data.now[i] / all}` }), el('span', {}, title), known && el('small', { cls: 'muted' }, `قبلاً ${num(data.before[i])}`))));
   const legend = data.bands.slice(0, 3).map((title, i) => el('span', { cls: 'key tint' }, el('i', { style: `background:${BANDS[i]}` }), title));
-  const { turn } = data;
-  const chart = data.weeks.length > 3 && el('div', { style: 'margin-top:1.4rem' }, el('header', { cls: 'row spread' }, el('h3', {}, 'هفته به هفته، چند کلمه بالا بوده'), el('div', { cls: 'legend small' }, legend)), el('div', { cls: 'plot' }, stacks(data.weeks, data.bands, turn)),
-    turn && el('p', { cls: 'small few' }, `بیشترین تغییر از هفتهٔ ${day(turn.date)} شروع شده است (خط‌چین): کلمه‌های صفحهٔ اول از حدود ${num(turn.before)} به حدود ${num(turn.after)} رسیدند. ببینید آن روزها در سایت چه عوض شده و `, el('a', { href: 'https://status.search.google.com/', target: '_blank', rel: 'noreferrer' }, 'گوگل چه به‌روزرسانی‌ای داشته است'), '.'),
-    el('details', { cls: 'small', style: 'margin-top:.6rem' }, el('summary', {}, 'عددهای هر هفته'), table([{ title: 'هفته از', cell: (w) => day(w.date) }, ...data.bands.slice(0, 4).map((title, i) => ({ title, n: 1, cell: (w) => (w.blank ? 'بدون داده' : num(w.counts[i])) }))], [...data.weeks].reverse())));
-  const less = known && data.moves.less >= 3 && el('p', { cls: 'small few' }, `نمایش ${num(data.moves.less)} کلمه بیش از ۴۰٪ کم شده، ولی جایگاهشان نیفتاده است. علت معمولاً فصل یا تقاضاست، نه رتبه. `, data.baselines.year && data.baseline !== 'year' && el('button', { cls: 'link', onclick: () => compare('year') }, 'مقایسه با سال قبل'));
-
-  const flat = data.flat && el('p', { cls: 'small few' }, 'کلمه‌های صفحهٔ اول خیلی بیشتر شده‌اند، ولی کلیکشان بالا نرفته است. پیش از گزارش به کارفرما ببینید این جهش از کار شماست یا از تغییری در نتیجه‌های گوگل.');
+  // تغییر یک‌باره‌ای که همان روز در سایت‌های دیگر هم رخ داده، یا کلیک را عوض نکرده، معمولاً از گوگل است نه از سایت
+  const READING = { google: (t) => ` همان روز در ${t.same.join(' و ')} هم همین تغییر هست؛ پس احتمالاً از شمارش یا نتیجه‌های گوگل است، نه از کار روی این سایت.`,
+    count: () => ' کلیک به این اندازه عوض نشده است؛ پس شاید فقط شمارش گوگل عوض شده باشد، نه رتبه.',
+    check: () => [' ببینید آن روزها در سایت چه عوض شده و ', el('a', { href: 'https://status.search.google.com/', target: '_blank', rel: 'noreferrer' }, 'گوگل چه به‌روزرسانی‌ای داشته است'), '.'] };
+  const { turns } = data, unsure = turns.filter((t) => t.reading !== 'check'), between = unsure.filter((t) => (t.day || t.date) > data.spans.before[0] && (t.day || t.date) <= data.spans.now[1]);
+  const lasting = turns.length > 0 && el('div', { cls: 'small few' }, el('strong', {}, turns.length > 1 ? 'تغییرهای ماندگار (خط‌چین‌ها)' : 'بزرگ‌ترین تغییر ماندگار (خط‌چین)'), el('ul', { cls: 'turns' }, turns.map((t) => el('li', {},
+    `${t.day ? `${day(t.day)}، یک‌باره` : `از هفتهٔ ${day(t.date)}، کم‌کم`}: کلمه‌های صفحهٔ اول از حدود ${num(t.before)} به حدود ${num(t.after)}؛ کلیک هفتگی از ${num(t.clicks[0])} به ${num(t.clicks[1])}.`, READING[t.reading](t)))),
+    edit && unsure.length > 0 && el('p', {}, `تغییر ${unsure.map((t) => day(t.day || t.date)).join(' و ')} را در گزارش کارفرما افت یا رشد ننویسید.`));
+  const chart = data.weeks.length > 3 && el('div', { style: 'margin-top:1.4rem' }, el('header', { cls: 'row spread' }, el('h3', {}, 'هفته به هفته، چند کلمه بالا بوده'), el('div', { cls: 'legend small' }, legend)), el('div', { cls: 'plot' }, stacks(data.weeks, data.bands, turns)), lasting,
+    el('details', { cls: 'small', style: 'margin-top:.6rem' }, el('summary', {}, 'عددهای هر هفته'), table([{ title: 'هفته از', cell: (w) => day(w.date) }, ...data.bands.slice(0, 4).map((title, i) => ({ title, n: 1, cell: (w) => (w.blank ? 'بدون داده' : num(w.counts[i])) })), { title: 'کلیک', n: 1, cell: (w) => num(w.clicks) }], [...data.weeks].reverse())));
+  const less = known && data.fewer && el('p', { cls: 'small few' }, fewer(data.fewer, data.baseline === 'year'), data.fewer.demand !== false && data.baselines.year && data.baseline !== 'year' && [' ', el('button', { cls: 'link', onclick: () => compare('year') }, 'مقایسه با سال قبل')]);
+  // دو تغییر در جهت عکس هم، بین دو دوره، همدیگر را خنثی می‌کنند
+  const crossed = known && between.length === 1 ? between[0] : null, unclear = Boolean(crossed || data.flat);
+  const flat = unclear && el('p', { cls: 'few', style: 'margin:0 0 1rem' }, doubt(data.flat, crossed));
 
   // ---------- جدول ----------
   const shown = FILTERS.map(([key, title, fits]) => [key, title, data.rows.filter(fits)]).filter(([key, , rows]) => key === 'all' || rows.length && rows.length < all), asked = !place.landed && data.rows.find((r) => [r.key, r.keyword].includes(params.word));
@@ -182,9 +195,9 @@ export async function ranks(place, problems = []) {
     ['volume', (r) => r.volume], ['next_step', (r) => r.step.title], ['why', (r) => r.step.why.replace(/[{}\u2066\u2069]/g, '')], ['clicks_within_reach', (r) => r.gain]].map(([title, raw]) => ({ title, raw }));
   const source = `جایگاه، میانگین بالاترین نتیجهٔ سایت در سرچ کنسول است${data.land ? `، فقط جست‌وجوهای ${data.land}` : ''}، همهٔ دستگاه‌ها، نه جست‌وجوی زنده.${data.only ? ' داشبورد همهٔ کشورها را می‌شمارد، برای همین عدد یک عبارت آنجا کمی فرق دارد.' : ''}${data.trackers.length ? ' سئو سیگنال همهٔ صفحه‌های سایت را با هم میانگین می‌گیرد، برای همین عددش کمی بدتر است.' : ''}`;
   root.replaceChildren(...[...notices, work, data.waiting > 0 && live && el('div', { cls: 'notice' }, `${num(data.waiting)} کلمه هنوز عدد ندارد. `, el('button', { cls: 'link', onclick: busy(() => refresh()) }, 'گرفتن رتبه‌ها')),
-    el('section', { cls: 'panel' }, el('header', {}, el('div', {}, el('h2', {}, `${num(first(data.now))} از ${num(all)} کلمهٔ هدف در صفحهٔ اول است`), el('p', {}, known ? (first(data.now) === first(data.before) ? `${ago28} هم همین تعداد بود.` : [`${ago28} `, el('strong', { cls: first(data.now) < first(data.before) ? 'down' : 'up' }, num(first(data.before))), ' کلمه بود.']) : 'برای این بازه دورهٔ مقایسه نیست.', ` همهٔ کلمه‌ها با هم ${num(data.clicks.now)} کلیک گرفته‌اند`, known ? `؛ قبلاً ${num(data.clicks.before)}.` : '.'), el('p', { cls: 'muted small' }, `${range(data.spans.now)}${known ? ` در برابر ${range(data.spans.before)}` : ''}`)),
+    el('section', { cls: 'panel' }, el('header', {}, el('div', {}, el('h2', {}, `${num(first(data.now))} از ${num(all)} کلمهٔ هدف در صفحهٔ اول است`), el('p', {}, known ? (first(data.now) === first(data.before) ? `${ago28} هم همین تعداد بود.` : [`${ago28} `, el('strong', { cls: unclear ? null : first(data.now) < first(data.before) ? 'down' : 'up' }, num(first(data.before))), ' کلمه بود.']) : 'برای این بازه دورهٔ مقایسه نیست.', ` همهٔ کلمه‌ها با هم ${num(data.clicks.now)} کلیک گرفته‌اند`, known ? `؛ قبلاً ${num(data.clicks.before)}.` : '.'), el('p', { cls: 'muted small' }, `${range(data.spans.now)}${known ? ` در برابر ${range(data.spans.before)}` : ''}`)),
       el('div', { cls: 'row inline' }, select, live && el('button', { cls: 'btn', onclick: busy(async () => { if (await refresh()) toast('رتبه‌ها تازه شد.'); }) }, 'به‌روزرسانی'), el('button', { cls: 'link small', onclick: () => csv(`ranks-${slug}`, COLUMNS, data.rows) }, 'خروجی CSV'))),
-    ladder, chart, flat, less, el('p', { cls: 'muted small', style: 'margin-top:.9rem;max-width:110ch' }, source, !data.sample && data.at && ` آخرین به‌روزرسانی ${ago(data.at)}${data.auto ? '؛ هر روز خودکار تازه می‌شود' : ''}.`)),
+    flat, ladder, chart, less, el('p', { cls: 'muted small', style: 'margin-top:.9rem;max-width:110ch' }, source, !data.sample && data.at && ` آخرین به‌روزرسانی ${ago(data.at)}${data.auto ? '؛ هر روز خودکار تازه می‌شود' : ''}.`)),
     el('section', { cls: 'panel' }, el('header', {}, el('div', {}, el('h2', {}, 'کلمه‌ها'), el('p', { cls: 'muted small' }, '«در دسترس» برآورد کلیک بیشتری است که در ۲۸ روز می‌شود گرفت، اگر کلمه به جایگاه بهتر بعدی برسد.')), el('div', { cls: 'row inline' }, find, sort, manager && el('button', { cls: 'btn', onclick: () => { manager.open = true; manager.scrollIntoView({ block: 'start', behavior: 'smooth' }); } }, 'افزودن کلمه'))), pills, box),
     manager].filter(Boolean));
   if (asked) { place.landed = true; document.getElementById(`word-${asked.key}`)?.previousSibling.scrollIntoView({ block: 'center' }); }
@@ -201,5 +214,5 @@ export function ranksPanel(project, data) {
   return el('section', { cls: 'panel' }, el('header', {}, el('div', {}, el('h2', {}, 'رتبهٔ کلمه‌های هدف'), el('p', {}, `${num(first(data.now))} از ${num(data.ready)} کلمه در صفحهٔ اول است`, known && ` (دورهٔ قبل ${num(first(data.before))})`, ` و همهٔ کلمه‌ها با هم ${num(data.clicks.now)} کلیک گرفته‌اند`, known && ` (دورهٔ قبل ${num(data.clicks.before)})`, '.', data.only && el('small', { cls: 'muted' }, ` فقط جست‌وجوهای ${data.only}؛ بقیهٔ داشبورد همهٔ کشورهاست.`))), open),
     el('ol', { cls: 'ladder' }, data.bands.map((title, i) => el('li', {}, el('strong', {}, num(data.now[i])), el('i', { style: `--n:${data.now[i] / data.ready}` }), el('span', {}, title), known && el('small', { cls: 'muted' }, `قبلاً ${num(data.before[i])}`)))),
     known && el('div', { cls: 'two', style: 'margin-top:1.2rem' }, list('بهتر شده', data.up, 'در این دوره کلمه‌ای به‌روشنی بهتر نشده است.'), list('بدتر شده', data.down, 'در این دوره کلمه‌ای به‌روشنی بدتر نشده است.')),
-    known && data.moves.less >= 3 && el('p', { cls: 'small few' }, `نمایش ${num(data.moves.less)} کلمه بیش از ۴۰٪ کم شده، ولی جایگاهشان نیفتاده است؛ علت معمولاً فصل یا تقاضاست.`));
+    data.flat && el('p', { cls: 'small few' }, doubt(data.flat), ' ', el('button', { cls: 'link', onclick: all }, 'دیدن در رتبه‌ها')), known && data.fewer && el('p', { cls: 'small few' }, fewer(data.fewer)));
 }

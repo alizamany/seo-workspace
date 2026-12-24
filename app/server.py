@@ -351,7 +351,7 @@ RANK_ACTIONS = {
 
 @route("GET", "/api/projects/([^/]+)/ranks", "viewer")
 def rank_list(params, slug):
-    return ranks.view(slug, str(params.get("with") or ""))
+    return ranks.view(slug, str(params.get("with") or ""), [p for p in mine(ws.list_projects()) if p["slug"] != slug and not p.get("sample")])
 
 
 @route("GET", "/api/projects/([^/]+)/ranks/word", "viewer")

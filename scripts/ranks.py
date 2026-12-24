@@ -34,9 +34,10 @@ FEW, MANY = nextstep.FEW, 30  # نمایش: کمتر از FEW برای جایگ�
 SHIFT, SHARE = 1, 0.1         # تغییر جایگاه از یک پله و از ۱۰٪ جایگاه قبلی به بالا حساب می‌شود
 LESS, MORE = 0.6, 1.7         # نسبت نمایش؛ بیرون از این بازه، میانگین جایگاه به‌تنهایی گمراه‌کننده است
 SPLIT, BOTH = 25, 1.5         # درصد نمایش صفحهٔ دوم؛ و نسبتی که یعنی گوگل هر دو صفحه را هم‌زمان نشان می‌دهد
-JUMP, STILL = 0.25, 1.15      # رشد شمار کلمه‌های صفحهٔ اول که باید در کلیک هم دیده شود، و رشدی از کلیک که هنوز «ثابت» است
-BLANK = 0.1                   # هفته‌ای که نمایشش کمتر از این سهم هفتهٔ معمول است، داده ندارد
+JUMP, ALONG = 0.25, 3         # تغییر شمار کلمه‌های صفحهٔ اول که باید در کلیک هم دیده شود: دست‌کم یک‌سومِ همان تغییر، یا ۲۵٪
+BLANK, THIN = 0.1, 1 / 3      # هفته‌ای که نمایشش کمتر از این سهم هفتهٔ معمول است: داده ندارد؛ یا دارد ولی برای پیدا کردن تغییر ماندگار کم است
 SIDE, TURN = 4, 0.15          # هفتهٔ دو طرف نقطهٔ چرخش، و سهمی از کلمه‌ها که جابه‌جایی‌شان گفتنی است
+SUDDEN, DEEP = 0.6, 30        # سهمی از تغییر چهارهفته‌ای که اگر در همان یک هفته رخ داده باشد یعنی یک‌باره؛ و جایگاهی که پایین‌تر از آن فرقی ندارد
 SUGGEST = 12
 SLACK = 3                     # روز؛ داشبورد و رتبه‌ها جدا تازه می‌شوند و چند روز عقب‌تر بودن رتبه‌ها عیبی ندارد
 EPOCH = date(2024, 1, 1)      # روزها در فایل عدد صحیح‌اند تا حجمش کم بماند
@@ -46,6 +47,7 @@ SHIFTS = {"previous": 28, "quarter": 84, "half": 182, "year": 364}
 MOVES = {"up": "بهتر", "down": "بدتر", "less": "نمایش کمتر، بدون افت جایگاه", "more": "نمایش بیشتر، جایگاه میانگین پایین‌تر", "same": "ثابت", "new": "تازه دیده شد", "lost": "تقریباً از نتیجه‌ها رفت", "few": "دادهٔ کم"}
 BASELINES = {"previous": "۲۸ روز قبل", "quarter": "۳ ماه قبل", "half": "۶ ماه قبل", "year": "سال قبل", "start": "پیش از شروع کار"}
 _lock = threading.RLock()
+_known: dict[str, tuple] = {}  # تغییرهای ماندگار هر پروژه، تا وقتی فایل‌هایش عوض نشده
 
 
 # ---------- فهرست کلمه‌ها ----------
@@ -361,10 +363,30 @@ def first_page(counts: list[int] | None) -> int | None:
     return None if counts is None else counts[0] + counts[1]
 
 
-def _flat(table: dict) -> bool:
-    """کلمه‌های صفحهٔ اول خیلی بیشتر شده‌اند ولی کلیکشان نه؛ چنین جهشی همیشه نتیجهٔ کار نیست و باید پیش از گزارش بررسی شود."""
+def _along(words: tuple[float, float], clicks: tuple[int, int]) -> bool | None:
+    """کلیک هم با شمار کلمه‌های صفحهٔ اول عوض شده است؟ None یعنی کلیک کمتر از آن است که حرفی داشته باشد."""
+    (a, b), (c, d) = words, clicks
+    if max(c, d) < MANY:
+        return None
+    return (d - c) / max(c, 1) * (1 if b > a else -1) >= min(JUMP, abs(b - a) / max(a, 1) / ALONG)
+
+
+def _flat(table: dict) -> str:
+    """کلمه‌های صفحهٔ اول خیلی بیشتر (up) یا کمتر (down) شده‌اند ولی کلیکشان نه؛ شاید شمارش گوگل عوض شده باشد و باید پیش از گزارش بررسی شود."""
     now, before, clicks = first_page(table["now"]), first_page(table["before"]), table["clicks"]
-    return before is not None and now - before >= max(3, before * JUMP) and clicks["before"] >= MANY and clicks["now"] < clicks["before"] * STILL
+    if before is None or abs(now - before) < max(3, before * JUMP) or _along((before, now), (clicks["before"], clicks["now"])) is not False:
+        return ""
+    return "up" if now > before else "down"
+
+
+def _fewer(rows: list[dict]) -> dict | None:
+    """کلمه‌هایی که نمایششان خیلی کم شده ولی جایگاهشان نه. اگر کلیک هم کم شده، تقاضا کم شده؛ وگرنه گوگل نمایش‌های پایین نتیجه‌ها را دیگر نمی‌شمارد."""
+    found = [r for r in rows if r["move"] == "less"]
+    if len(found) < 3:
+        return None
+    clicks, views = ([sum(r[when][key] for r in found) for when in ("before", "now")] for key in ("clicks", "impressions"))
+    asked = None if clicks[0] < MANY else (clicks[0] - clicks[1]) / clicks[0] >= (views[0] - views[1]) / views[0] / 2
+    return {"words": len(found), "clicks": clicks, "demand": asked}
 
 
 def _end(project: dict, data: dict) -> date:
@@ -547,45 +569,91 @@ class _Context:
 ORDER = {"bad": 0, "todo": 0, "wait": 1, "good": 2}  # بین کارها، کلیک در دسترس مهم‌تر از نوع مشکل است
 
 
-def view(slug: str, baseline: str = "") -> dict:
+def view(slug: str, baseline: str = "", peers: list[dict] = ()) -> dict:
+    """peers پروژه‌های دیگری است که همین کاربر می‌بیند؛ تغییری که همان روز آنجا هم رخ داده، از این سایت نیست."""
     c = _Context(slug, baseline)
     rows = [c.card(r) for r in c.table["rows"]]
     rows.sort(key=lambda r: (ORDER[r["step"]["level"]], -r["gain"], r["step"]["level"] != "bad", -max(r["now"]["impressions"], r["before"]["impressions"])))
-    chart, lines = _chart(c)
-    return {"rows": [{**r, "trend": lines[r["key"]][-SPARK:]} for r in rows], "turn": _turn(chart), "bands": BANDS, "now": c.table["now"], "before": c.table["before"], "moves": c.table["moves"], "clicks": c.table["clicks"], "flat": _flat(c.table), "quiet": c.table["quiet"], "spans": c.table["spans"], "baseline": c.baseline, "baselines": {k: BASELINES[k] for k in c.spans}, "weeks": chart,
+    chart, lines = _chart(c.store, c.data, c.end)
+    return {"rows": [{**r, "trend": lines[r["key"]][-SPARK:]} for r in rows], "turns": _shared(c.project, peers), "bands": BANDS, "now": c.table["now"], "before": c.table["before"], "moves": c.table["moves"], "clicks": c.table["clicks"], "flat": _flat(c.table), "fewer": _fewer(c.table["rows"]), "quiet": c.table["quiet"], "spans": c.table["spans"], "baseline": c.baseline, "baselines": {k: BASELINES[k] for k in c.spans}, "weeks": chart,
             "counts": {level: sum(r["step"]["level"] == level for r in rows) for level in nextstep.LEVELS}, "today": c.today.isoformat(), "at": c.data["at"], "error": c.data["error"], "land": lands(c.data["country"]), "only": bool(c.table["only"]), "started": c.project["work_started"],
             "trackers": [{**t, "on": t["id"] not in c.store["skip"]} for t in c.store["trackers"]], "off": len(c.store["off"]), "waiting": len(c.store["words"]) - len(rows), "suggest": _suggest(c), "signal": mcp_client.configured("seosignal"),
             "gsc": c.project["gsc"], "sample": bool(c.project.get("sample")), "auto": bool(c.project["auto_fetch"])}
 
 
-def _chart(c: _Context) -> tuple[list[dict], dict[str, list]]:
-    """شمار کلمه‌ها در هر جایگاه، هفته به هفته، و جایگاه هفتگی هر کلمه. هفتهٔ بی‌داده جدا علامت می‌خورد تا افت رتبه دیده نشود."""
-    weeks = _weekly(c.data, c.end)
-    every = {key: [_measure(days, w) for w in weeks] for key, days in c.data["days"].items() if key in c.store["words"]}
+def _chart(store: dict, data: dict, end: date) -> tuple[list[dict], dict[str, list]]:
+    """شمار کلمه‌ها در هر جایگاه و کلیک همه با هم، هفته به هفته، و جایگاه هفتگی هر کلمه. هفتهٔ بی‌داده جدا علامت می‌خورد تا افت رتبه دیده نشود."""
+    weeks = _weekly(data, end)
+    every = {key: [_measure(days, w) for w in weeks] for key, days in data["days"].items() if key in store["words"]}
     views = [sum(line[i]["impressions"] for line in every.values()) for i in range(len(weeks))]
     usual = median([v for v in views if v] or [0])
     blank = [v <= usual * BLANK for v in views]
     chart = []
     for i, week in enumerate(weeks):
         spots = [band(line[i]["position"]) for line in every.values()]
-        chart.append({"date": week[0], "counts": [spots.count(b) for b in range(4)], "blank": blank[i]})
+        chart.append({"date": week[0], "counts": [spots.count(b) for b in range(4)], "clicks": sum(line[i]["clicks"] for line in every.values()), "blank": blank[i], "thin": views[i] <= usual * THIN})
     while chart and chart[0]["blank"]:
         chart.pop(0)
     return chart, {key: [None if blank[i] else week["position"] for i, week in enumerate(line)] for key, line in every.items()}
 
 
-def _turn(chart: list[dict]) -> dict | None:
-    """هفته‌ای که از آنجا به بعد، شمار کلمه‌های صفحهٔ اول بیشترین تغییر ماندگار را داشته است."""
-    best = None
+def _turn(chart: list[dict], against: dict | None = None) -> dict | None:
+    """هفته‌ای که از آنجا به بعد، شمار کلمه‌های صفحهٔ اول بیشترین تغییر ماندگار را داشته است؛ با against، تغییری در جهت عکس آن که دست‌کم نصفش باشد."""
+    around = lambda i: (chart[i - SIDE:i], chart[i:i + SIDE])
+    first = lambda i: [sum(first_page(week["counts"]) for week in side) / SIDE for side in around(i)]
+    change, at = 0, None
     for i in range(SIDE, len(chart) - SIDE + 1):
-        sides = chart[i - SIDE:i], chart[i:i + SIDE]
-        if any(week["blank"] for side in sides for week in side):
+        if any(week["thin"] for side in around(i) for week in side):  # چند روز قطعی اینترنت، شمار کلمه‌ها را بی‌دلیل کم و زیاد می‌کند
             continue
-        a, b = (sum(first_page(week["counts"]) for week in side) / SIDE for side in sides)
-        if best is None or abs(b - a) > abs(best["change"]):
-            best = {"date": chart[i]["date"], "before": round(a), "after": round(b), "change": b - a}
-    words = sum(chart[-1]["counts"]) if chart else 0
-    return best if best and abs(best["change"]) >= max(3, words * TURN) else None
+        a, b = first(i)
+        if abs(b - a) > abs(change) and not (against and (b - a) * against["change"] >= 0):
+            change, at = b - a, i
+    if at is None or abs(change) < max(3, max(sum(week["counts"]) for week in chart) * TURN, abs(against["change"]) / 2 if against else 0):
+        return None
+    words, clicks = first(at), [sum(week["clicks"] for week in side) for side in around(at)]
+    return {"date": chart[at]["date"], "before": round(words[0]), "after": round(words[1]), "change": change, "clicks": [round(n / SIDE) for n in clicks], "along": _along(words, clicks)}
+
+
+def _shift(lines: list[list], day: date, width: int) -> float:
+    """جایگاه کلمه‌ها در این تعداد روز از این روز به بعد، روی هم چند پله بهتر از همین تعداد روز پیش از آن بوده است."""
+    make = lambda first: [first.isoformat(), (first + timedelta(days=width - 1)).isoformat()]
+    pairs = ([_measure(days, span)["position"] for span in (make(day - timedelta(days=width)), make(day))] for days in lines)
+    return sum(min(a, DEEP) - min(b, DEEP) for a, b in pairs if a is not None and b is not None)
+
+
+def _day(lines: list[list], turn: dict) -> str:
+    """روز تغییر، اگر یک‌باره بوده است؛ تغییر کم‌کم روز مشخصی ندارد."""
+    sign, start = 1 if turn["change"] > 0 else -1, date.fromisoformat(turn["date"])
+    day = max((start + timedelta(days=i) for i in range(-6, 8)), key=lambda d: sign * _shift(lines, d, 7))
+    whole = sign * _shift(lines, day, 7 * SIDE)
+    return day.isoformat() if whole > 0 and sign * _shift(lines, day, 7) >= SUDDEN * whole else ""
+
+
+def turning(slug: str) -> list[dict]:
+    """بزرگ‌ترین تغییر ماندگار شمار کلمه‌های صفحهٔ اول و بزرگ‌ترین تغییر در جهت عکسش، قدیمی‌تر اول. تا فایل‌ها عوض نشده‌اند دوباره حساب نمی‌شود."""
+    files = [ws.project_dir(slug) / name for name in ("ranks.json", "ranks-data.json")]
+    stamp = [(f.stat().st_mtime_ns, f.stat().st_size) for f in files if f.exists()]
+    if _known.get(slug, (None,))[0] != stamp:
+        store, data = load(slug), _data(slug)
+        chart = _chart(store, data, date.fromisoformat(data["span"][1]))[0] if data["span"] else []
+        most = _turn(chart)
+        found = sorted(filter(None, (most, most and _turn(chart, most))), key=lambda t: t["date"])
+        lines = [days for key, days in data["days"].items() if key in store["words"]]
+        _known[slug] = (stamp, [{**t, "day": _day(lines, t)} for t in found])
+    return [dict(t) for t in _known[slug][1]]
+
+
+def _shared(project: dict, peers: list[dict]) -> list[dict]:
+    """هر تغییر ماندگار و برداشت از آن: google (همان روز در سایت‌های دیگر هم)، count (کلیک همراهش عوض نشده) یا check (باید در همین سایت دنبالش گشت)."""
+    turns, site, others = turning(project["slug"]), tracker.host(project["site_url"]), {}
+    for peer in peers if any(t["day"] for t in turns) else ():
+        if tracker.host(peer["site_url"]) != site:
+            others.setdefault(tracker.host(peer["site_url"]), []).extend(t for t in turning(peer["slug"]) if t["day"])
+    near = lambda a, b: a["change"] * b["change"] > 0 and abs((date.fromisoformat(a["day"]) - date.fromisoformat(b["day"])).days) <= 1
+    for turn in turns:
+        turn["same"] = [host for host, found in others.items() if turn["day"] and any(near(turn, t) for t in found)]
+        turn["reading"] = "google" if turn["same"] else "count" if turn["along"] is False else "check"
+    return turns
 
 
 def _suggest(c: _Context) -> list[dict]:
@@ -616,7 +684,7 @@ def detail(slug: str, key: str, baseline: str = "") -> dict:
     old = {p["url"]: p for p in before}
     pages = [{**p, "before": old.get(p["url"])} for p in now] + [{"url": p["url"], "label": p["label"], "clicks": 0, "impressions": 0, "position": None, "share": 0, "before": p} for p in before if p["url"] not in {n["url"] for n in now}]
     known = [w for w in weeks if w["impressions"] >= FEW]
-    return {**card, "weeks": weeks, "marks": [{"date": at, "text": text} for at, text in marks if weeks and at >= weeks[0]["date"]], "found": pages, "best": min(known, key=lambda w: w["position"], default=None), "own": c.store["words"][key].get("page", "")}
+    return {**card, "weeks": weeks, "marks": [{"date": at, "text": text} for at, text in marks if weeks and at >= weeks[0]["date"]], "found": pages, "turns": [t for t in turning(slug) if t["day"] and weeks and t["day"] >= weeks[0]["date"]], "best": min(known, key=lambda w: w["position"], default=None), "own": c.store["words"][key].get("page", "")}
 
 
 # ---------- خلاصه برای بخش‌های دیگر ----------
@@ -642,13 +710,7 @@ def digest(slug: str, now: list[str] | None = None, before: list[str] | None = N
     # جابه‌جایی کلمهٔ کم‌جست‌وجو جلوی کلمهٔ مهم نمی‌افتد
     weight = lambda r: -abs(r["delta"] or FEW) * max(r["now"]["impressions"], r["before"]["impressions"]) ** 0.5
     pick = lambda *moves: [slim(r) for r in sorted((r for r in table["rows"] if r["move"] in moves), key=weight)[:limit]]
-    return {**out, "ready": len(table["rows"]), "bands": BANDS, **{k: table[k] for k in ("now", "before", "moves", "clicks", "quiet", "spans")}, "only": lands(table["only"]), "up": pick("up", "new"), "down": pick("down", "lost")}
-
-
-def turning(slug: str) -> dict | None:
-    """هفته‌ای که بیشترین تغییر ماندگار از آنجا شروع شده؛ برای بسته‌ها."""
-    c = _Context(slug)
-    return _turn(_chart(c)[0]) if c.data["days"] else None
+    return {**out, "ready": len(table["rows"]), "bands": BANDS, **{k: table[k] for k in ("now", "before", "moves", "clicks", "quiet", "spans")}, "flat": _flat(table), "fewer": _fewer(table["rows"]), "only": lands(table["only"]), "up": pick("up", "new"), "down": pick("down", "lost")}
 
 
 def alerts(slug: str) -> list[dict]:
@@ -663,7 +725,8 @@ def alerts(slug: str) -> list[dict]:
         return []
     spot = lambda r: f"«{r['keyword']}»" + (f" ({nextstep._place(r['before']['position'])} به {nextstep._place(r['now']['position'])})" if r["move"] == "down" else "")
     more = f" و {len(rows) - 3} کلمهٔ دیگر" if len(rows) > 3 else ""
-    return [{"level": "bad", "text": f"{len(rows)} کلمهٔ هدف از صفحهٔ اول بیرون رفت: {'، '.join(map(spot, rows[:3]))}{more}"}]
+    doubt = "؛ ولی کلیک کلمه‌ها به این اندازه کم نشده و شاید فقط شمارش گوگل عوض شده باشد" if _flat(table) == "down" else ""
+    return [{"level": "bad", "text": f"{len(rows)} کلمهٔ هدف از صفحهٔ اول بیرون رفت: {'، '.join(map(spot, rows[:3]))}{more}{doubt}"}]
 
 
 def headline(slug: str) -> dict | None:
@@ -680,5 +743,6 @@ def brief(slug: str, limit: int = 15) -> dict | None:
     site = ws.load_project(slug)["site_url"]
     rows = [r for r in found["rows"] if r["step"]["level"] in ("bad", "todo")][:limit]
     return {"total": len(found["rows"]), "on_first_page": first_page(found["now"]), "on_first_page_28_days_earlier": first_page(found["before"]), "clicks": found["clicks"]["now"], "clicks_28_days_earlier": found["clicks"]["before"], "span": found["spans"]["now"], "searches_from": lands(_data(slug)["country"], "en") or "all countries",
+            "lasting_changes": [{"from": t["day"] or t["date"], "sudden": bool(t["day"]), "first_page_words": [t["before"], t["after"]], "weekly_clicks": t["clicks"], "clicks_moved_too": t["along"]} for t in turning(slug)],
             "needing_work": [{"keyword": r["keyword"], "position": r["now"]["position"], "position_28_days_earlier": r["before"]["position"], "impressions": r["now"]["impressions"], "clicks_within_reach": r["gain"],
                               "ranking_page": nz.short_page(r["page"]["url"], site) if r["page"] else "", "next": r["step"]["title"], "why": followup.plain(r["step"]["why"])} for r in rows]}

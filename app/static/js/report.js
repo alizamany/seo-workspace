@@ -1,4 +1,4 @@
-import { api, busy, el, field, go, range, toast } from './core.js';
+import { api, busy, el, field, go, num, range, toast } from './core.js';
 
 const HELP = { summary: 'هر سطر یک پاراگراف', work: 'هر سطر یک کار؛ از «اقدام‌ها» و انتشار محتوا پر شده است', next: 'هر سطر یک قدم؛ از «اقدام‌ها» و تقویم پر شده است' };
 
@@ -31,7 +31,10 @@ export async function report({ root, project, state, params }) {
     Object.keys(HELP).map((key) => el('div', {}, field(data.parts[key], boxes[key]), el('p', { cls: 'muted small row spread' }, HELP[key], reset(key)))),
     el('fieldset', {}, el('legend', {}, 'بخش‌های گزارش'), parts), el('div', { cls: 'row' }, el('button', { cls: 'btn main', onclick: save }, 'ذخیره و دیدن'),
       el('button', { cls: 'link small', onclick: () => go(slug, 'pack', { playbook: 'monthly-report', view: data.view.id }) }, 'نوشتن تحلیل با مدل')));
-  root.replaceChildren(el('div', { cls: 'row spread', style: 'margin-bottom:1rem' },
+  const pair = ([a, b]) => `از ${num(a)} به ${num(b)}`;
+  const doubt = edit && data.doubt && !hidden.has('ranks') && el('div', { cls: 'notice' }, el('p', {}, el('strong', {}, 'پیش از فرستادن: '), `کلمه‌های صفحهٔ اول ${pair(data.doubt.first)} رسیده، ولی کلیکشان همراهش ${data.doubt.way === 'up' ? 'بیشتر' : 'کمتر'} نشده است (${pair(data.doubt.clicks)}). شاید فقط شمارش گوگل عوض شده باشد، نه رتبه. `,
+    el('button', { cls: 'link', onclick: () => go(slug, 'ranks') }, 'بررسی در رتبه‌ها')), el('p', { cls: 'small' }, `تا علتش روشن نشده، «${data.parts.ranks}» را از بخش‌های گزارش بردارید و جمله‌اش را از خلاصه پاک کنید. این یادداشت در گزارش چاپ نمی‌شود.`));
+  root.replaceChildren(doubt || '', el('div', { cls: 'row spread', style: 'margin-bottom:1rem' },
     el('div', { cls: 'row inline' }, el('select', { 'aria-label': 'بازهٔ گزارش', onchange: (e) => show({ view: e.target.value }) }, data.views.map((v) => el('option', { value: v.id, selected: v.id === data.view.id }, `${range(v.current)} در برابر ${range(v.previous)}`))),
       el('div', { cls: 'seg', role: 'group', 'aria-label': 'زبان گزارش' }, Object.entries(data.languages).map(([key, title]) => el('button', { type: 'button', 'aria-pressed': String(key === data.lang), onclick: () => show({ lang: key }) }, title)))),
     el('div', { cls: 'row' }, el('a', { cls: 'btn', href: `/api/projects/${slug}/report.html?${new URLSearchParams({ view: data.view.id, lang: data.lang })}` }, 'دانلود فایل HTML'),

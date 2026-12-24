@@ -130,6 +130,12 @@ class Analysis(unittest.TestCase):
             row("طناب", "https://a/1", 95), row("طناب", "https://a/2", 5)]}, 30)
         self.assertEqual([(c["query"], c["strength"]) for c in cases], [("کوله پشتی", "قوی"), ("طناب", "ضعیف")])
 
+    def test_vanished_row_is_listed_once(self):
+        row = lambda name, before, now: {"page": f"https://test.com/{name}/", "clicks_prev": before, "clicks_cur": now, "clicks_delta": now - before, "impr_prev": 90, "impr_cur": 9 * now, "impr_delta": 9 * now - 90, "pos_prev": 4, "pos_cur": None if not now else 5, "pos_delta": None}
+        gone, less = row("gone", 30, 0), row("less", 20, 12)
+        found = nz.compare_view({"losers": [gone, less], "lost": [gone], "winners": [], "new": []}, "page")
+        self.assertEqual([(r["url"], r["clicks_delta"]) for r in found["losers"]], [(gone["page"], -30), (less["page"], -8)])
+
     def test_sample_dashboard(self):
         data = nz.build_dashboard("sample-site")
         deltas = [r["clicks_delta"] for r in data["pages"]["losers"]]
@@ -2912,7 +2918,7 @@ class Ranks(unittest.TestCase):
         found = ranks.view("rk")
         self.assertEqual((found["quiet"], found["before"], found["moves"]["few"], ranks.alerts("rk")), ("before", None, 2, []))
         self.assertTrue(any(w["blank"] for w in found["weeks"]))
-        self.assertIsNone(found["turn"])                                                       # افت و برگشت قطعی، نقطهٔ چرخش نیست
+        self.assertEqual(found["turns"], [])                                                   # افت و برگشت قطعی، نقطهٔ چرخش نیست
         self.assertEqual(self.rows("quarter")["چادر"]["move"], "same")
         for word in self.shown:
             self.shown[word] = [(300, 30, 20, 1, 5, "/a/")]
@@ -2929,11 +2935,75 @@ class Ranks(unittest.TestCase):
             self.show(name, (300, 100, 20, 1, 5, "/a/"), (99, 2, 20, 0, 15 if i < 6 else 5, "/a/"))
         self.refresh()
         found = ranks.view("rk", "half")
-        self.assertEqual((found["turn"]["before"], found["turn"]["after"], abs(date.fromisoformat(found["turn"]["date"]) - self.today + timedelta(days=99)) <= timedelta(days=7)), (8, 2, True))
+        turn, = found["turns"]
+        self.assertEqual({k: turn[k] for k in ("before", "after", "day", "clicks", "along", "reading", "same")}, {"before": 8, "after": 2, "day": self.ago(99), "clicks": [56, 0], "along": True, "reading": "check", "same": []})
+        self.assertLessEqual(abs(date.fromisoformat(turn["date"]) - self.today + timedelta(days=99)), timedelta(days=7))
         self.assertEqual((found["now"], found["before"], found["moves"]["down"]), ([0, 2, 6, 0, 0], [0, 8, 0, 0, 0], 6))
         self.assertEqual(set(found["baselines"]), {"previous", "quarter", "half", "year"})     # همان ۱۶ ماهی که پرسیده شده
-        self.assertEqual(ranks.turning("rk"), found["turn"])
-        self.assertIsNone(ranks._turn([{"date": "x", "counts": [0, 5, 0, 0], "blank": False}] * 30))
+        self.assertEqual([t["day"] for t in ranks.turning("rk")], [self.ago(99)])
+        self.assertIsNone(ranks._turn([{"date": "x", "counts": [0, 5, 0, 0], "clicks": 1, "thin": False}] * 30))
+        self.assertIsNone(ranks._turn([]))
+
+    def slide(self, *steps, clicks=lambda i, position: 1, words="ابپتثجچح"):
+        """هشت کلمه که از ۳۰۰ روز پیش با هم جابه‌جا می‌شوند: هر گام «تا چند روز پیش، جایگاه»."""
+        names = [f"کلمه {c}" for c in words]
+        ranks.add("rk", {"text": "\n".join(names)})
+        for i, name in enumerate(names):
+            start = 300
+            for until, position in steps:
+                self.show(name, (start, until, 20, clicks(i, position), position, "/a/"))
+                start = until - 1
+        self.refresh()
+        return names
+
+    def test_change_of_counting_is_not_read_as_a_drop(self):
+        """همهٔ کلمه‌ها در یک روز پایین و بعد بالا می‌روند ولی کلیک ثابت است؛ همان روز در سایت دیگری هم همین رخ داده."""
+        names = self.slide((151, 5), (36, 15), (2, 5))
+        found = ranks.view("rk")
+        self.assertEqual([(t["day"], t["before"], t["after"], t["along"], t["reading"]) for t in found["turns"]], [(self.ago(150), 8, 0, False, "count"), (self.ago(35), 0, 8, False, "count")])
+        self.assertEqual((ranks.first_page(found["before"]), ranks.first_page(found["now"]), found["flat"]), (0, 8, "up"))
+        self.assertEqual({w["clicks"] for w in found["weeks"][-20:]}, {56})
+        month = pc.build_pack("rk", {"playbook": "monthly-report"})["markdown"]
+        self.assertNotIn("شاید فقط شمارش گوگل", month)                                          # بدون دورهٔ داشبورد، این بخش در بسته نیست
+        word = pc.build_pack("rk", {"playbook": "query-drop", "query": names[0]})["markdown"]
+        self.assertIn(f"در `{self.ago(150)}` کلمه‌های زیادی از این سایت یک‌باره با هم پایین رفتند، ولی کلیکشان به این اندازه عوض نشد", word)
+        self.assertEqual([t["day"] for t in ranks.detail("rk", nz.query_key(names[0]))["turns"]], [self.ago(150), self.ago(35)])
+        self.assertEqual([(c["from"], c["sudden"], c["clicks_moved_too"]) for c in ranks.brief("rk")["lasting_changes"]], [(self.ago(150), True, False), (self.ago(35), True, False)])
+
+        self.addCleanup(shutil.rmtree, TMP / "projects/rk2", True)
+        shutil.copytree(TMP / "projects/rk", TMP / "projects/rk2", dirs_exist_ok=True)
+        path = TMP / "projects/rk2/project.json"
+        reading = lambda site, user="*": (path.write_text(json.dumps({**json.loads(path.read_text("utf-8")), "slug": "rk2", "site_url": site}), "utf-8"),
+                                          [(t["reading"], t["same"]) for t in server.rank_list({}, "rk")["turns"]])[1]
+        server.REQUEST.user = {**users.LOCAL}
+        self.assertEqual(reading("https://www.other.com/"), [("google", ["other.com"])] * 2)
+        self.assertEqual(reading("https://test.com/"), [("count", [])] * 2)                    # دو پروژه برای یک سایت، شاهد جدا نیست
+        path.write_text(json.dumps({**json.loads(path.read_text("utf-8")), "site_url": "https://other.com/"}), "utf-8")
+        server.REQUEST.user = {**users.LOCAL, "role": "viewer", "projects": ["rk"]}
+        self.assertEqual([t["same"] for t in server.rank_list({}, "rk")["turns"]], [[], []])    # کارفرما از سایت‌های دیگر خبردار نمی‌شود
+        server.REQUEST.user = {**users.LOCAL}
+        data = json.loads((TMP / "projects/rk2/ranks-data.json").read_text("utf-8"))
+        data["days"] = {k: [[n + 4, *rest] for n, *rest in days] for k, days in data["days"].items()}  # چهار روز دیرتر، اتفاق دیگری است
+        ws.write_text(TMP / "projects/rk2/ranks-data.json", json.dumps(data))
+        self.assertEqual([t["same"] for t in server.rank_list({}, "rk")["turns"]], [[], []])
+
+    def test_slow_change_and_thin_weeks_have_no_day(self):
+        self.slide(*((160 - 7 * i, 5 + i) for i in range(12)), (2, 17))                        # هر هفته یک پله پایین‌تر
+        turn, = ranks.view("rk")["turns"]
+        self.assertEqual((turn["day"], turn["before"], turn["after"]), ("", 8, 0))
+        week = lambda first, thin=False: {"date": "x", "counts": [0, first, 0, 0], "clicks": 70, "thin": thin}
+        self.assertIsNone(ranks._turn([*[week(9)] * 8, *[week(3, True)] * 3, *[week(9)] * 8]))  # سه هفتهٔ کم‌داده
+        self.assertEqual(ranks._turn([*[week(9)] * 8, *[week(3)] * 8])["change"], -6)
+        down = ranks._turn([*[week(20)] * 8, *[week(8)] * 8, *[week(12)] * 8])
+        self.assertIsNone(ranks._turn([*[week(20)] * 8, *[week(8)] * 8, *[week(12)] * 8], down))  # یک‌سوم برگشت، «برگشت» نیست
+        self.assertEqual(ranks._turn([*[week(20)] * 8, *[week(8)] * 8, *[week(15)] * 8], down)["change"], 7)
+
+    def test_fewer_views_are_explained_by_clicks(self):
+        row = lambda views, clicks: {"move": "less", "before": {"impressions": 100, "clicks": 20}, "now": {"impressions": views, "clicks": clicks}}
+        self.assertEqual(ranks._fewer([row(50, 8)] * 3), {"words": 3, "clicks": [60, 24], "demand": True})
+        self.assertEqual(ranks._fewer([row(50, 18)] * 3)["demand"], False)                     # نمایش نصف شده ولی کلیک نه
+        self.assertIsNone(ranks._fewer([{**row(50, 0), "before": {"impressions": 100, "clicks": 1}}] * 3)["demand"])
+        self.assertIsNone(ranks._fewer([row(50, 8)] * 2))
 
     def test_every_word_gets_one_next_step(self):
         today = date.today()
@@ -3061,13 +3131,27 @@ class Ranks(unittest.TestCase):
         ranks.add("rk", {"items": [{"keyword": n} for n in names]})
         self.refresh()
         view = ranks.view("rk")
-        self.assertEqual((ranks.first_page(view["before"]), ranks.first_page(view["now"]), view["flat"]), (0, 4, True))
+        self.assertEqual((ranks.first_page(view["before"]), ranks.first_page(view["now"]), view["flat"]), (0, 4, "up"))
         self.assertEqual(view["clicks"]["now"], sum(r["now"]["clicks"] for r in view["rows"]))
         self.assertEqual((ranks.brief("rk")["clicks"], ranks.digest("rk", *view["spans"].values())["clicks"]), (view["clicks"]["now"], view["clicks"]))
         table = ranks.compare("rk", *view["spans"].values())
         self.assertFalse(ranks._flat({**table, "clicks": {"now": 200, "before": 100}}))            # کلیک هم بالا رفته است
         self.assertFalse(ranks._flat({**table, "clicks": {"now": 5, "before": 6}}))                # کلیک کم‌تر از آن است که حرفی داشته باشد
         self.assertFalse(ranks._flat({**table, "before": None, "clicks": {"now": 5, "before": None}}))
+        fall = {**table, "before": [2, 8, 0, 0, 0], "now": [0, 5, 5, 0, 0]}
+        self.assertEqual([ranks._flat({**fall, "clicks": {"before": 100, "now": n}}) for n in (95, 60)], ["down", ""])  # کلیک هم که کم شود، افت واقعی است
+        lost = [{**r, "move": "down", "was": 1, "band": 2, "before": {"impressions": 90, "position": 6, "clicks": 9}, "now": {"impressions": 90, "position": 14, "clicks": 9}} for r in table["rows"]]
+        for clicks, doubt in ((95, True), (60, False)):
+            with mock.patch.object(ranks, "_recent", return_value={**fall, "rows": lost, "quiet": "", "clicks": {"before": 100, "now": clicks}}):
+                self.assertEqual("شاید فقط شمارش گوگل عوض شده باشد" in ranks.alerts("rk")[0]["text"], doubt)
+        data = nz.build_dashboard("sample-site")
+        self.assertIsNone(client_report.view("sample-site")["doubt"])
+        with mock.patch.object(client_report, "targets", return_value={**client_report.targets("sample-site", data), "before": [0, 2, 9, 0, 0], "now": [0, 8, 3, 0, 0], "clicks": {"before": 100, "now": 90}}):
+            page = client_report.view("sample-site")
+        self.assertEqual(page["doubt"], {"way": "up", "first": [2, 8], "clicks": [100, 90]})
+        self.assertNotIn("شمارش گوگل", page["html"])                                           # هشدار برای شماست، نه کارفرما
+        with mock.patch.object(ranks, "compare", return_value={**ranks.compare("sample-site", data["view"]["current"], data["view"]["previous"]), "before": [0, 2, 9, 0, 0], "now": [0, 8, 3, 0, 0], "clicks": {"before": 100, "now": 90}}):
+            self.assertIn("آن را دستاورد ننویس", pc.build_pack("sample-site", {"playbook": "monthly-report"})["markdown"])
 
     def test_country_that_only_ranks_are_limited_to_is_said(self):
         """پایش سئو سیگنال فقط ایران است و داشبورد همهٔ کشورها؛ بدون توضیح، یک عبارت دو عدد متفاوت دارد."""

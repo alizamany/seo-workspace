@@ -80,9 +80,9 @@ export const BANDS = ['#5f5b16', '#938a3a', '#bdb66b'];
 
 /**
  * چند کلمه در هر جایگاه است، هفته به هفته؛ زمان از چپ به راست و سه نتیجهٔ اول پایین ستون.
- * هفتهٔ بی‌داده ستون ندارد و جایش نوشته می‌شود. turn هفته‌ای است که بیشترین تغییر از آنجا شروع شده.
+ * هفتهٔ بی‌داده ستون ندارد و جایش نوشته می‌شود. turns هفته‌هایی است که تغییرهای ماندگار از آنجا شروع شده.
  */
-export function stacks(weeks, names, turn = null) {
+export function stacks(weeks, names, turns = []) {
   const W = 1100, H = 236, L = 40, R = 8, T = 22, B = 28, shown = (w) => w.counts.slice(0, 3), sum = (list) => list.reduce((a, b) => a + b, 0);
   const most = Math.max(4, ...weeks.map((w) => (w.blank ? 0 : sum(shown(w))))), top = most > 10 ? Math.ceil(most / 10) * 10 : Math.ceil(most / 2) * 2, slot = (W - L - R) / weeks.length, wide = Math.min(24, slot * 0.68);
   const x = (i) => L + i * slot + (slot - wide) / 2, y = (v) => H - B - (v * (H - T - B)) / top;
@@ -100,9 +100,8 @@ export function stacks(weeks, names, turn = null) {
     svg.append(SVG('rect', { x: L + i * slot, y: T, width: (end - i + 1) * slot, height: H - T - B, fill: '#f1efea' }));
     if ((end - i + 1) * slot > 60) svg.append(SVG('text', { x: L + ((i + end + 1) / 2) * slot, y: (H - B + T) / 2, 'text-anchor': 'middle', direction: 'rtl' }, 'بدون داده'));
   }
-  const at = turn ? weeks.findIndex((w) => w.date === turn.date) : -1;
-  if (at > 0) svg.append(SVG('line', { x1: L + at * slot, x2: L + at * slot, y1: 4, y2: H - B, stroke: '#1b1a17', 'stroke-width': 1.5, 'stroke-dasharray': '4 3' }));
-  weeks.forEach((w, i) => svg.append(SVG('rect', { x: L + i * slot, y: 0, width: slot, height: H, fill: 'transparent', onpointermove: (event) => showTip(event, `هفتهٔ ${day(w.date)}`, ...(w.blank ? ['تقریباً نمایشی ثبت نشده'] : names.slice(0, 4).map((name, band) => `${name}: ${num(w.counts[band])}`))), onpointerleave: hideTip })));
+  for (const at of turns.map((t) => weeks.findIndex((w) => w.date === t.date)).filter((i) => i > 0)) svg.append(SVG('line', { x1: L + at * slot, x2: L + at * slot, y1: 4, y2: H - B, stroke: '#1b1a17', 'stroke-width': 1.5, 'stroke-dasharray': '4 3' }));
+  weeks.forEach((w, i) => svg.append(SVG('rect', { x: L + i * slot, y: 0, width: slot, height: H, fill: 'transparent', onpointermove: (event) => showTip(event, `هفتهٔ ${day(w.date)}`, ...(w.blank ? ['تقریباً نمایشی ثبت نشده'] : [...names.slice(0, 4).map((name, band) => `${name}: ${num(w.counts[band])}`), `${num(w.clicks)} کلیک`])), onpointerleave: hideTip })));
   return svg;
 }
 

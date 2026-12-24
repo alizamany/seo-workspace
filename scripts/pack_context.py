@@ -228,11 +228,16 @@ class Pack:
         found = ranks.compare(slug, view["current"], view["previous"]) if view else None
         if not found or not found["rows"]:
             return None
-        first, before, turn = ranks.first_page(found["now"]), ranks.first_page(found["before"]), ranks.turning(slug)
+        first, before = ranks.first_page(found["now"]), ranks.first_page(found["before"])
         lead = f"{num(first)} از {num(len(found['rows']))} کلمهٔ هدف در صفحهٔ اول است" + (f" (دورهٔ قبل {num(before)})." if before is not None else "؛ دورهٔ مقایسه داده ندارد.")
         lead += f" همهٔ کلمه‌ها با هم {num(found['clicks']['now'])} کلیک گرفته‌اند" + (f" (دورهٔ قبل {num(found['clicks']['before'])})." if before is not None else ".")
-        if turn:
-            lead += f" بیشترین تغییر ماندگار از هفتهٔ `{turn['date']}` شروع شده است: کلمه‌های صفحهٔ اول از حدود {num(turn['before'])} به {num(turn['after'])}؛ علتش معلوم نیست."
+        lead += {"up": " شمار صفحهٔ اول خیلی بیشتر شده ولی کلیک نه؛ آن را دستاورد ننویس و به‌عنوان موضوع بررسی بیاور.",
+                 "down": " شمار صفحهٔ اول خیلی کمتر شده ولی کلیک به این اندازه نه؛ آن را افت قطعی ننویس."}.get(ranks._flat(found), "")
+        if turns := ranks.turning(slug):
+            when = lambda t: f"`{t['day']}` یک‌باره" if t["day"] else f"از هفتهٔ `{t['date']}` کم‌کم"
+            lead += "\n\nبزرگ‌ترین تغییرهای ماندگار شمار صفحهٔ اول:\n\n" + "\n".join(
+                f"- {when(t)} از حدود {num(t['before'])} به {num(t['after'])} کلمه؛ کلیک هفتگی همهٔ کلمه‌ها از {num(t['clicks'][0])} به {num(t['clicks'][1])}. "
+                + ("کلیک به این اندازه عوض نشده است؛ شاید فقط شمارش گوگل عوض شده باشد. آن را افت یا رشد رتبه گزارش نکن." if t["along"] is False else "علتش معلوم نیست.") for t in turns)
         return about + lead + "\n\n" + self.capped(found["rows"], lambda items: table(["کلمه", "جایگاه قبل", "جایگاه فعلی", "وضعیت", "نمایش قبل", "نمایش فعلی", "کلیک قبل", "کلیک فعلی", "صفحه"],
                      [[r["keyword"], num(r["before"]["position"]), num(r["now"]["position"]), ranks.MOVES[r["move"]], num(r["before"]["impressions"]), num(r["now"]["impressions"]), num(r["before"]["clicks"]), num(r["now"]["clicks"]),
                        self.page(r["page"]) if r["page"] else "-"] for r in items]), 60)
@@ -247,6 +252,11 @@ class Pack:
         if d["found"]:
             parts.append("### صفحه‌هایی که برای این کلمه دیده می‌شوند (۲۸ روز اخیر و ۲۸ روز پیش از آن)\n\n" + table(["صفحه", "سهم نمایش قبل", "سهم نمایش فعلی", "جایگاه قبل", "جایگاه فعلی"],
                          [[self.page(p["url"]), f"{p['before']['share']}%" if p["before"] else "-", f"{p['share']}%" if p["impressions"] else "-", num(p["before"]["position"]) if p["before"] else "-", num(p["position"])] for p in d["found"]]))
+        for t in d["turns"]:
+            way = "پایین" if t["change"] < 0 else "بالا"
+            parts.append(f"در `{t['day']}` کلمه‌های زیادی از این سایت یک‌باره با هم {way} رفتند"
+                         + ("، ولی کلیکشان به این اندازه عوض نشد؛ شاید فقط شمارش گوگل عوض شده باشد." if t["along"] is False else ".")
+                         + " تغییر این کلمه در همان روز به‌تنهایی نشانهٔ مشکل یا بهتر شدن صفحه‌اش نیست.")
         if d["target"]:
             parts.append(f"صفحه‌ای که باید برای این کلمه رتبه بگیرد: {self.page(d['target'])}")
         if d["marks"]:

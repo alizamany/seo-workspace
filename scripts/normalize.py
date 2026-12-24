@@ -93,7 +93,8 @@ def compare_view(data: dict | None, dimension: str) -> dict:
         return {"losers": [], "winners": [], "new": []}
 
     def rows(*names):
-        return [compare_row(r, dimension) for n in names for r in data.get(n, [])]
+        # سرور ردیفی را که کامل حذف شده هم در «losers» می‌گذارد و هم در «lost»
+        return [compare_row(r, dimension) for r in {r[dimension]: r for n in names for r in data.get(n, [])}.values()]
 
     # «lost» ممکن است بدون کلیک هم باشد؛ آن‌ها افت ترافیک نیستند
     losers = sorted((r for r in rows("losers", "lost") if r["clicks_delta"] < 0), key=lambda r: r["clicks_delta"])
