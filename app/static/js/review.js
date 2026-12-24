@@ -91,7 +91,7 @@ export async function review({ root, project, state, params = {} }) {
   const { slug } = project, edit = state.user.role !== 'viewer';
   const data = await api('GET', `/api/projects/${slug}/review`);
   const again = () => review({ root, project, state, params });
-  // از «پیگیری» با یک آدرس مشخص آمده‌اند
+  // از «پیگیری» یا «رتبه‌ها» با یک آدرس مشخص آمده‌اند
   data.pages.sort((a, b) => (b.url === params.url) - (a.url === params.url));
   const act = (action, body) => api('POST', `/api/projects/${slug}/review/${action}`, body);
   const live = edit && state.mcp && project.gsc && !project.sample;

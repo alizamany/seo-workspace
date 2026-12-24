@@ -264,7 +264,7 @@ def _ask(project: dict, dimensions: list[str], first: date, last: date, **more) 
         raise ws.WorkspaceError("پاسخ MCP متعلق به این Property نبود و ذخیره نشد.")
     rows, partial = kw._all_rows(reply, dict)
     if partial:  # ردیف ناقص، صفحه‌ای را که دیده می‌شود بی‌نمایش نشان می‌دهد
-        raise ws.WorkspaceError("عددهای صفحه‌ها کامل گرفته نشد؛ چند دقیقهٔ دیگر دوباره امتحان کنید.")
+        raise ws.WorkspaceError("عددها کامل گرفته نشد؛ چند دقیقهٔ دیگر دوباره امتحان کنید.")
     return [{**{d: r[d] for d in dimensions}, "clicks": int(float(r["clicks"])), "impressions": int(float(r["impressions"])), "position": round(float(r["position"] or 0), 1)} for r in rows]
 
 

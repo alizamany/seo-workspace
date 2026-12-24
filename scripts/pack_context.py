@@ -18,6 +18,7 @@ import content
 import followup
 import keywords as kw
 import normalize as nz
+import ranks
 import render_html
 import reportage
 import review
@@ -28,6 +29,7 @@ import workspace as ws
 
 SECTIONS = {
     "summary": "خلاصهٔ عددی",
+    "ranks": "رتبهٔ کلمه‌های هدف",
     "losing_pages": "صفحه‌های رو به افت",
     "zero_click": "بیشترین نمایش بدون کلیک",
     "losing_page_queries": "عبارت‌های صفحه‌های رو به افت",
@@ -62,7 +64,7 @@ SECTIONS = {
 DEFAULT_SECTIONS = ["summary", "losing_pages", "zero_click", "striking", "cannibalization", "context", "rules", "agents"]
 BRIEFS = ("brief", "category-brief", "article-brief")  # بستهٔ این‌ها یا جوابشان، بریف خوشه را ساخته‌شده حساب می‌کند
 GSC_ONLY = {"summary", "losing_pages", "zero_click", "losing_page_queries", "winning_pages", "losing_queries", "winning_queries", "new_queries", "striking", "cannibalization", "low_ctr", "variants",
-            "keyword", "page_queries", "page_report"}
+            "keyword", "page_queries", "page_report", "ranks"}
 # بازبینی صفحه فقط بخش‌هایی را می‌پذیرد که به همان محدوده فیلتر می‌شوند؛ بقیه دربارهٔ کل سایت‌اند
 PAGE_SECTIONS = ["page_report", "page_content", "losing_queries", "winning_queries", "new_queries", "page_queries", "striking", "low_ctr", "cannibalization", "context", "rules", "agents"]
 SCOPED_SECTIONS = {"exact": PAGE_SECTIONS, "under": ["page_report", "losing_pages", "winning_pages", "losing_page_queries", "zero_click", *PAGE_SECTIONS[1:]]}
@@ -71,6 +73,7 @@ TYPES = {"دسته": "category", "بلاگ": "blog", "محصول": "product"}  #
 QUERIES_PER_PAGE = 5
 PAGE_QUERY_ROWS = 60
 MAX_SITE_PAGES = 400
+RANK_WEEKS = 30
 
 
 # ---------- پلی‌بوک‌ها ----------
@@ -156,7 +159,8 @@ class Pack:
         self.brief = next((a["text"] for a in answers.load(slug) if a["playbook"] in BRIEFS and (a.get("cluster") == self.cluster["id"] or a["subject"] == self.cluster["name"])), "") if self.cluster else ""
         wanted = options.get("sections") or (self.book["sections"] if self.book else DEFAULT_SECTIONS)
         # بخش وابسته به ورودی، بدون آن ورودی معنایی ندارد
-        needs = {"keyword": self.query, "page_queries": self.url, "page_report": self.url, "page_content": self.url, "cluster_brief": self.cluster, "page_brief": self.brief, "link_targets": self.cluster, "reportage": self.item, "attributes": bool(self.setup["attributes"]), "published": bool(followup.tracked(slug)), "site_structure": structure.started(structure.load(slug))}
+        aimed = ranks.load(slug)["words"]
+        needs = {"ranks": nz.query_key(self.query) in aimed if self.query else bool(aimed), "keyword": self.query, "page_queries": self.url, "page_report": self.url, "page_content": self.url, "cluster_brief": self.cluster, "page_brief": self.brief, "link_targets": self.cluster, "reportage": self.item, "attributes": bool(self.setup["attributes"]), "published": bool(followup.tracked(slug)), "site_structure": structure.started(structure.load(slug))}
         self.sections = [s for s in SECTIONS if s in wanted and needs.get(s, True) and (self.project["gsc"] or s not in GSC_ONLY)]
         self.report = None
         self.scoped = bool(self.book and self.book["id"] == "page-review")
@@ -211,6 +215,39 @@ class Pack:
         rows.append(["میانگین جایگاه", num(cur["position"]), num(prev["position"]),
                      signed(shift) + (" (بهتر)" if shift < 0 else " (بدتر)" if shift > 0 else ""), "-"])
         return table(["سنجه", "دورهٔ فعلی", "دورهٔ قبل", "تغییر", "درصد تغییر"], rows)
+
+    def ranks(self):
+        """همهٔ کلمه‌های هدف در همین دو دوره؛ در بستهٔ یک عبارت، مسیر همان عبارت."""
+        slug, view = self.project["slug"], self.data["view"]
+        about = "جایگاه، میانگین بالاترین نتیجهٔ سایت در سرچ کنسول است، نه جست‌وجوی زنده. وقتی نمایش خیلی کم یا زیاد شده، میانگین جایگاه به‌تنهایی نشانهٔ بهتر یا بدتر شدن نیست.\n\n"
+        if self.query:
+            return about + self._path_of(slug)
+        found = ranks.compare(slug, view["current"], view["previous"]) if view else None
+        if not found or not found["rows"]:
+            return None
+        first, before, turn = ranks.first_page(found["now"]), ranks.first_page(found["before"]), ranks.turning(slug)
+        lead = f"{num(first)} از {num(len(found['rows']))} کلمهٔ هدف در صفحهٔ اول است" + (f" (دورهٔ قبل {num(before)})." if before is not None else "؛ دورهٔ مقایسه داده ندارد.")
+        if turn:
+            lead += f" بیشترین تغییر ماندگار از هفتهٔ `{turn['date']}` شروع شده است: کلمه‌های صفحهٔ اول از حدود {num(turn['before'])} به {num(turn['after'])}؛ علتش معلوم نیست."
+        return about + lead + "\n\n" + self.capped(found["rows"], lambda items: table(["کلمه", "جایگاه قبل", "جایگاه فعلی", "وضعیت", "نمایش قبل", "نمایش فعلی", "کلیک قبل", "کلیک فعلی", "صفحه"],
+                     [[r["keyword"], num(r["before"]["position"]), num(r["now"]["position"]), ranks.MOVES[r["move"]], num(r["before"]["impressions"]), num(r["now"]["impressions"]), num(r["before"]["clicks"]), num(r["now"]["clicks"]),
+                       self.page(r["page"]) if r["page"] else "-"] for r in items]), 60)
+
+    def _path_of(self, slug: str) -> str:
+        """هفته‌به‌هفتهٔ یک کلمهٔ هدف، صفحه‌هایش و کارهای ثبت‌شده؛ برای پیدا کردن شروع افت."""
+        try:
+            d = ranks.detail(slug, nz.query_key(self.query))
+        except ws.WorkspaceError:
+            return "برای این کلمه هنوز عددی گرفته نشده است."
+        parts = ["### مسیر هفتگی\n\n" + table(["هفته از", "جایگاه", "نمایش", "کلیک"], [[w["date"], num(w["position"]), num(w["impressions"]), num(w["clicks"])] for w in d["weeks"][-RANK_WEEKS:]])] if d["weeks"] else ["این کلمه در ۱۶ ماه اخیر دیده نشده است."]
+        if d["found"]:
+            parts.append("### صفحه‌هایی که برای این کلمه دیده می‌شوند (۲۸ روز اخیر و ۲۸ روز پیش از آن)\n\n" + table(["صفحه", "سهم نمایش قبل", "سهم نمایش فعلی", "جایگاه قبل", "جایگاه فعلی"],
+                         [[self.page(p["url"]), f"{p['before']['share']}%" if p["before"] else "-", f"{p['share']}%" if p["impressions"] else "-", num(p["before"]["position"]) if p["before"] else "-", num(p["position"])] for p in d["found"]]))
+        if d["target"]:
+            parts.append(f"صفحه‌ای که باید برای این کلمه رتبه بگیرد: {self.page(d['target'])}")
+        if d["marks"]:
+            parts.append("### کارهای ثبت‌شده روی این صفحه‌ها\n\n" + "\n".join(f"- `{m['date']}`: {cell(m['text'])}" for m in d["marks"]))
+        return "\n\n".join(parts)
 
     def _compare(self, rows, dimension):
         def render(items):

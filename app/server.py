@@ -43,6 +43,7 @@ import models  # noqa: E402
 import oauth  # noqa: E402
 import normalize  # noqa: E402
 import pack_context  # noqa: E402
+import ranks  # noqa: E402
 import review  # noqa: E402
 import reportage  # noqa: E402
 import rollout  # noqa: E402
@@ -336,6 +337,31 @@ def follow_page(_, slug, key):
 @route("POST", f"/api/projects/([^/]+)/follow/({'|'.join(FOLLOW_ACTIONS)})")
 def follow_action(params, slug, action):
     return FOLLOW_ACTIONS[action](slug, params)
+
+
+RANK_ACTIONS = {
+    "refresh": lambda s, p: ranks.refresh(s, True),
+    "add": lambda s, p: ranks.add(s, p),
+    "remove": lambda s, p: ranks.remove(s, _list(p, "ids")),
+    "restore": lambda s, p: ranks.restore(s),
+    "change": lambda s, p: ranks.change(s, p),
+    "follow": lambda s, p: ranks.follow(s, str(p.get("id") or ""), p.get("on") is True),
+}
+
+
+@route("GET", "/api/projects/([^/]+)/ranks", "viewer")
+def rank_list(params, slug):
+    return ranks.view(slug, str(params.get("with") or ""))
+
+
+@route("GET", "/api/projects/([^/]+)/ranks/word", "viewer")
+def rank_word(params, slug):
+    return ranks.detail(slug, str(params.get("id") or ""), str(params.get("with") or ""))
+
+
+@route("POST", f"/api/projects/([^/]+)/ranks/({'|'.join(RANK_ACTIONS)})")
+def rank_action(params, slug, action):
+    return RANK_ACTIONS[action](slug, params)
 
 
 @route("GET", "/api/projects/([^/]+)/review", "viewer")
@@ -660,7 +686,9 @@ def update(params, slug):
 
 @route("GET", "/api/projects/([^/]+)/dashboard", "viewer")
 def dashboard(params, slug):
-    return normalize.build_dashboard(slug, params.get("view", ""))
+    data = normalize.build_dashboard(slug, params.get("view", ""))
+    view = data.get("view") or {}
+    return {**data, "ranks": ranks.digest(slug, view.get("current"), view.get("previous"))}
 
 
 @route("GET", "/api/projects/([^/]+)/docs")

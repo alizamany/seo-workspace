@@ -1,6 +1,6 @@
-"""به‌روزرسانی خودکار روزانهٔ سرچ کنسول، سنجش اثر اقدام‌ها، پیگیری صفحه‌های منتشرشده و هشدارها.
+"""به‌روزرسانی خودکار روزانهٔ سرچ کنسول، سنجش اثر اقدام‌ها، پیگیری صفحه‌های منتشرشده، رتبهٔ کلمه‌های هدف و هشدارها.
 
-فقط ابزارهای خواندنی MarketMetrik صدا زده می‌شوند. سئو سیگنال سهمیه دارد و هرگز خودکار مصرف نمی‌شود.
+فقط ابزارهای خواندنی صدا زده می‌شوند. سهمیهٔ سئو سیگنال هرگز خودکار مصرف نمی‌شود؛ از آن فقط فهرست کلمه‌های پایش خوانده می‌شود که سهمیه ندارد.
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import fetch
 import followup
 import mcp_client
 import normalize as nz
+import ranks
 import workspace as ws
 
 CHECK_EVERY = 900           # ثانیه
@@ -48,7 +49,7 @@ def run(slug: str) -> dict:
             fetch.fetch(slug, job, fetch.periods(28), auto=True)
         except ws.WorkspaceError as exc:
             errors.append(f"{fetch.JOBS[job]}: {exc}")
-    for step in (actions.measure, followup.refresh):
+    for step in (actions.measure, followup.refresh, ranks.refresh):
         try:
             errors += step(slug)["errors"]
         except ws.WorkspaceError as exc:
@@ -66,10 +67,12 @@ def _note(slug: str, errors: list[str]) -> dict:
 def round_all() -> None:
     """خطای پیش‌بینی‌نشدهٔ یک پروژه نوبت بقیه را نمی‌گیرد و همان پروژه هم تا چند ساعت بعد تکرار نمی‌شود."""
     for project in ws.list_projects():
-        if not mcp_client.configured() or not due(project):
+        # رتبه‌ها برای اولین بار منتظر دور روز بعد نمی‌مانند
+        job = run if due(project) else ranks.refresh if ranks.waiting(project) and _status(project["slug"]).get("ok", True) else None
+        if not job or not mcp_client.configured():
             continue
         try:
-            run(project["slug"])
+            job(project["slug"])
         except Exception as exc:  # noqa: BLE001
             print(f"به‌روزرسانی خودکار {project['slug']}: {exc!r}", file=sys.stderr, flush=True)
             _note(project["slug"], [f"خطای داخلی: {type(exc).__name__}"])
@@ -144,7 +147,7 @@ def overview(projects: list[dict]) -> list[dict]:
         kept, found, status = actions.load(slug), actions.suggest(slug, data), _status(slug)
         fetched = [s["fetched_at"] for s in data["sources"].values()]
         top = [f for f in found if kept.get(f["id"], {}).get("status", "todo") == "todo"]
-        item.update(totals=data["totals"], daily=[r["clicks"] for r in sorted(data["daily"]["current"], key=lambda r: r["date"])], view=data["view"], week=_week(data["daily"]["current"]), alerts=alerts(data) + followup.alerts(slug),
+        item.update(totals=data["totals"], daily=[r["clicks"] for r in sorted(data["daily"]["current"], key=lambda r: r["date"])], view=data["view"], week=_week(data["daily"]["current"]), alerts=alerts(data) + followup.alerts(slug) + ranks.alerts(slug), words=ranks.headline(slug),
                     fetched_at=max(fetched) if fetched else None, open=len(top), doing=sum(i["status"] == "doing" for i in kept.values()),
                     top=[{k: t[k] for k in ("url", "label", "kinds", "gain")} for t in top[:2]], auto_error=status["errors"][0] if status.get("errors") else "")
     return out

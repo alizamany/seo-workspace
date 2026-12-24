@@ -26,6 +26,7 @@ export async function home({ root, state }) {
       el('div', {}, el('span', { cls: 'muted small' }, 'هفتهٔ اخیر'), el('strong', { cls: 'big' }, num(p.week?.current)), p.week ? pct(p.week.current, p.week.previous) : ''),
       p.daily.length > 1 ? spark(p.daily) : el('span')] : el('p', { cls: 'muted wide' }, project.gsc ? 'هنوز داده‌ای گرفته نشده است.' : 'سرچ کنسول ندارد؛ مسیر شروع از صفر.'),
     el('div', { cls: 'notes' }, p.alerts?.map((a) => el('p', { cls: 'down' }, digits(a.text))), p.auto_error && !viewer && el('p', { cls: 'small muted' }, `به‌روزرسانی خودکار کامل نشد: ${p.auto_error}`),
+      p.words && el('p', {}, el('a', { href: `#/${p.slug}/ranks` }, `${num(p.words.first)} از ${num(p.words.words)} کلمهٔ هدف در صفحهٔ اول`), p.words.before !== null && p.words.before !== p.words.first && el('span', { cls: 'muted' }, ` (۲۸ روز قبل ${num(p.words.before)})`)),
       p.top?.length > 0 && el('p', {}, 'اول این‌ها: ', p.top.map((a, i) => [i ? '، ' : '', pageLink(a.url, a.label)])),
       t && el('a', { href: `#/${p.slug}/actions` }, `${num(p.open)} اقدام باز`, p.doing ? `، ${num(p.doing)} در حال انجام` : '')));
   }));

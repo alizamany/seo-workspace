@@ -1,5 +1,6 @@
 import { ago, api, el, go, listing, num, pageLink, range, signed } from './core.js';
 import { rankMap, trend } from './charts.js';
+import { ranksPanel } from './ranks.js';
 
 const change = (value, goodUp = true, suffix = '') => el('bdi', { cls: !value ? '' : (value > 0) === goodUp ? 'up' : 'down' }, signed(value, suffix));
 
@@ -49,7 +50,7 @@ export async function dashboard({ root, project, params, state }) {
           el('span', { cls: `tag ${{ قوی: 'strong', متوسط: 'mid' }[c.strength] || ''}` }, c.strength), el('span', { cls: 'muted small' }, `${num(c.impressions)} نمایش`),
           c.variants.length > 1 && el('span', { cls: 'muted small' }, `${num(c.variants.length)} املای مختلف`)),
         c.pages.slice(0, 5).map((p) => el('div', { cls: 'share' }, pageLink(p.page, p.label),
-          el('div', { cls: 'bar' }, el('i', { style: `width:${Math.min(100, p.share)}%` })),
+          el('div', { cls: 'gauge' }, el('i', { style: `width:${Math.min(100, p.share)}%` })),
           el('span', {}, `${num(p.share)}٪، جایگاه ${num(p.position)}`))))),
       cases.length > 5 && el('button', { cls: 'link small', onclick: () => { all = !all; drawCases(); } }, all ? 'نمایش کمتر' : `نمایش هر ${num(cases.length)} مورد`) || '',
       cases.length ? '' : el('p', { cls: 'muted' }, 'موردی پیدا نشد.'));
@@ -96,6 +97,6 @@ export async function dashboard({ root, project, params, state }) {
       el('span', { cls: 'key' }, el('i', { style: 'background:var(--accent)' }), 'دورهٔ فعلی'),
       data.daily.previous.length > 0 && el('span', { cls: 'key' }, el('i', { style: 'background:#8f8b7e' }), 'دورهٔ قبل'),
       el('select', { 'aria-label': 'سنجه', onchange: (e) => drawChart(e.target.value) }, el('option', { value: 'clicks' }, 'کلیک'), el('option', { value: 'impressions' }, 'نمایش')))), chart) : '',
-    lists);
+    ranksPanel(project, data.ranks), lists);
   draw();
 }

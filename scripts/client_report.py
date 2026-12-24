@@ -17,21 +17,23 @@ import actions
 import content
 import followup
 import normalize as nz
+import ranks
 import reportage
 import schedule
 import workspace as ws
 
 FONT = Path(__file__).resolve().parent.parent / "app" / "static" / "fonts" / "Vazirmatn.woff2"
-PARTS = ("summary", "chart", "winners", "firsts", "losers", "work", "published", "results", "next")
+PARTS = ("summary", "chart", "ranks", "winners", "firsts", "losers", "work", "published", "results", "next")
 TEXTS = ("summary", "work", "next")
 ROWS, FIRST_MIN = 5, 10
-PUBLISHED_ROWS = 12
+PUBLISHED_ROWS, RANK_ROWS = 12, 12
 RESULT_DAYS = 120
 MAX_TEXT = 6000
 _lock = threading.RLock()
 
 WORDS = {
-    "fa": {"title": "گزارش سئو", "versus": "در مقایسه با", "by": "تهیه‌کننده", "summary": "خلاصه", "chart": "کلیک روزانه از گوگل", "now": "این دوره", "before": "دورهٔ قبل", "winners": "صفحه‌هایی که رشد کردند",
+    "fa": {"title": "گزارش سئو", "versus": "در مقایسه با", "by": "تهیه‌کننده", "summary": "خلاصه", "chart": "کلیک روزانه از گوگل", "now": "این دوره", "before": "دورهٔ قبل", "ranks": "رتبهٔ کلمه‌های هدف", "winners": "صفحه‌هایی که رشد کردند",
+           "r_first": "{n} از {all} کلمهٔ هدف در صفحهٔ اول گوگل است{old}.", "r_old": " (دورهٔ قبل {n})", "r_top": "{n} کلمهٔ پرنمایش‌تر:", "r_none": "هنوز در نتیجه‌ها دیده نمی‌شود: {n} کلمه.", "unseen": "دیده نشد", "was": "قبلاً",
            "firsts": "عبارت‌هایی که به صفحهٔ اول گوگل رسیدند", "losers": "صفحه‌هایی که کلیک کمتری گرفتند", "work": "کارهای انجام‌شده", "published": "صفحه‌های تازه و نتیجهٔ آن‌ها", "live_on": "انتشار", "stage": "تا کجا رسیده", "rungs": followup.RUNGS, "results": "اثر کارهای قبلی", "next": "قدم‌های بعدی",
            "clicks": "کلیک", "impressions": "نمایش", "position": "میانگین جایگاه", "ctr": "نرخ کلیک", "page": "صفحه", "query": "عبارت", "change": "تغییر", "from": "از", "home": "صفحهٔ اصلی", "week": "کلیک هفتگی", "site": "کل سایت در همین مدت",
            "s_clicks": "سایت در این دوره {n} کلیک از جست‌وجوی گوگل گرفت؛ {change}.", "s_more": "{p} بیشتر از دورهٔ قبل", "s_less": "{p} کمتر از دورهٔ قبل", "s_same": "تقریباً برابر دورهٔ قبل", "s_new": "دورهٔ قبل کلیکی ثبت نشده بود",
@@ -39,7 +41,8 @@ WORDS = {
            "note": "عددها از Google Search Console هستند و فقط جست‌وجوی گوگل را نشان می‌دهند. گوگل بخشی از عبارت‌های کم‌تکرار را گزارش نمی‌کند. هم‌زمانی یک کار و یک تغییر به‌تنهایی علت را ثابت نمی‌کند؛ فصل، رقیب و به‌روزرسانی‌های گوگل هم اثر دارند.",
            "do": {"technical": "رفع مشکل فنی", "recover": "برگرداندن کلیک ازدست‌رفته", "title": "بهبود عنوان و توضیح نتیجه", "strengthen": "تقویت برای رسیدن به نتیجه‌های بالاتر", "cannibal": "رفع هم‌خوری صفحه‌ها", "content": "تکمیل محتوا", "create": "ساخت صفحه"}, "write": "محتوای صفحهٔ {name}",
            "good": "بهتر از کل سایت", "bad": "پایین‌تر از کل سایت", "info": "هم‌سو با کل سایت"},
-    "de": {"title": "SEO-Bericht", "versus": "im Vergleich zu", "by": "Erstellt von", "summary": "Zusammenfassung", "chart": "Klicks pro Tag aus der Google-Suche", "now": "Dieser Zeitraum", "before": "Vorheriger Zeitraum", "winners": "Seiten mit mehr Klicks",
+    "de": {"title": "SEO-Bericht", "versus": "im Vergleich zu", "by": "Erstellt von", "summary": "Zusammenfassung", "chart": "Klicks pro Tag aus der Google-Suche", "now": "Dieser Zeitraum", "before": "Vorheriger Zeitraum", "ranks": "Positionen der wichtigsten Suchbegriffe", "winners": "Seiten mit mehr Klicks",
+           "r_first": "Auf Seite 1 von Google: {n} von {all} Ziel-Suchbegriffen{old}.", "r_old": " (zuvor {n})", "r_top": "Die {n} Suchbegriffe mit den meisten Impressionen:", "r_none": "Noch nicht in den Suchergebnissen: {n}.", "unseen": "nicht sichtbar", "was": "zuvor",
            "firsts": "Suchbegriffe, die es auf Seite 1 geschafft haben", "losers": "Seiten mit weniger Klicks", "work": "Erledigte Arbeiten", "published": "Neue Seiten und ihr Stand", "live_on": "Veröffentlicht", "stage": "Stand bei Google", "rungs": ("Veröffentlicht", "Indexiert", "In den Suchergebnissen", "Seite 1", "Top 3"), "results": "Wirkung früherer Arbeiten", "next": "Nächste Schritte",
            "clicks": "Klicks", "impressions": "Impressionen", "position": "Ø Position", "ctr": "Klickrate", "page": "Seite", "query": "Suchbegriff", "change": "Veränderung", "from": "von", "home": "Startseite", "week": "Klicks pro Woche", "site": "Gesamte Website im selben Zeitraum",
            "s_clicks": "Die Website erhielt in diesem Zeitraum {n} Klicks aus der Google-Suche, {change}.", "s_more": "{p} mehr als im vorherigen Zeitraum", "s_less": "{p} weniger als im vorherigen Zeitraum", "s_same": "etwa so viele wie im vorherigen Zeitraum", "s_new": "im vorherigen Zeitraum gab es keine Klicks",
@@ -47,7 +50,8 @@ WORDS = {
            "note": "Die Zahlen stammen aus der Google Search Console und zeigen nur die Google-Suche. Google weist einen Teil der seltenen Suchanfragen nicht aus. Dass eine Arbeit und eine Veränderung zeitlich zusammenfallen, beweist noch keine Ursache; auch Saison, Wettbewerb und Google-Updates wirken mit.",
            "do": {"technical": "Technisches Problem beheben", "recover": "Verlorene Klicks zurückholen", "title": "Titel und Beschreibung verbessern", "strengthen": "Für bessere Positionen ausbauen", "cannibal": "Überschneidung von Seiten auflösen", "content": "Inhalt ergänzen", "create": "Seite erstellen"}, "write": "Inhalt für die Seite {name}",
            "good": "besser als die gesamte Website", "bad": "schwächer als die gesamte Website", "info": "im Rahmen der gesamten Website"},
-    "en": {"title": "SEO report", "versus": "compared with", "by": "Prepared by", "summary": "Summary", "chart": "Daily clicks from Google Search", "now": "This period", "before": "Previous period", "winners": "Pages that gained clicks",
+    "en": {"title": "SEO report", "versus": "compared with", "by": "Prepared by", "summary": "Summary", "chart": "Daily clicks from Google Search", "now": "This period", "before": "Previous period", "ranks": "Target keyword positions", "winners": "Pages that gained clicks",
+           "r_first": "On page one of Google: {n} of {all} target keywords{old}.", "r_old": " (previously {n})", "r_top": "The {n} keywords with the most impressions:", "r_none": "Not in the search results yet: {n}.", "unseen": "not visible", "was": "was",
            "firsts": "Search terms that reached page one", "losers": "Pages that lost clicks", "work": "Work completed", "published": "New pages and how they are doing", "live_on": "Published", "stage": "Status in Google", "rungs": ("Published", "Indexed", "Appearing in results", "Page one", "Top three"), "results": "Effect of earlier work", "next": "Next steps",
            "clicks": "Clicks", "impressions": "Impressions", "position": "Average position", "ctr": "Click-through rate", "page": "Page", "query": "Search term", "change": "Change", "from": "from", "home": "Home page", "week": "Clicks per week", "site": "Whole site over the same time",
            "s_clicks": "The site received {n} clicks from Google Search in this period, {change}.", "s_more": "{p} more than in the previous period", "s_less": "{p} fewer than in the previous period", "s_same": "about the same as in the previous period", "s_new": "with none recorded in the previous period",
@@ -139,6 +143,17 @@ def firsts(data: dict) -> list[dict]:
     return sorted((r for r in rows.values() if r["pos_cur"] and r["pos_prev"] and r["pos_prev"] > 10.5 >= r["pos_cur"] and r["impr_cur"] >= FIRST_MIN), key=lambda r: -r["impr_cur"])
 
 
+def targets(slug: str, data: dict) -> dict | None:
+    """کلمه‌های هدف در همین دو دوره. دوره‌ای که سرچ کنسول در آن داده ندارد به کارفرما افت رتبه نشان داده نمی‌شود."""
+    found = ranks.compare(slug, data["view"]["current"], data["view"]["previous"]) if data["view"] else None
+    return found if found and found["rows"] and found["quiet"] != "now" else None
+
+
+def _first(found: dict, lang: str) -> str:
+    w, before = WORDS[lang], ranks.first_page(found["before"])
+    return w["r_first"].format(n=number(ranks.first_page(found["now"]), lang), all=number(len(found["rows"]), lang), old="" if before is None else w["r_old"].format(n=number(before, lang)))
+
+
 def _path(url: str, data: dict, lang: str) -> str:
     path = nz.short_page(url, data["project"]["site_url"])
     return WORDS[lang]["home"] if path in ("", "/") else f"\u2066{path}\u2069"  # مسیر وسط متن راست‌به‌چپ به هم نمی‌ریزد
@@ -162,6 +177,8 @@ def drafts(slug: str, data: dict, lang: str) -> dict:
         lines.append(w["s_seen"].format(n=number(now["impressions"], lang), pos=number(now["position"], lang, 1), old=number(before["position"], lang, 1)))
         if risen := len(firsts(data)):
             lines.append(w["s_first"] if risen == 1 else w["s_firsts"].format(n=number(risen, lang)))
+        if aimed := targets(slug, data):
+            lines.append(_first(aimed, lang))
     kept = actions.load(slug)
     since = data["view"]["current"][0] if data["view"] else ""
     work = [(i["done_at"], f"{_path(i['url'], data, lang)}: {_note(i['note'], lang) or '، '.join(w['do'][k] for k in i.get('kinds', []) if k in w['do']) or w['do']['content']}") for i in kept.values() if i["status"] == "done" and i["done_at"] >= since]
@@ -236,10 +253,10 @@ STYLE = """:root{--ink:#1b1a17;--soft:#605e57;--line:#e5e3dd;--accent:#5f5b16;--
 body{margin:0;background:#fff;color:var(--ink);font:15px/1.75 Vazirmatn,"Segoe UI",Tahoma,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 main{max-width:800px;margin:0 auto;padding:44px 20px 32px}h1{font-size:30px;line-height:1.35;margin:0}h2{font-size:17px;margin:0 0 .5rem}p{margin:0 0 .35rem}bdi.num{unicode-bidi:isolate}
 header{border-bottom:3px solid var(--accent);padding-bottom:18px;margin-bottom:26px;display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap}header p{color:var(--soft);margin:0}.by{text-align:end}
-section{margin:0 0 30px;break-inside:avoid}.long{break-inside:auto}.figures{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border-block:1px solid var(--line);margin-bottom:30px}.figures div{padding:14px 16px 12px 0;padding-inline:0 16px}
+section{margin:0 0 30px;break-inside:avoid}.long{break-inside:auto}h2,.long>p,thead{break-after:avoid}tr{break-inside:avoid}.long tr:nth-child(-n+2){break-after:avoid}.after{break-before:avoid}.figures{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border-block:1px solid var(--line);margin-bottom:30px}.figures div{padding:14px 16px 12px 0;padding-inline:0 16px}
 .figures div+div{border-inline-start:1px solid var(--line);padding-inline-start:16px}.figures span{color:var(--soft);font-size:13px;display:block}.figures strong{font-size:27px;line-height:1.35;display:block}.figures small{color:var(--soft);font-size:12.5px}
 .up{color:var(--up)}.down{color:var(--down)}table{width:100%;border-collapse:collapse}th{font-weight:500;color:var(--soft);font-size:13px;text-align:start;padding:4px 0}td{border-top:1px solid var(--line);padding:7px 0;vertical-align:top;overflow-wrap:anywhere}
-th.n,td.n{text-align:end;white-space:nowrap;padding-inline-start:18px}.url{unicode-bidi:isolate}ul,ol{margin:0;padding-inline-start:1.3em}li{margin:.2rem 0}li small,td small{color:var(--soft)}
+th.n,td.n{text-align:end;white-space:nowrap;padding-inline-start:18px}.url{unicode-bidi:isolate}.after{color:var(--soft);margin-top:.5rem}ul,ol{margin:0;padding-inline-start:1.3em}li{margin:.2rem 0}li small,td small{color:var(--soft)}
 svg{width:100%;height:auto;display:block;direction:ltr}svg text{font:12px Vazirmatn,"Segoe UI",Tahoma,sans-serif;fill:var(--soft)}.grid{stroke:var(--line)}path{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
 path.new{stroke:var(--accent)}path.old{stroke:var(--old)}.legend{color:var(--soft);font-size:13px;margin-top:6px}.legend i{display:inline-block;width:18px;height:3px;border-radius:2px;vertical-align:middle;margin-inline:0 6px}.legend i+i,.legend i.old{margin-inline-start:16px}
 i.new{background:var(--accent)}i.old{background:var(--old)}.note{color:var(--soft);font-size:12.5px;border-top:1px solid var(--line);padding-top:14px}
@@ -276,7 +293,18 @@ def render(slug: str, view: str = "", lang: str = "", embed: bool = False) -> tu
     def result(row: dict) -> list[str]:
         note = f"<br><small>{esc(row['note'])}</small>" if row["note"] else ""
         weekly = [number(v, lang, 1) for v in row["clicks"]]
-        return [f'<bdi class="url">{esc(row["page"])}</bdi>{note}', f'<bdi>{weekly[1]}</bdi> <small>{w["from"]} {weekly[0]}</small>', f'{moved(row["page_pct"], pct=True)}<br><small>{w[row["level"]]}</small>']
+        return [f'<bdi class="url">{esc(row["page"])}</bdi>{note}', f'<bdi>{weekly[1]}</bdi> <small>{w["was"]} {weekly[0]}</small>', f'{moved(row["page_pct"], pct=True)}<br><small>{w[row["level"]]}</small>']
+
+    def aims(found: dict | None) -> str:
+        if not found:
+            return ""
+        spot = lambda m: number(m["position"], lang, 1) if m["impressions"] else w["unseen"]
+        old = lambda r: f' <small>{w["was"]} {spot(r["before"])}</small>' if found["before"] else ""
+        cls = lambda r: {"up": " up", "new": " up", "down": " down", "lost": " down"}.get(r["move"], "")
+        seen = [r for r in found["rows"] if r["now"]["impressions"] or found["before"] and r["before"]["impressions"]]
+        rows = [[f'<bdi>{esc(r["keyword"])}</bdi>', f'<bdi class="num{cls(r)}">{spot(r["now"])}</bdi>{old(r)}', number(r["now"]["impressions"], lang), number(r["now"]["clicks"], lang)] for r in seen[:RANK_ROWS]]
+        missing = len(found["rows"]) - len(seen)
+        return f'<p>{_first(found, lang)}{" " + w["r_top"].format(n=number(RANK_ROWS, lang)) if len(seen) > RANK_ROWS else ""}</p>' + (table([w["query"], w["position"], w["impressions"], w["clicks"]], rows) if rows else "") + (f'<p class="after">{w["r_none"].format(n=number(missing, lang))}</p>' if missing else "")
 
     def block(name: str, body: str, long: bool = False) -> str:
         return f'<section{" class=long" if long else ""}><h2>{w[name]}</h2>{body}</section>' if show(name) and body else ""
@@ -292,8 +320,9 @@ def render(slug: str, view: str = "", lang: str = "", embed: bool = False) -> tu
         block("summary", "".join(f"<p>{t}</p>" for t in lines(texts["summary"])), True),
         f'<div class="figures">{figure("clicks")}{figure("impressions")}{figure("position", False, 1)}{figure("ctr", True, 2, True)}</div>',
         block("chart", _chart(data, lang)),
+        block("ranks", aims(targets(slug, data)), True),
         block("winners", pages([r for r in data["pages"]["winners"] if r["clicks_delta"] > 0])),
-        block("firsts", table([w["query"], w["impressions"], w["position"]], [[f'<bdi>{esc(r["label"])}</bdi>', number(r["impr_cur"], lang), f'{number(r["pos_cur"], lang, 1)} <small>{w["from"]} {number(r["pos_prev"], lang, 1)}</small>'] for r in risen[:ROWS + 3]]) if risen else ""),
+        block("firsts", table([w["query"], w["impressions"], w["position"]], [[f'<bdi>{esc(r["label"])}</bdi>', number(r["impr_cur"], lang), f'{number(r["pos_cur"], lang, 1)} <small>{w["was"]} {number(r["pos_prev"], lang, 1)}</small>'] for r in risen[:ROWS + 3]]) if risen else ""),
         block("losers", pages([r for r in data["pages"]["losers"] if r["clicks_delta"] < 0])),
         block("work", bullets(texts["work"]), True),
         block("published", table([w["page"], w["live_on"], w["stage"], w["position"], w["clicks"]], [[f'<bdi class="url">{esc(row[0])}</bdi>', *map(esc, row[1:])] for row in fresh]) if fresh else "", True),

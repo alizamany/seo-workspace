@@ -1,0 +1,90 @@
+{
+ "words": {
+  "کفشکوهنوردیمردانه": {
+   "keyword": "کفش کوهنوردی مردانه",
+   "from": [
+    "sample"
+   ],
+   "aim": ""
+  },
+  "خریدکفشکوهنوردی": {
+   "keyword": "خرید کفش کوهنوردی",
+   "from": [
+    "sample"
+   ],
+   "aim": "https://example.com/product-category/hiking-shoes/"
+  },
+  "راهنمایخریدکفشکوهنوردی": {
+   "keyword": "راهنمای خرید کفش کوهنوردی",
+   "from": [
+    "sample"
+   ],
+   "aim": ""
+  },
+  "کولهپشتیکوهنوردی": {
+   "keyword": "کوله پشتی کوهنوردی",
+   "from": [
+    "sample"
+   ],
+   "aim": ""
+  },
+  "چادرکوهنوردی": {
+   "keyword": "چادر کوهنوردی",
+   "from": [
+    "sample"
+   ],
+   "aim": ""
+  },
+  "کیسهخوابپر": {
+   "keyword": "کیسه خواب پر",
+   "from": [
+    "sample"
+   ],
+   "aim": ""
+  },
+  "هدلامپ": {
+   "keyword": "هدلامپ",
+   "from": [
+    "sample"
+   ],
+   "aim": ""
+  },
+  "وسایلکوهنوردیزمستانی": {
+   "keyword": "وسایل کوهنوردی زمستانی",
+   "from": [],
+   "aim": "",
+   "hand": true
+  },
+  "یخشکنکفش": {
+   "keyword": "یخ شکن کفش",
+   "from": [
+    "sample"
+   ],
+   "aim": ""
+  },
+  "باتومکوهنوردی": {
+   "keyword": "باتوم کوهنوردی",
+   "from": [
+    "sample"
+   ],
+   "aim": ""
+  },
+  "قیمتکفشکوهنوردی": {
+   "keyword": "قیمت کفش کوهنوردی",
+   "from": [],
+   "aim": "",
+   "hand": true,
+   "page": "https://example.com/product-category/hiking-shoes/"
+  }
+ },
+ "off": {},
+ "trackers": [
+  {
+   "id": "sample",
+   "name": "کلمه‌های اصلی فروشگاه",
+   "keywords": 9,
+   "country": "irn"
+  }
+ ],
+ "skip": []
+}

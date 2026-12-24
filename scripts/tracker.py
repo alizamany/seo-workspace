@@ -68,6 +68,12 @@ def rows(slug: str, project_id: str) -> list[dict]:
     return list(out.values())
 
 
+def words(project_id: str) -> list[dict]:
+    """کلمه‌های یک پروژهٔ پایش با صفحهٔ هدفی که در سئو سیگنال نوشته شده است؛ بدون عدد."""
+    found = _ask("ranktracker_project", {"project_id": project_id}, dict).get("keywords") or []
+    return [{"keyword": word, "page": str(w.get("target_page") or "")} for w in found if nz.query_key(word := kw.tidy(w.get("keyword")))]
+
+
 def add_all(slug: str, ids: list) -> dict:
     known = {p["id"] for p in projects()}
     ids = [str(i) for i in ids if str(i) in known][:MAX_AT_ONCE]

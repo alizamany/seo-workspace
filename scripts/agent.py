@@ -13,6 +13,7 @@ import followup
 import intake
 import keywords as kw
 import pack_context
+import ranks
 import reportage
 import schedule
 import tasks
@@ -37,7 +38,7 @@ TARGET = {"cluster": {**TEXT, "description": "Page id from project_status, for t
           "query": {**TEXT, "description": "Search query, for query-drop or brief"}, "reportage": {**TEXT, "description": "Reportage id from project_status"}}
 TOOLS = [
     _tool("list_projects", "فهرست پروژه‌ها", "List the SEO projects this user can work on.", {}, [], True),
-    _tool("project_status", "وضعیت پروژه", "Steps of a project, the next open step, the tasks that fit it, and the state of every page: needs a brief, needs text, waiting for approval, or live.", {"project": PROJECT}, ["project"], True),
+    _tool("project_status", "وضعیت پروژه", "Steps of a project, the next open step, the tasks that fit it, the state of every page (needs a brief, needs text, waiting for approval, or live), and the target keywords with their Google positions and next step.", {"project": PROJECT}, ["project"], True),
     _tool("get_task", "گرفتن تسک", "Get one task as Markdown: instructions plus the project's real data, rules and context.",
           {"project": PROJECT, "task": {**TEXT, "description": "Task id from project_status, e.g. site-structure"}, **TARGET, "notes": {**TEXT, "description": "Extra wishes of the user"}}, ["project", "task"], True),
     _tool("save_answer", "ذخیرهٔ جواب در پروژه", "Save the finished answer in the project. For tasks that end with a table (seed-ideas, map-review, site-structure, site-slugs, site-attributes, blog-ideas) the table also updates the project's draft, and page-content fills the text of that page, unless the user has already approved it; the user approves and publishes in the dashboard.",
@@ -102,6 +103,7 @@ def _status(user: dict, args: dict) -> str:
         "tasks": [{"task": b["id"], "title": b["title"], "description": b["description"], "needs": b["required"]} for b in _fitting(project)],
         "pages": [{"cluster": b["id"], "name": b["name"], "section": b["section"], "wave": b["wave"], "state": b["state"], "date": dates.get(b["id"], ""), **({"feedback": wishes[b["id"]]} if b["id"] in wishes else {})} for b in content.queue(slug) if b["planned"]][:200],
         "published_pages_needing_work": followup.brief(slug),
+        "target_words": ranks.brief(slug),
         "reportages": [{"reportage": r["id"], "keyword": r["keyword"]} for r in reportage.view(slug)["items"]],
     }, ensure_ascii=False, indent=1)
 

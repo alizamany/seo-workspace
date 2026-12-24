@@ -172,7 +172,7 @@ td:first-child:not(:has(>input)){min-width:165px}td .tag{white-space:normal;disp
 .case{padding:.75rem 0;border-top:1px solid var(--line)}
 .case:first-child{border-top:0}
 .share{display:grid;grid-template-columns:minmax(0,1fr) 120px 175px;gap:.8rem;align-items:center;font-size:.88rem;margin-top:.3rem}
-.share .bar{height:8px;background:var(--ground);border-radius:4px}.share .bar i{display:block;height:100%;background:var(--accent);border-radius:4px}
+.share .gauge{height:8px;background:var(--side);border-radius:4px}.share .gauge i{display:block;height:100%;background:var(--accent);border-radius:4px}
 
 svg{display:block;width:100%;height:auto;direction:ltr;overflow:visible}
 svg text{font-family:Vazirmatn;fill:var(--soft);font-size:12px}
@@ -251,13 +251,27 @@ main[data-width=narrow] .write{grid-template-columns:minmax(0,1fr)}
 .ladder{list-style:none;margin:1.1rem 0 .2rem;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1.4rem}.ladder strong{display:block;font-size:1.75rem;font-weight:700;line-height:1.4}.ladder span{display:block;color:var(--soft);font-size:.9rem}
 .ladder i{display:block;height:6px;border-radius:3px;background:var(--side);margin:.35rem 0 .45rem}.ladder i::before{content:"";display:block;height:100%;width:calc(var(--n)*100%);background:var(--accent);border-radius:3px}
 .watch{list-style:none;margin:0;padding:0}.watch>li{display:grid;grid-template-columns:minmax(0,1fr) 180px minmax(0,1.5fr);gap:.7rem 1.8rem;padding:1.15rem 0;border-top:1px solid var(--line)}.watch>li:first-child{border-top:0}
-.key{display:flex;gap:.5rem;align-items:baseline;margin:.1rem 0 .4rem}.key i{flex:none;width:4px;height:.9rem;background:#d3cc7c;align-self:center}.todo-next .finish{grid-template-columns:150px minmax(0,1fr)}.todo-next .finish .btn{justify-self:start}
+.marked{display:flex;gap:.5rem;align-items:baseline;margin:.1rem 0 .4rem}.marked i{flex:none;width:4px;height:.9rem;background:#d3cc7c;align-self:center}.todo-next .finish{grid-template-columns:150px minmax(0,1fr)}.todo-next .finish .btn{justify-self:start}
 .watch .who>strong{font-size:1.02rem}.watch .url{overflow-wrap:anywhere}.rungs{display:flex;gap:3px;margin:.55rem 0 .35rem}.rungs i{height:5px;flex:1;border-radius:3px;background:var(--line)}.rungs i.on{background:var(--olive)}
 .todo-next>p{max-width:75ch}.todo-next .row{gap:.4rem 1rem;margin-top:.55rem}.inner{grid-column:1/-1;background:var(--ground);border:1px solid var(--line);border-radius:12px;padding:1.1rem 1.3rem;display:grid;grid-template-columns:minmax(0,1fr);gap:1.4rem}
 .inner .seg{min-width:15rem}.inner .two{gap:1.4rem 2rem}.inner .table{margin-top:.4rem}.facts{margin:.5rem 0 0}.facts>div,.log li{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:.2rem 1rem;padding:.3rem 0;border-top:1px solid var(--line);font-size:.92rem}.facts>div:first-child,.log li:first-child{border-top:0}
 .facts dt{color:var(--soft)}.facts dd{margin:0;overflow-wrap:anywhere}.log{list-style:none;margin:.5rem 0 0;padding:0}.log li{grid-template-columns:6.5rem minmax(0,1fr)}.tune{border-top:1px solid var(--line);padding-top:1rem;display:grid;gap:.9rem}.tune .inline{align-items:flex-end}
 main[data-width=narrow] .watch>li{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr)}main[data-width=narrow] .watch .todo-next{grid-column:2;grid-row:1/3}
 @media(max-width:1000px){.watch>li,main[data-width=narrow] .watch>li{grid-template-columns:minmax(0,1fr)}main[data-width=narrow] .watch .todo-next{grid-column:auto;grid-row:auto}.rungs{max-width:15rem}}
+
+/* رتبه‌ها: یک جدول از کلمه‌ها؛ هر ردیف با کلیک باز می‌شود و جزئیات همان‌جا می‌آید */
+.key.tint i{width:11px;height:11px;border-radius:3px}.panel>header>div>p strong{font-weight:700}
+.words th,.words td{padding:.6rem .7rem}.words>tbody>tr>td{vertical-align:middle}.words .word{font-weight:600;font-size:.98rem;text-align:start;text-decoration:none;color:var(--ink)}.words .word:hover{text-decoration:underline}.words .word[aria-expanded=true]{color:var(--accent)}
+.words .word::before{content:"";display:inline-block;width:.42em;height:.42em;margin-inline-end:.55em;border:solid var(--soft);border-width:0 0 1.5px 1.5px;transform:rotate(45deg) translate(.1em,-.1em)}.words .word[aria-expanded=true]::before{transform:rotate(-45deg)}.words td:first-child>.small{padding-inline-start:.98em}
+.legend{display:flex;flex-wrap:wrap;gap:.2rem 1.2rem}.legend .key{white-space:nowrap}.words .reach{text-align:center}.words .acts-in{display:flex;flex-wrap:wrap;gap:.1rem .9rem;margin-top:.15rem}.words .quiet{color:var(--soft)}.words+.btn{margin-top:.8rem}
+.words .trail{width:130px}.mini{width:116px;height:34px;display:block}.words td strong{font-weight:600}.words .todo{width:30%;min-width:230px}.words .todo>.tag{margin-inline-end:.45rem}
+.words tr:has(+tr:not([hidden]) .inner)>td{border-bottom-color:transparent}.words .inner{width:0;min-width:100%;margin-bottom:.6rem}.words .inner table td{vertical-align:top}
+.sorts{display:grid;gap:1.5rem;margin-top:1.2rem}.sorts .checks{margin-top:.2rem}
+.moves{list-style:none;margin:.4rem 0 0;padding:0}.moves li{display:flex;gap:1rem;justify-content:space-between;padding:.32rem 0;border-top:1px solid var(--line)}.moves li:first-child{border-top:0}.moves li>span{white-space:nowrap}
+main[data-width=narrow] .words .trail{display:none}
+@media(max-width:1000px){.words .trail{display:none}}
+/* روی گوشی هر کلمه یک بلوک است: نام و جایگاه کنار هم، کار بعدی زیرشان */
+@media(max-width:760px){.words thead,.words .extra,.words .reach{display:none}.words,.words tbody{display:block}.words tr:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.3rem .8rem;border-top:1px solid var(--line);padding:.7rem 0}.words tr:has(.inner){border-top:0}.words>tbody>tr>td{border:0;padding:0;min-width:0!important}.words .todo,.words td[colspan]{grid-column:1/-1;width:auto}.words .inner tr:not([hidden]){display:table-row}.words .inner{width:auto}.words .inner table{display:table}.words .inner thead{display:table-header-group}.words .inner tbody{display:table-row-group}}
 @media(max-width:760px){.ladder{gap:.7rem}.ladder strong{font-size:1.3rem}.ladder span{font-size:.76rem;line-height:1.5}.inner{padding:.9rem}}
 
 /* بستهٔ زمینه: نوار ابزار ثابت، تنظیمات کنار، سند در وسط */

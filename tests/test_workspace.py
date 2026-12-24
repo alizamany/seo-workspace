@@ -50,6 +50,7 @@ import normalize as nz  # noqa: E402
 import oauth  # noqa: E402
 import onpage  # noqa: E402
 import pack_context as pc  # noqa: E402
+import ranks  # noqa: E402
 import render_html  # noqa: E402
 import reportage  # noqa: E402
 import structure  # noqa: E402
@@ -2758,6 +2759,327 @@ class FollowUp(unittest.TestCase):
         self.assertEqual((roles["follow_list"], roles["follow_page"], roles["follow_action"]), ("viewer", "viewer", "editor"))
         with self.assertRaises(ws.WorkspaceError):
             followup.numbers("sample-site")
+
+
+class Ranks(unittest.TestCase):
+    """رتبهٔ کلمه‌های هدف با پایش سئو سیگنال و سرچ کنسول ساختگی."""
+
+    def setUp(self):
+        shutil.rmtree(TMP / "projects/rk", ignore_errors=True)
+        ws.create_project({"slug": "rk", "name": "Rk", "site_url": SITE, "language": "fa", "mode": "optimize", "gsc": "yes", "min_impressions": 1})
+        self.addCleanup(shutil.rmtree, TMP / "projects/rk", True)
+        self.asked, self.shown, self.lists, self.signal, self.today = [], {}, {}, True, date.today()
+        tracker._cache.clear()
+        self.addCleanup(tracker._cache.clear)
+        for name, fake in (("call", self.call), ("configured", lambda server="marketmetrik": self.signal if server == "seosignal" else True)):
+            patch = mock.patch.object(mcp_client, name, fake)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def ago(self, days):
+        return (self.today - timedelta(days=days)).isoformat()
+
+    def show(self, query, *parts):
+        """هر بخش: از چند روز پیش، تا چند روز پیش، نمایش و کلیک روزانه، جایگاه، صفحه (چند صفحه یعنی هم‌زمان)."""
+        self.shown.setdefault(query, []).extend(parts)
+
+    def call(self, tool, args, server="marketmetrik"):
+        self.asked.append((tool, args))
+        if server == "seosignal":
+            if self.signal == "down":
+                raise mcp_client.McpError("سرویس جواب نداد")
+            if tool == "ranktracker_projects":
+                return {"ok": True, "data": [{"id": int(k), "name": f"پایش {k}", "site_url": "https://www.test.com/", "keywords": len(v), "targets": [{"country": "irn"}]} for k, v in self.lists.items()]}
+            return {"ok": True, "data": {"keywords": [dict(zip(("keyword", "target_page"), w.split("|"))) for w in self.lists[args["project_id"]]]}}
+        self.assertEqual((tool, args["dimensions"][0], args["search_type"] if "search_type" in args else "web"), ("gsc_query", "query", "web"))
+        self.assertLess(len(args["query_regex"]), 4096)
+        test, by, found = re.compile(args["query_regex"]), args["dimensions"][1], {}
+        for query, parts in self.shown.items():
+            for start, end, views, clicks, position, *pages in parts if test.search(query) else ():
+                for n in range(start, end - 1, -1):
+                    if args["start_date"] <= self.ago(n) <= args["end_date"]:
+                        for at in [self.ago(n)] if by == "date" else [f"https://test.com{p}" for p in pages or ("/",)]:
+                            slot = found.setdefault((query, at), [0, 0, 0])
+                            slot[0], slot[1], slot[2] = slot[0] + clicks, slot[1] + views, slot[2] + views * position
+        rows = [{"query": q, by: at, "clicks": c, "impressions": i, "ctr": 0, "position": t / i} for (q, at), (c, i, t) in found.items()]
+        return {"site_url": args["site_url"], "range": [args["start_date"], args["end_date"]], "top_rows": rows, "row_count": len(rows)}
+
+    def refresh(self, **more):
+        reply = ranks.refresh("rk", today=self.today, **more)
+        self.assertEqual(reply["errors"], [])
+        return reply
+
+    def rows(self, baseline=""):
+        return {r["keyword"]: r for r in ranks.view("rk", baseline)["rows"]}
+
+    def words(self):
+        return {w["keyword"]: w for w in ranks.load("rk")["words"].values()}
+
+    def test_words_follow_seo_signal_and_the_user(self):
+        self.lists = {"1": ["کفش کوه", "چادر|/tents/", "كوله پشتي|https://evil.example/x"], "2": ["کفش کوه", "هدلامپ"]}
+        self.refresh()
+        self.assertEqual({k: (w["from"], w["aim"]) for k, w in self.words().items()}, {"کفش کوه": (["1", "2"], ""), "چادر": (["1"], "https://test.com/tents/"), "کوله پشتی": (["1"], ""), "هدلامپ": (["2"], "")})
+        self.assertEqual(ranks.add("rk", {"text": "كفش‌كوه\nکیسه خواب | /bags/\n\nکیسه‌خواب"}), {"added": 1})
+        self.assertEqual((self.words()["کفش کوه"]["hand"], self.words()["کیسه خواب"]["page"]), (True, "https://test.com/bags/"))
+        ranks.follow("rk", "2", False)                                                         # هدلامپ فقط آنجا بود
+        self.assertEqual(set(self.words()), {"کفش کوه", "چادر", "کوله پشتی", "کیسه خواب"})
+        ranks.follow("rk", "2", True)
+        self.assertIn("هدلامپ", self.words())
+        self.assertEqual(ranks.remove("rk", [nz.query_key("چادر"), nz.query_key("کیسه خواب"), "x"]), {"removed": 2})
+        self.refresh(force=True)
+        self.assertNotIn("چادر", self.words())                                                 # هم‌زمانی بعدی برش نمی‌گرداند
+        self.assertEqual(ranks.view("rk")["off"], 1)
+        ranks.restore("rk")
+        self.lists["1"] = ["کفش کوه", "چادر"]                                                   # کوله پشتی در سئو سیگنال پاک شد
+        self.refresh(force=True)
+        self.assertEqual(set(self.words()), {"کفش کوه", "چادر", "هدلامپ"})
+        self.signal = "down"
+        reply = ranks.refresh("rk", True, self.today)
+        self.assertEqual((reply["words"], len(reply["errors"])), (3, 1))
+        self.assertIn("سئو سیگنال", ranks.view("rk")["error"])
+        self.signal, self.lists = True, {}                                                     # خود پایش پاک شد؛ کلمه‌ها و تاریخچه می‌مانند
+        self.refresh(force=True)
+        self.assertEqual({w["hand"] for w in self.words().values()}, {True})
+        for bad in (lambda: ranks.add("rk", {"text": "کلاه | https://evil.example/x"}), lambda: ranks.change("rk", {"id": "x"}), lambda: ranks.add("sample-site", {"text": "کلاه"}), lambda: ranks.refresh("sample-site")):
+            with self.assertRaises(ws.WorkspaceError):
+                bad()
+        with mock.patch.object(ranks, "MAX_WORDS", 3), self.assertRaisesRegex(ws.WorkspaceError, "سقف"):
+            ranks.add("rk", {"items": [{"keyword": "کلاه"}]})
+        self.assertEqual(len(self.words()), 3)
+
+    def test_only_recent_days_are_asked_again(self):
+        ranks.add("rk", {"text": "کفش کوه\nچادر"})
+        self.show("کفش کوه", (400, 2, 10, 1, 6, "/shoes/"))
+        self.show("كفش‌كوه", (400, 2, 5, 0, 12, "/shoes/#size"))
+        self.refresh()
+        asked = lambda: [(a["start_date"], a["end_date"]) for t, a in self.asked if t == "gsc_query" and "date" in a["dimensions"]]
+        self.assertEqual(asked(), [(self.ago(2 + ranks.HISTORY - 1), self.ago(2))])
+        row = self.rows()["کفش کوه"]
+        self.assertEqual((row["now"]["impressions"], row["now"]["clicks"], row["now"]["position"]), (28 * 15, 28, 8))      # هر دو املا با وزن نمایش
+        self.assertEqual((row["page"]["url"], row["pages"]), ("https://test.com/shoes/", 1))
+        old = ranks._data("rk")
+        self.assertEqual((len(old["days"][nz.query_key("کفش کوه")]), old["days"][nz.query_key("چادر")]), (399, []))
+        self.asked, self.today = [], self.today + timedelta(days=1)
+        self.shown["کفش کوه"] = [(401, 10, 10, 1, 6, "/shoes/"), (9, 2, 20, 2, 6, "/shoes/")]    # عدد روزهای اخیر اصلاح شده است
+        self.refresh()
+        self.assertEqual(asked(), [(self.ago(2 + 1 + ranks.OVERLAP), self.ago(2))])              # چادر هم کلمهٔ قدیمی است و تاریخچه دوباره پرسیده نمی‌شود
+        days = ranks._data("rk")["days"][nz.query_key("کفش کوه")]
+        self.assertEqual([len({d[0] for d in days}) == len(days), [d[0] for d in days] == sorted(d[0] for d in days), days[-1][2], days[0][2]], [True, True, 25, 15])
+        ranks.add("rk", {"text": "هدلامپ"})
+        self.asked = []
+        self.refresh()
+        self.assertEqual(sorted(a["start_date"] for t, a in self.asked if "date" in a.get("dimensions", ())), [self.ago(2 + ranks.HISTORY - 1), self.ago(2 + ranks.OVERLAP)])
+        ws.update_project("rk", {"country": "deu"})                                             # کشور دیگر یعنی عددهای دیگر؛ همه از نو
+        self.asked = []
+        self.refresh()
+        self.assertEqual((len(asked()), asked()[0][0], {a["country"] for t, a in self.asked if t == "gsc_query"}), (1, self.ago(2 + ranks.HISTORY - 1), {"deu"}))
+        kept = ranks._data("rk")
+        for broken in ({"row_count": 900, "csv": "https://test.invalid/x.csv"}, {"site_url": "sc-domain:other.com"}):
+            with mock.patch.object(mcp_client, "call", lambda tool, args, server="marketmetrik": self.call(tool, args, server) | (broken if tool == "gsc_query" else {})), mock.patch.object(mcp_client, "download", side_effect=ws.WorkspaceError("نشد")):
+                self.assertEqual(len(ranks.refresh("rk", today=self.today)["errors"]), 1)
+        self.assertEqual([ranks._data("rk")[k] for k in ("days", "pages", "span")], [kept[k] for k in ("days", "pages", "span")])     # دادهٔ ناقص، دادهٔ قبلی را عوض نمی‌کند
+        self.assertTrue(ranks.view("rk")["error"])
+
+    def test_many_words_are_asked_in_small_groups(self):
+        ranks.add("rk", {"items": [{"keyword": f"خرید یک محصول با اسم نسبتاً طولانی و یکی مدل {n} برای فروشگاه"} for n in range(120)]})
+        self.refresh()                                                                         # طول regex در call سنجیده می‌شود
+        sizes = [a["query_regex"].count("|") + 1 for t, a in self.asked if t == "gsc_query" and "date" in a["dimensions"]]
+        self.assertEqual((sum(sizes), max(sizes) <= ranks.PER_ASK), (120, True))
+
+    def test_move_is_a_fair_comparison(self):
+        say = lambda now, before: ranks._move(*({"impressions": i, "position": p, "clicks": c} for i, p, c in (now, before)))
+        for now, before, expected in (
+            ((100, 5, 9), (100, 9, 3), ("up", 4)), ((100, 9, 3), (100, 5, 9), ("down", -4)), ((100, 5.6, 9), (100, 5, 9), ("same", -.6)), ((100, 30, 0), (100, 28, 0), ("same", -2)),
+            ((40, 3, 3), (100, 9, 3), ("less", 6)),                                            # میانگین بهتر شده، فقط چون کمتر نشان داده شده
+            ((40, 12, 1), (100, 6, 3), ("down", -6)), ((300, 12, 9), (100, 6, 3), ("more", -6)), ((300, 12, 1), (100, 6, 3), ("down", -6)),
+            ((0, None, 0), (100, 6, 3), ("lost", None)), ((100, 6, 3), (0, None, 0), ("new", None)), ((5, 6, 0), (8, 9, 0), ("few", None)), ((5, 6, 0), (20, 9, 0), ("few", None))):
+            self.assertEqual(say(now, before), expected, (now, before))
+        self.assertEqual([ranks.band(p) for p in (1, 3.5, 3.6, 10.5, 10.6, 20.5, 21, None)], [0, 0, 1, 1, 2, 2, 3, 4])
+
+    def test_silence_everywhere_is_not_a_drop(self):
+        ranks.add("rk", {"text": "کفش کوه\nچادر"})
+        for word in ("کفش کوه", "چادر"):
+            self.show(word, (300, 60, 20, 1, 5, "/a/"), (29, 2, 20, 1, 5, "/a/"))              # یک ماه قطعی
+        self.refresh()
+        found = ranks.view("rk")
+        self.assertEqual((found["quiet"], found["before"], found["moves"]["few"], ranks.alerts("rk")), ("before", None, 2, []))
+        self.assertTrue(any(w["blank"] for w in found["weeks"]))
+        self.assertIsNone(found["turn"])                                                       # افت و برگشت قطعی، نقطهٔ چرخش نیست
+        self.assertEqual(self.rows("quarter")["چادر"]["move"], "same")
+        for word in self.shown:
+            self.shown[word] = [(300, 30, 20, 1, 5, "/a/")]
+        self.refresh(force=True)
+        ws.write_text(ws.project_dir("rk") / "ranks-data.json", "{}")
+        self.refresh()
+        self.assertEqual((ranks.view("rk")["quiet"], {r["step"]["code"] for r in self.rows().values()}, len(ranks.alerts("rk"))), ("now", {"blackout"}, 1))
+        self.assertIsNone(client_report.targets("rk", {"view": {"current": [self.ago(29), self.ago(2)], "previous": [self.ago(57), self.ago(30)]}}))
+
+    def test_lasting_change_is_dated(self):
+        names = [f"کلمه {c}" for c in "ابپتثجچح"]
+        ranks.add("rk", {"text": "\n".join(names)})
+        for i, name in enumerate(names):
+            self.show(name, (300, 100, 20, 1, 5, "/a/"), (99, 2, 20, 0, 15 if i < 6 else 5, "/a/"))
+        self.refresh()
+        found = ranks.view("rk", "half")
+        self.assertEqual((found["turn"]["before"], found["turn"]["after"], abs(date.fromisoformat(found["turn"]["date"]) - self.today + timedelta(days=99)) <= timedelta(days=7)), (8, 2, True))
+        self.assertEqual((found["now"], found["before"], found["moves"]["down"]), ([0, 2, 6, 0, 0], [0, 8, 0, 0, 0], 6))
+        self.assertEqual(set(found["baselines"]), {"previous", "quarter", "half", "year"})     # همان ۱۶ ماهی که پرسیده شده
+        self.assertEqual(ranks.turning("rk"), found["turn"])
+        self.assertIsNone(ranks._turn([{"date": "x", "counts": [0, 5, 0, 0], "blank": False}] * 30))
+
+    def test_every_word_gets_one_next_step(self):
+        today = date.today()
+        page = lambda url, share, views=100, position=8: {"url": f"https://test.com{url}", "share": share, "impressions": views, "position": position, "clicks": 1}
+        measure = lambda views, position, clicks=0: {"impressions": views, "position": position, "clicks": clicks, "ctr": nz.ctr(clicks, views)}
+
+        def step(now, before=None, move="same", pages=(), **more):
+            facts = {"key": "کفش", "keyword": "کفش", "now": measure(*now), "before": measure(*(before or now)), "move": move, "site": SITE, "target": "", "pages": list(pages), "earlier": "", "cluster": None, "dropped": False, "volume": None, "followed": None,
+                     "usual": lambda spot: .3 / spot, "today": today, "acted": None, "indexed": True, **more}
+            facts["gain"] = ranks._gain(facts)
+            return ranks._step(facts)
+        fresh = {"id": "c1", "name": "کفش", "primary": "کفش", "url_status": "پیشنهادی"}
+        ready = {**fresh, "url_status": "موجود"}
+        none, home = (0, None), [page("/", 100)]
+        asked = [
+            (step(none, (200, 6), "lost", earlier="https://test.com/a/"), "bad", "lost"), (step(none, cluster=fresh), "todo", "unbuilt"), (step(none, target="https://test.com/a/", cluster=ready), "todo", "unseen"),
+            (step(none, target="https://test.com/a/", cluster={**ready, "primary": "چکمه"}), "todo", "unseen"), (step(none, dropped=True), "todo", "dropped"), (step(none), "todo", "unmapped"),
+            (step(none, target="https://test.com/a/", followed={"level": "bad", "code": "noindex", "title": "noindex دارد", "why": "بردارید.", "do": ["open"], "until": ""}), "todo", "page"),
+            (step((300, 8, 9), pages=[page("/b/", 80), page("/a/", 20)], target="https://test.com/a/"), "todo", "wrong"), (step((300, 14, 1), (300, 6, 9), "down", [page("/a/", 100)]), "bad", "down"), (step((300, 34), (300, 24), "down", [page("/a/", 100)]), "todo", "down"),
+            (step((300, 8, 9), pages=[page("/a/", 60, 180), page("/b/", 40, 120)]), "todo", "split"), (step((300, 34), pages=home), "todo", "alone"), (step((300, 34), pages=home, cluster=fresh), "todo", "alone"), (step((300, 34), pages=home, dropped=True), "todo", "far"),
+            (step((300, 34), pages=[page("/a/", 100)]), "todo", "far"), (step((300, 14), pages=[page("/a/", 100)]), "todo", "near"), (step((300, 5, 1), pages=[page("/a/", 100)]), "todo", "ctr"), (step((90, 5, 6), (300, 5, 15), "less", [page("/a/", 100)]), "wait", "demand"),
+            (step((300, 2, 50), pages=[page("/a/", 100)]), "good", "top"), (step((40, 6, 3), pages=[page("/a/", 100)]), "good", "first"), (step((900, 6, 50), pages=[page("/a/", 100)]), "todo", "climb"), (step((900, 6, 50), (300, 12, 9), "up", [page("/a/", 100)]), "todo", "climb"),
+            (step((900, 14, 9), (300, 8, 9), "more", [page("/a/", 100)]), "todo", "near"),
+        ]
+        buttons = (REPO / "app/static/js/ranks.js").read_text("utf-8")
+        for got, level, code in asked:
+            self.assertEqual((got["level"], got["code"]), (level, code), got["title"])
+            self.assertNotRegex(got["title"] + got["why"], "None|nan")
+            self.assertTrue(got["do"] if level in ("bad", "todo") else True, code)
+            for name in got["do"]:                                                             # هر کار پیشنهادی در صفحه دکمه دارد
+                self.assertRegex(buttons, rf"\b{name}: ", (code, name))
+        self.assertIn("به صفحهٔ اول رسید", asked[-2][0]["title"])
+        self.assertIn("نشانهٔ افت نیست", asked[-1][0]["why"])
+        both = step((300, 8, 9), pages=[page("/a/", 50, 300), page("/b/", 50, 300)])             # هر دو صفحه هم‌زمان در نتیجه‌ها هستند؛ رقابت نیست
+        self.assertNotEqual(both["code"], "split")
+
+    def test_target_page_comes_from_the_strongest_source(self):
+        self.lists = {"1": ["کفش کوه", "چادر|/tents/", "کوله|/packs/"]}
+        kw.import_text("rk", "keyword,volume\nکفش کوه,900\nکیسه خواب,300")
+        kw.add_pages("rk", ["https://test.com/کفش-کوه/"])
+        ranks.add("rk", {"text": "کوله | /my-packs/\nکیسه خواب"})
+        self.show("کفش کوه", (100, 2, 10, 0, 8, "/other/"))
+        self.refresh()
+        target = lambda: {k: urllib.parse.unquote(r["target"]) for k, r in self.rows().items()}
+        self.assertEqual(target(), {"کفش کوه": "", "چادر": "https://test.com/tents/", "کوله": "https://test.com/my-packs/", "کیسه خواب": ""})
+        cluster = next(c for c in kw.view("rk")["clusters"] if c["primary"] == "کفش کوه")
+        kw.edit_cluster("rk", cluster["id"], {"status": "تأییدشده"})
+        self.assertEqual(target()["کفش کوه"], "https://test.com/کفش-کوه/")                      # حالا که تأیید شده معیار است
+        self.assertEqual(self.rows()["کفش کوه"]["step"]["code"], "wrong")
+        self.assertEqual(self.rows()["کیسه خواب"]["step"]["code"], "unbuilt")
+        bag = next(c for c in kw.view("rk")["clusters"] if c["primary"] == "کیسه خواب")
+        content.mark("rk", bag["id"], "https://test.com/sleeping/")
+        row = self.rows()["کیسه خواب"]
+        self.assertEqual((row["target"], row["step"]["code"], row["step"]["do"]), ("https://test.com/sleeping/", "page", ["follow"]))   # کار بعدی صفحهٔ تازه از «پیگیری» می‌آید
+        self.assertIn(row["step"]["page"], followup.tracked("rk"))
+        ranks.change("rk", {"id": nz.query_key("کفش کوه"), "page": "/other/"})
+        self.assertNotEqual(self.rows()["کفش کوه"]["step"]["code"], "wrong")
+        ranks.change("rk", {"id": nz.query_key("کوله"), "page": ""})
+        self.assertEqual(target()["کوله"], "https://test.com/packs/")
+        self.assertEqual(self.rows()["کوله"]["step"]["code"], "unseen")
+        ranks.add("rk", {"text": "پتو"})
+        self.refresh()
+        self.assertEqual(self.rows()["پتو"]["step"]["code"], "unmapped")
+        kw.import_text("rk", "keyword,volume\nپتو,90")
+        self.assertEqual(self.rows()["پتو"]["step"]["do"], ["brief"])
+        kw.move("rk", [nz.query_key("پتو")], clusters.JUNK)                                    # کنارگذاشته نه بریف می‌خواهد و نه دوباره افزودن
+        self.assertEqual((self.rows()["پتو"]["step"]["code"], self.rows()["پتو"]["cluster"]), ("dropped", None))
+
+    def test_one_word_in_detail(self):
+        ranks.add("rk", {"text": "کفش کوه | /shoes/"})
+        self.show("کفش کوه", (120, 31, 20, 2, 5, "/shoes/"), (30, 2, 20, 0, 14, "/blog/"))
+        ws.update_project("rk", {"work_started": self.ago(90)})
+        self.refresh()
+        actions.change("rk", {"url": "https://test.com/shoes/", "status": "done", "done_at": self.ago(40), "note": "متن کامل شد"})
+        found = ranks.detail("rk", nz.query_key("کفش کوه"))
+        self.assertEqual([m["date"] for m in found["marks"]], [self.ago(90), self.ago(40)])
+        self.assertIn("متن کامل شد", found["marks"][1]["text"])
+        self.assertEqual([(p["label"], p["share"], (p["before"] or {}).get("share")) for p in found["found"]], [("https://test.com/blog/", 100, 4), ("https://test.com/shoes/", 0, 96)])
+        self.assertEqual((found["best"]["position"], found["own"], found["weeks"][-1]["position"]), (5, "https://test.com/shoes/", 14))
+        with self.assertRaises(ws.WorkspaceError):
+            ranks.detail("rk", "x")
+        self.assertIn("start", ranks.view("rk")["baselines"])
+        self.assertEqual(self.rows("start")["کفش کوه"]["before"]["position"], 5)
+        self.assertEqual(ranks.view("rk", "nonsense")["baseline"], "previous")
+
+    def test_other_parts_read_the_same_numbers(self):
+        self.assertEqual((ranks.headline("rk"), ranks.brief("rk"), ranks.alerts("rk"), ranks.digest("rk")), (None, None, [], {"words": 0, "ready": 0}))
+        ranks.add("rk", {"text": "کفش کوه | /shoes/\nچادر\nکوله"})
+        self.show("کفش کوه", (300, 30, 20, 2, 5, "/shoes/"), (29, 2, 20, 0, 14, "/shoes/"))
+        self.show("چادر", (300, 30, 10, 0, 12, "/tents/"), (29, 2, 10, 1, 4, "/tents/"))
+        self.refresh()
+        now, before = [self.ago(29), self.ago(2)], [self.ago(57), self.ago(30)]
+        found = ranks.digest("rk", now, before)
+        self.assertEqual((found["words"], found["ready"], found["now"], found["before"], [r["keyword"] for r in found["up"]], [r["keyword"] for r in found["down"]]), (3, 3, [0, 1, 1, 0, 1], [0, 1, 1, 0, 1], ["چادر"], ["کفش کوه"]))
+        self.assertEqual(ranks.digest("rk", ["2020-01-01", "2020-01-28"], ["2019-12-01", "2019-12-28"])["ready"], 0)
+        self.assertEqual([a["text"] for a in ranks.alerts("rk")], ["1 کلمهٔ هدف از صفحهٔ اول بیرون رفت: «کفش کوه» (5 به 14)"])
+        self.assertEqual(ranks.headline("rk"), {"words": 3, "first": 1, "before": 1})
+        told = json.loads(agent._status({"role": "admin", "projects": ["*"]}, {"project": "rk"}))["target_words"]
+        self.assertEqual((told["total"], told["on_first_page"], told["needing_work"][0]["keyword"], told["needing_work"][0]["next"]), (3, 1, "کفش کوه", "از صفحهٔ اول خارج شد"))
+        self.assertNotRegex(json.dumps(told, ensure_ascii=False), "[{}]\\d{4}|\u2066")
+
+    def test_client_report_in_three_languages(self):
+        data = nz.build_dashboard("sample-site")
+        for lang, said in (("fa", "۸ از ۱۱ کلمهٔ هدف در صفحهٔ اول گوگل است (دورهٔ قبل ۷)."), ("de", "Auf Seite 1 von Google: 8 von 11 Ziel-Suchbegriffen (zuvor 7)."), ("en", "On page one of Google: 8 of 11 target keywords (previously 7).")):
+            page = client_report.render("sample-site", "", lang)[0]
+            self.assertEqual(page.count(said), 2, lang)                                        # در خلاصه و در بخش خودش
+            self.assertIn(client_report.WORDS[lang]["ranks"], page)
+            self.assertIn(client_report.WORDS[lang]["r_none"].format(n=client_report.number(2, lang)), page)
+        found = client_report.targets("sample-site", data)
+        with mock.patch.object(client_report, "targets", return_value={**found, "before": None}):  # بدون دورهٔ مقایسه حرفی از «قبلاً» نیست
+            self.assertIn("On page one of Google: 8 of 11 target keywords.", client_report.render("sample-site", "", "en")[0])
+        with mock.patch.object(client_report, "targets", return_value=None):
+            self.assertNotIn("target keyword", client_report.render("sample-site", "", "en")[0].lower())
+        self.addCleanup((TMP / "projects/sample-site/report.json").unlink, True)
+        client_report.save("sample-site", {"view": data["view"]["id"], "lang": "en", "hide": ["ranks"], **client_report.drafts("sample-site", data, "en")})
+        self.assertEqual(client_report.render("sample-site", "", "en")[0].count("On page one of Google"), 1)
+
+    def test_packs_show_ranks_only_where_they_help(self):
+        title = "## رتبهٔ کلمه‌های هدف"
+        month = pc.build_pack("sample-site", {"playbook": "monthly-report"})["markdown"]
+        self.assertIn("8 از 11 کلمهٔ هدف در صفحهٔ اول است (دورهٔ قبل 7).", month)
+        self.assertIn("| خرید کفش کوهنوردی | 7.2 | 9.7 | بدتر |", month)
+        word = pc.build_pack("sample-site", {"playbook": "query-drop", "query": "راهنمای خرید كفش كوهنوردی"})
+        self.assertIn("### مسیر هفتگی", word["markdown"])
+        self.assertNotIn("رتبهٔ کلمه‌های هدف", word["missing"])
+        self.assertNotIn(title, pc.build_pack("sample-site", {"playbook": "query-drop", "query": "عبارت دیگر"})["markdown"])
+        self.assertNotIn(title, pc.build_pack("rk", {"playbook": "monthly-report"})["markdown"])     # هنوز کلمه‌ای ندارد
+
+    def test_daily_round_and_roles(self):
+        self.lists = {"1": ["کفش کوه"]}
+        project = ws.load_project("rk")
+        self.assertTrue(ranks.waiting(project))
+        auto._note("rk", [])                                                                   # داده‌های امروز گرفته شده، ولی رتبه‌ها هنوز نه
+        with mock.patch.object(ws, "list_projects", return_value=[project]):
+            auto.round_all()
+            self.assertEqual((ranks._data("rk")["at"][:4], ranks.waiting(project)), (str(datetime.now(timezone.utc).year), False))
+            self.asked = []
+            auto.round_all()
+            self.assertEqual(self.asked, [])
+            ws.write_text(ws.project_dir("rk") / "ranks-data.json", "{}")
+            auto._note("rk", ["خطا"])                                                           # بعد از خطا تا دور بعد صبر می‌کند
+            auto.round_all()
+            self.assertEqual(self.asked, [])
+        self.assertFalse(ranks.waiting(ws.load_project("sample-site")))
+        tracker._cache.clear()
+        with mock.patch.object(fetch, "fetch"), mock.patch.object(actions, "measure", return_value={"errors": []}), mock.patch.object(followup, "refresh", return_value={"errors": []}):
+            self.assertEqual((auto.run("rk")["ok"], len(ranks.view("rk")["rows"])), (True, 1))
+        spent = {t for t, _ in self.asked}
+        self.assertEqual(spent, {"ranktracker_projects", "ranktracker_project", "gsc_query"})    # هیچ‌کدام سهمیه ندارند
+        roles = {handler.__name__: role for _, _, handler, role, _ in server.ROUTES}
+        self.assertEqual((roles["rank_list"], roles["rank_word"], roles["rank_action"]), ("viewer", "viewer", "editor"))
+        ws.update_project("rk", {"gsc": "no"})
+        with self.assertRaisesRegex(ws.WorkspaceError, "سرچ کنسول"):
+            ranks.refresh("rk")
 
 
 class Backup(unittest.TestCase):

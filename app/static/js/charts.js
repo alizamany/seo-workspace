@@ -75,6 +75,49 @@ export function climb(weeks, metric, marks = []) {
   return svg;
 }
 
+/** رنگ جایگاه‌ها: یک رنگ، از پررنگ (سه نتیجهٔ اول) تا کم‌رنگ (صفحهٔ دوم). */
+export const BANDS = ['#5f5b16', '#938a3a', '#bdb66b'];
+
+/**
+ * چند کلمه در هر جایگاه است، هفته به هفته؛ زمان از چپ به راست و سه نتیجهٔ اول پایین ستون.
+ * هفتهٔ بی‌داده ستون ندارد و جایش نوشته می‌شود. turn هفته‌ای است که بیشترین تغییر از آنجا شروع شده.
+ */
+export function stacks(weeks, names, turn = null) {
+  const W = 1100, H = 236, L = 40, R = 8, T = 22, B = 28, shown = (w) => w.counts.slice(0, 3), sum = (list) => list.reduce((a, b) => a + b, 0);
+  const most = Math.max(4, ...weeks.map((w) => (w.blank ? 0 : sum(shown(w))))), top = most > 10 ? Math.ceil(most / 10) * 10 : Math.ceil(most / 2) * 2, slot = (W - L - R) / weeks.length, wide = Math.min(24, slot * 0.68);
+  const x = (i) => L + i * slot + (slot - wide) / 2, y = (v) => H - B - (v * (H - T - B)) / top;
+  const svg = SVG('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'شمار کلمه‌ها در صفحهٔ اول و دوم گوگل، هفته به هفته' });
+  for (const tick of [0, top / 2, top]) svg.append(SVG('line', { x1: L, x2: W - R, y1: y(tick), y2: y(tick), stroke: '#e3e0d6' }), SVG('text', { x: L - 8, y: y(tick) + 4, 'text-anchor': 'end' }, num(tick)));
+  for (let i = 0; i < weeks.length; i += Math.ceil(weeks.length / 7)) svg.append(SVG('text', { x: x(i) + wide / 2, y: H - 7, 'text-anchor': i ? 'middle' : 'end', direction: 'rtl' }, day(weeks[i].date)));
+  weeks.forEach((w, i) => {
+    let from = 0;
+    if (!w.blank) shown(w).forEach((n, band) => { if (n) { svg.append(SVG('rect', { x: x(i), y: y(from + n) + 1, width: wide, height: Math.max(1, y(from) - y(from + n) - 2), rx: 2, fill: BANDS[band] })); from += n; } });
+  });
+  for (let i = 0; i < weeks.length; i += 1) {
+    if (!weeks[i].blank || weeks[i - 1]?.blank) continue;
+    let end = i;
+    while (weeks[end + 1]?.blank) end += 1;
+    svg.append(SVG('rect', { x: L + i * slot, y: T, width: (end - i + 1) * slot, height: H - T - B, fill: '#f1efea' }));
+    if ((end - i + 1) * slot > 60) svg.append(SVG('text', { x: L + ((i + end + 1) / 2) * slot, y: (H - B + T) / 2, 'text-anchor': 'middle', direction: 'rtl' }, 'بدون داده'));
+  }
+  const at = turn ? weeks.findIndex((w) => w.date === turn.date) : -1;
+  if (at > 0) svg.append(SVG('line', { x1: L + at * slot, x2: L + at * slot, y1: 4, y2: H - B, stroke: '#1b1a17', 'stroke-width': 1.5, 'stroke-dasharray': '4 3' }));
+  weeks.forEach((w, i) => svg.append(SVG('rect', { x: L + i * slot, y: 0, width: slot, height: H, fill: 'transparent', onpointermove: (event) => showTip(event, `هفتهٔ ${day(w.date)}`, ...(w.blank ? ['تقریباً نمایشی ثبت نشده'] : names.slice(0, 4).map((name, band) => `${name}: ${num(w.counts[band])}`))), onpointerleave: hideTip })));
+  return svg;
+}
+
+/** جایگاه یک کلمه در هفته‌های اخیر، در یک خانهٔ جدول؛ بالا یعنی بهتر و خط افقی مرز صفحهٔ اول است. */
+export function ranked(values) {
+  const W = 116, H = 34, deep = 30, x = (i) => 3 + (i * (W - 6)) / Math.max(1, values.length - 1), y = (v) => 3 + ((Math.min(v, deep) - 1) * (H - 6)) / (deep - 1);
+  let pen = false;
+  const known = values.map((v, i) => [v, i]).filter(([v]) => v !== null), last = known.at(-1);
+  const said = known.length ? `جایگاه هفتگی، قدیمی‌ترین اول: ${known.map(([v]) => num(v)).join('، ')}` : 'بدون نمایش';
+  const svg = SVG('svg', { viewBox: `0 0 ${W} ${H}`, class: 'mini', role: 'img', 'aria-label': said });
+  svg.append(SVG('title', {}, said), SVG('line', { x1: 0, x2: W, y1: y(10.5), y2: y(10.5), stroke: '#d9d6cc' }), SVG('path', { d: values.map((v, i) => { if (v === null) { pen = false; return ''; } const step = `${pen ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`; pen = true; return step; }).join(''), fill: 'none', stroke: '#8c8332', 'stroke-width': 1.8, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  if (last) svg.append(SVG('circle', { cx: x(last[1]), cy: y(last[0]), r: 2.8, fill: '#5f5b16' }));
+  return svg;
+}
+
 /** نقشهٔ فاصله تا صفحهٔ اول: محور افقی جایگاه (۱ در راست)، محور عمودی نمایش با مقیاس لگاریتمی. */
 export function rankMap(rows, onPick) {
   const W = 1100, H = 290, L = 20, R = 62, T = 26, B = 32;
