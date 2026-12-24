@@ -114,6 +114,14 @@ class Analysis(unittest.TestCase):
         self.assertEqual(nz.query_key("كوله‌پشتي ۲۰"), nz.query_key("کوله پشتی 20"))
         self.assertNotEqual(nz.query_key("کفش زنانه"), nz.query_key("کفش مردانه"))
 
+    def test_each_page_of_a_query_comes_once(self):
+        """املای دیگرِ عبارت، صفحه را دوباره نمی‌آورد و لینک پرش نمایش را دوبرابر نمی‌کند."""
+        row = lambda query, path, clicks, views, position: {"query": query, "page": f"https://x.com{path}", "clicks": clicks, "impressions": views, "ctr": 0, "position": position}
+        rows = [row("کفش کوه", "/", 17, 800, 12.0), row("كفش‌کوه", "/", 0, 200, 10.0), row("کفش کوه", "/#toc", 1, 90, 12.0), row("کفش کوه", "/shoes/", 1, 250, 15.9), row("چادر", "/tents/", 5, 90, 3.0)]
+        found = nz.keyword_view("sample-site", "کفش کوه", {"view": None, "queries": {k: [] for k in ("losers", "winners", "new")}, "query_page": rows})["pages"]
+        self.assertEqual(found["previous"], None)
+        self.assertEqual(found["current"], [{"page": "https://x.com/", "clicks": 18, "impressions": 1000, "ctr": 1.8, "position": 11.6}, {"page": "https://x.com/shoes/", "clicks": 1, "impressions": 250, "ctr": 0.4, "position": 15.9}])
+
     def test_cannibalization_groups_variants_and_ignores_fragments(self):
         row = lambda q, p, i: {"query": q, "page": p, "clicks": 1, "impressions": i, "position": 5}  # noqa: E731
         cases = nz.cannibalization_view(None, {"top_rows": [

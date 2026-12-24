@@ -245,6 +245,18 @@ def build_dashboard(slug: str, view: str = "") -> dict:
     return result
 
 
+def _one_per_page(rows: list[dict]) -> list[dict]:
+    """املاهای مختلف یک عبارت برای هر صفحه جمع می‌شوند؛ لینک‌های # یک صفحه همان نمایش صفحه‌اند و دوباره شمرده نمی‌شوند."""
+    seen: dict[tuple, dict] = {}
+    for row in rows:
+        slot = seen.setdefault((row.get("query", ""), listing(row["page"])), {"clicks": 0, "impressions": 0, "position": None})
+        slot["clicks"] += row["clicks"]
+        if row["impressions"] > slot["impressions"]:
+            slot.update(impressions=row["impressions"], position=row["position"])
+    merged = _merge_pages([{"page": page, **slot} for (_, page), slot in seen.items()], "impressions")
+    return sorted(({"page": p["page"], "clicks": p["clicks"], "impressions": p["weight"], "ctr": ctr(p["clicks"], p["weight"]), "position": p["position"]} for p in merged), key=lambda p: (-p["clicks"], -p["impressions"]))
+
+
 def keyword_view(slug: str, query: str, dashboard: dict) -> dict:
     """هر چه دربارهٔ یک عبارت ذخیره شده است؛ برای پلی‌بوک افت عبارت."""
     key, view = query_key(query), dashboard["view"]
@@ -257,10 +269,10 @@ def keyword_view(slug: str, query: str, dashboard: dict) -> dict:
                 continue
             for span in pages:
                 if pages[span] is None and snap["data"]["range"] == view[span]:
-                    pages[span] = [{**r, "page_label": display_url(r["page"])} for r in snap["data"].get("top_rows", [])]
+                    pages[span] = snap["data"].get("top_rows", [])
     if pages["current"] is None:
         pages["current"] = [r for r in dashboard["query_page"] if query_key(r["query"]) == key] or None
-    return {"compare": compare, "pages": pages}
+    return {"compare": compare, "pages": {span: rows and _one_per_page(rows) for span, rows in pages.items()}}
 
 
 def short_page(url: str, site_url: str) -> str:
