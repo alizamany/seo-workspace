@@ -82,6 +82,7 @@ def _project(slug: str) -> dict:
     project = ws.load_project(slug)
     if project.get("sample"):
         raise ws.WorkspaceError("پروژهٔ نمونه سایت واقعی ندارد. برای ممیزی، پروژهٔ خودتان را باز کنید.")
+    ws.need_domain(project)
     return project
 
 

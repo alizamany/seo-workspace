@@ -39,6 +39,7 @@ HEADERS = {
     "keyword": ("keyword", "keywords", "query", "top queries", "primary_keyword", "عبارت", "کلمه", "کلمه کلیدی", "suchbegriff", "häufigste suchanfragen"),
     "volume": ("volume", "search volume", "search_volume", "avg. monthly searches", "suchvolumen", "حجم", "حجم جستجو", "حجم جست‌وجو"),
     "cluster": ("cluster", "خوشه"), "section": ("section", "page_type", "نوع صفحه"), "target_url": ("target_url", "صفحه هدف", "صفحهٔ هدف"),
+    "topic": ("topic", "category", "دسته", "موضوع"), "intent": ("intent", "search_intent", "نیت"),
 }
 SKIP_FILES = re.compile(r"\.(jpe?g|png|webp|avif|gif|svg|pdf|mp4|css|js|xsl|xml(\.gz)?)(\?|$)", re.I)
 _lock = threading.RLock()
@@ -121,13 +122,21 @@ def _put(store: dict, keyword: str, source: str, volume: int | None = None, comp
     return key
 
 
+def _under(store: dict, key: str, topic) -> None:
+    """دسته‌ای که مدل یا کاربر برای عبارت گفته است؛ فقط برای نمای دسته‌ها، نه ساختن خوشه."""
+    topic = tidy(str(topic or "").strip(" `*«»"))
+    if key and topic:
+        store["keywords"][key]["topic"] = topic[:60]
+
+
 def add(slug: str, items: list, source: str = "seosignal") -> dict:
     with _lock:
         store = load(slug)
         before = len(store["keywords"])
         for item in items:
             if isinstance(item, dict):
-                _put(store, item.get("keyword"), source, _int(item.get("volume")), item.get("competition"))
+                key = _put(store, item.get("keyword"), source, _int(item.get("volume")), item.get("competition"))
+                _under(store, key, item.get("topic"))
         _save(slug, store)
         return {"added": len(store["keywords"]) - before, "total": len(store["keywords"])}
 
@@ -252,6 +261,42 @@ def merge(slug: str, ids: list, name: str = "") -> dict:
             store["clusters"][cid] = records[head["id"]]
         _save(slug, store)
         return {"name": name, "merged": len(picked)}
+
+
+def categorise(slug: str, ids: list, name: str) -> dict:
+    """بردن خوشه‌ها به یک دسته. نام خالی یعنی برگشت به دستهٔ خودکار."""
+    with _lock:
+        store, project, wanted, name = load(slug), ws.load_project(slug), set(map(str, ids)), tidy(name)[:60]
+        done = [c for c in build(project, store)["clusters"] if c["id"] in wanted and c["bucket"] != "brand"]
+        for item in done:
+            _, record = _record(project, store, item["id"])
+            record.pop("group", None)
+            if name:
+                record["group"] = name
+        _save(slug, store)
+        return {"moved": len(done)}
+
+
+def _categories(slug: str, text: str) -> int:
+    """جدول «cluster | topic» در جواب بازبینی مدل: دستهٔ هر خوشه."""
+    said = {}
+    for head, rows in tables(text):
+        at = _columns(head)
+        if "cluster" in at and "topic" in at and "keyword" not in at:
+            for cells in rows:
+                if max(at["cluster"], at["topic"]) < len(cells):
+                    said[nz.query_key(tidy(cells[at["cluster"]].strip(" `*«»")))] = tidy(cells[at["topic"]].strip(" `*«»"))
+    if not said:
+        return 0
+    with _lock:
+        store, project, count = load(slug), ws.load_project(slug), 0
+        for item in build(project, store)["clusters"]:
+            topic = said.get(nz.query_key(item["name"]))
+            if topic and topic != clusters.JUNK and item["bucket"] != "brand":
+                store["clusters"].setdefault(item["id"], store["clusters"].pop(item["record"], {}))["group"] = topic[:60]
+                count += 1
+        _save(slug, store)
+        return count
 
 
 def mark_brief(slug: str, cid: str) -> None:
@@ -513,6 +558,8 @@ def import_text(slug: str, text: str) -> dict:
     if all(re.match(r"\s*https?://\S+\s*$", line) for line in lines):
         return {"pages": add_pages(slug, [line.strip() for line in lines]), "added": 0, "clustered": 0}
     entries = _entries(text, lines)
+    if entries is None and (sorted_ := _categories(slug, text)):
+        return {"added": 0, "clustered": 0, "pages": 0, "sorted": sorted_}
     if entries is None:
         entries = [{"keyword": re.sub(r"^\s*([-*•]|\d+[.)])\s+", "", line)} for line in lines]
         if any(len(e["keyword"].split()) > 12 for e in entries):
@@ -523,6 +570,7 @@ def import_text(slug: str, text: str) -> dict:
         for entry in entries:
             name, changes = tidy((entry.get("cluster") or "").strip(" `*«»")), {}
             key = _put(store, entry.get("keyword"), "import", _int(entry.get("volume")))
+            _under(store, key, entry.get("topic"))
             if not key or not name:
                 continue
             if entry.get("section") in clusters.SECTIONS:
@@ -534,7 +582,8 @@ def import_text(slug: str, text: str) -> dict:
             moved += 1
             _edit(project, store["clusters"].setdefault(f"m:{name}", {}), changes)
         _save(slug, store)
-        return {"added": len(store["keywords"]) - before, "clustered": moved, "pages": 0}
+        # دسته‌ها بعد از جابه‌جایی عبارت‌ها، چون نام خوشه‌ها همین حالا عوض شده است
+        return {"added": len(store["keywords"]) - before, "clustered": moved, "pages": 0, "sorted": _categories(slug, text)}
 
 
 # ---------- صفحه‌های سایت ----------
@@ -580,6 +629,7 @@ def pages_from_text(slug: str, text: str) -> dict:
 
 def _check_public(project: dict, url: str) -> None:
     """فقط دامنهٔ خود پروژه و فقط آدرس عمومی؛ تا سرور به شبکهٔ داخلی VPS درخواست نزند."""
+    ws.need_domain(project)
     if not _own_url(project, url):
         raise ws.WorkspaceError("آدرس باید روی دامنهٔ همین پروژه باشد.")
     try:

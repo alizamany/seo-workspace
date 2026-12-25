@@ -14,7 +14,7 @@ import rollout
 import structure
 import workspace as ws
 
-IMPORTABLE = ("seed-ideas", "map-review", "site-structure", "site-slugs", "site-attributes", "blog-ideas")
+IMPORTABLE = ("map-review", "site-structure", "site-slugs", "site-attributes", "blog-ideas")
 EDITED = "ویرایش شما"
 ADDITIVE = ("site-attributes", "blog-ideas")  # فقط اضافه می‌کنند و چیزی را که کاربر تأیید کرده عوض نمی‌کنند
 

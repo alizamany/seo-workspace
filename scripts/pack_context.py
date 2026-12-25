@@ -559,7 +559,7 @@ class Pack:
     def fill(self, text: str) -> str:
         view = self.data["view"]
         values = {
-            "project": self.project["name"], "site": self.project["site_url"].replace("sc-domain:", ""),
+            "project": self.project["name"], "site": ws.address(self.project).replace("sc-domain:", ""),
             "language": ws.LANGUAGES[self.project["language"]],
             "period": " تا ".join(view["current"]) if view else "نامشخص",
             "previous_period": " تا ".join(view["previous"]) if view else "نامشخص",
@@ -589,7 +589,7 @@ class Pack:
         if self.earlier:
             out += ["", "### بازخورد من روی جواب قبلی", "", "این کار یک بار انجام شده است، پس از صفر ننویس. نسخه‌ای را که در بخش «جواب قبلی» پایان این متن آمده با بازخورد زیر اصلاح کن، چیزی را که بازخورد به آن کاری ندارد نگه دار و کل جواب اصلاح‌شده را در همان قالب خواسته‌شده بده.", "",
                     "\n\n".join(f"> {line.strip()}" for line in self.earlier["feedback"]["text"].splitlines() if line.strip())]
-        out += ["", "## مشخصات بسته", "", f"- سایت: `{project['site_url'].replace('sc-domain:', '')}`"]
+        out += ["", "## مشخصات بسته", "", f"- سایت: `{ws.address(project).replace('sc-domain:', '')}`"]
         if view:
             out += [f"- دورهٔ فعلی: `{view['current'][0]}` تا `{view['current'][1]}`",
                     f"- دورهٔ مقایسه: `{view['previous'][0]}` تا `{view['previous'][1]}`"]

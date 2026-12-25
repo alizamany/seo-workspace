@@ -9,7 +9,7 @@ export async function report({ root, project, state, params }) {
   const data = await api('GET', `/api/projects/${slug}/report?${query}`);
   if (data.empty) {
     return root.replaceChildren(el('section', { cls: 'panel' }, el('h2', {}, 'هنوز داده‌ای برای گزارش نیست'), el('p', { style: 'margin:.4rem 0 1rem' }, 'گزارش از مقایسهٔ دو دوره در سرچ کنسول ساخته می‌شود.'),
-      edit && el('button', { cls: 'btn main', onclick: () => go(slug, 'data') }, 'گرفتن داده')));
+      edit && el('button', { cls: 'btn main', onclick: () => go(slug, project.gsc ? 'data' : 'launch') }, project.gsc ? 'گرفتن داده' : 'وصل کردن سرچ کنسول')));
   }
   const show = (more) => go(slug, 'report', { view: data.view.id, lang: data.lang, ...more });
   // srcdoc با همان مبدأ باز می‌شود تا قدش اندازه گرفته و چاپ شود؛ اسکریپتی در آن اجرا نمی‌شود

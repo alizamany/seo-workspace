@@ -14,9 +14,12 @@ import workspace as ws
 EMPTY = "[خالی]"
 ESSENTIAL = {"business_model", "market", "products", "goal"}   # بدون این‌ها بریف حدسی می‌شود
 NOTES = "یادداشت کارفرما"
+# جواب‌های بلندی که هرکدام بخش خودشان را در context.md دارند
+LONG = {"about": "توضیح کسب‌وکار", "client_notes": NOTES}
 START = "شروع پروژه"
 # کلید: (پرسش، برچسب خط در context.md، مسیرها، نوع ورودی، راهنما)
 QUESTIONS = {
+    "about": ("کسب‌وکار را با زبان خودتان توضیح دهید", LONG["about"], "new optimize", "long", "چه می‌فروشید یا چه خدمتی می‌دهید، به چه کسی، کجا و چه فرقی با بقیه دارید. کلمات کلیدی از همین متن پیشنهاد می‌شوند."),
     "business_model": ("مدل کسب‌وکار چیست؟", "مدل کسب‌وکار", "new optimize", "text", "فروشگاه آنلاین، خدمات محلی، تولیدکننده B2B، SaaS، رسانه"),
     "market": ("بازار هدف کجاست؟", "بازار و زبان", "new optimize", "text", "کشور و شهرها؛ مثلاً ایران، ارسال به همهٔ شهرها"),
     "products": ("محصولات یا خدمات اصلی به ترتیب اولویت فروش؟", "محصولات یا خدمات اصلی به ترتیب اولویت", "new optimize", "area", "هر سطر یک مورد"),
@@ -52,8 +55,8 @@ def open_questions(slug: str) -> list[str]:
             answered = bool(review.load(slug)["pages"])
         elif key == "work_started" and ws.load_project(slug)["work_started"]:
             answered = True
-        elif key == "client_notes":
-            answered = f"## {NOTES}" in text
+        elif key in LONG:
+            answered = f"## {LONG[key]}\n" in text
         else:
             found = _line(label).search(text)
             answered = bool(found) and EMPTY not in found[0]
@@ -76,7 +79,7 @@ def answer(slug: str, answers: dict) -> dict:
         ws.update_project(slug, settings)
     for key, value in given.items():
         label = QUESTIONS[key][1]
-        if key in ("problem_pages", "client_notes"):
+        if key == "problem_pages" or key in LONG:
             continue
         flat = "، ".join(_items(value)) if QUESTIONS[key][3] == "area" else re.sub(r"\s+", " ", value)
         found = _line(label).search(text)
@@ -90,12 +93,55 @@ def answer(slug: str, answers: dict) -> dict:
             text = text.replace(heading, heading + "\n" + "\n".join(extra), 1)
         else:
             text = text.rstrip() + f"\n\n{heading}\n" + "\n".join(extra) + "\n"
-    if "client_notes" in given:
-        notes = re.sub(r"^(#+) ", r"##\1 ", given["client_notes"], flags=re.M)
-        text = text.rstrip() + f"\n\n## {NOTES}\n\n{notes}\n"
+    for key in LONG:
+        if key in given:
+            text = _with_section(text, LONG[key], given[key])
     ws.write_doc(slug, "context.md", text)
     result = review.add(slug, given["problem_pages"]) if "problem_pages" in given else {"added": 0, "skipped": []}
     return {"answered": len(given), "skipped_pages": result["skipped"]}
+
+
+def _with_section(text: str, title: str, body: str) -> str:
+    """بخش بلند را می‌گذارد یا جای نسخهٔ قبلی‌اش می‌نشاند. تیترهای متن کاربر زیر همان بخش می‌روند."""
+    body = re.sub(r"^(#+) ", r"##\1 ", body.replace("\r\n", "\n").strip(), flags=re.M)
+    block, found = f"## {title}\n\n{body}\n", _section(title).search(text)
+    if found:
+        rest = text[found.end():]
+        return text[:found.start()] + block + ("\n" + rest if rest else "")
+    return text.rstrip() + f"\n\n{block}"
+
+
+def _section(title: str) -> re.Pattern:
+    return re.compile(rf"^## {re.escape(title)}\n(.*?)(?=^## |\Z)", re.M | re.S)
+
+
+def section(slug: str, key: str) -> str:
+    found = _section(LONG[key]).search(ws.read_doc(slug, "context.md"))
+    return re.sub(r"^##(#+) ", r"\1 ", found[1].strip(), flags=re.M) if found else ""
+
+
+def put_section(slug: str, key: str, body: str) -> None:
+    ws.write_doc(slug, "context.md", _with_section(ws.read_doc(slug, "context.md"), LONG[key], body))
+
+
+def line(slug: str, key: str) -> str:
+    """جواب یک‌خطی یک پرسش، یا خالی."""
+    found = _line(QUESTIONS[key][1]).search(ws.read_doc(slug, "context.md"))
+    value = found[0].partition(":")[2].strip() if found else ""
+    return "" if EMPTY in value else value
+
+
+def put_line(slug: str, key: str, value: str) -> None:
+    """برخلاف answer، جواب قبلی را هم عوض می‌کند؛ چون کاربر همان متن را دیده و ویرایش کرده است."""
+    text, label = ws.read_doc(slug, "context.md"), QUESTIONS[key][1]
+    found, fresh = _line(label).search(text), f"- {label}: {value}"
+    if found:
+        text = text[:found.start()] + fresh + text[found.end():]
+    elif f"## {START}\n" in text:
+        text = text.replace(f"## {START}\n", f"## {START}\n\n{fresh}", 1)
+    else:
+        text = text.rstrip() + f"\n\n## {START}\n\n{fresh}\n"
+    ws.write_doc(slug, "context.md", text)
 
 
 def _items(text: str) -> list[str]:
@@ -206,9 +252,9 @@ def workflow(slug: str) -> dict:
         built = rollout.progress(slug)
         steps = [
             context,
-            step("seeds", "عبارت‌های بذر", "پیدا کردن عبارت‌های بذر", "مدل زبانی از روی اطلاعات کارفرما فهرست اولیهٔ کلمات را می‌سازد؛ جدولش را همین‌جا وارد کنید.", "pack",
-                 total or made("seed-ideas"), total, f"{total} عبارت در بانک کلمات" if total else "جواب مدل ذخیره شده" if made("seed-ideas") else "هنوز عبارتی وارد نشده", "seed-ideas"),
-            step("keywords", "تحقیق کلمه", "تحقیق کلمات کلیدی", "برای عبارت‌های بذر جست‌وجو کنید و عبارت‌های مناسب را به بانک اضافه کنید؛ برای بقیه حجم بگیرید.", "keywords",
+            step("seeds", "پیشنهاد کلمه", "پیشنهاد کلمه از توضیح کسب‌وکار", "بگویید چه می‌فروشید یا چه خدمتی می‌دهید. Claude، GPT یا Gemini کلماتی را که مشتری جست‌وجو می‌کند پیشنهاد می‌دهد و شما انتخاب می‌کنید.", "keywords",
+                 total, total or made("seed-ideas"), f"{total} عبارت در بانک کلمات" if total else "پیشنهادها رسیده‌اند؛ کلمه‌ها را انتخاب کنید" if made("seed-ideas") else "هنوز کلمه‌ای ندارید", "seed-ideas"),
+            step("keywords", "تحقیق کلمه", "تحقیق کلمات کلیدی", "کلمه‌های بیشتری پیدا کنید و حجم جست‌وجو را بگیرید تا معلوم شود کدام مهم‌تر است.", "keywords",
                  total and (searches or volumes), total, counted + (f"، {searches} جست‌وجو" if searches else "")),
             step("rivals", "رقبا", "کلمات رقبا", "کلمات چند رقیب را ببینید و عبارت‌های مرتبطی را که در بانک ندارید اضافه کنید.", "keywords", rivals, rivals,
                  f"{rivals} رقیب بررسی شده" if rivals else "هنوز رقیبی بررسی نشده"),

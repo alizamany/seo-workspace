@@ -9,7 +9,7 @@ export const openBrief = (slug, item, step = 'brief') => go(slug, 'pack', { play
 // مرحله‌ای که صفحهٔ خودش را دارد و بازبینی با مدل در صفحهٔ بسته انجام می‌شود
 const REWORK = { map: ['map-review', 'برگشت به کیورد مپ'], structure: ['site-structure', 'برگشت به ساختار سایت'] };
 // تسک‌هایی که بخشی از یک مرحله‌اند و بعد از انجام به همان مرحله برمی‌گردند
-const PART = { site: ['site-slugs', 'site-attributes', 'site-build'], brief: ['blog-ideas', 'calendar-sheet'], content: ['page-content', 'site-build'] };
+const PART = { seeds: ['seed-ideas'], site: ['site-slugs', 'site-attributes', 'site-build'], brief: ['blog-ideas', 'calendar-sheet'], content: ['page-content', 'site-build'] };
 const isOpen = (s) => !s.done && !s.passed;
 /** مرحلهٔ باز بعد از یک مرحله؛ اگر چیزی جلوتر نبود، از مرحله‌هایی که عقب مانده‌اند. */
 export const nextStep = (steps, from) => {
@@ -59,7 +59,7 @@ export async function guide({ project, tab, params }) {
 
   const draw = () => {
     const { steps } = flow, now = steps.find((s) => s.id === first.id), at = steps.indexOf(now), next = nextStep(steps, now.id);
-    const needed = now.needs && tab === 'pack' && steps.find((s) => s.id === now.needs);
+    const needed = now.needs && ['pack', 'site'].includes(tab) && steps.find((s) => s.id === now.needs);
     head.replaceChildren(
       el('nav', { 'aria-label': 'مرحله‌های پروژه' }, el('ol', { cls: 'rail' }, steps.map((s) => el('li', { cls: [s.done && 'done', s === now && 'now'].filter(Boolean).join(' ') || null },
         el('a', { href: link(...place(slug, s)), title: s.title, 'aria-label': `${s.title}${s.done ? '، انجام شد' : ''}`, 'aria-current': s === now ? 'step' : null }, el('span', {}, s.short)))))),
@@ -79,7 +79,7 @@ export async function guide({ project, tab, params }) {
     said.replaceChildren(el('strong', {}, flow.brief?.ready ? 'این بریف ذخیره شد' : !now.done ? 'وضعیت این مرحله' : ['seeds', 'keywords', 'rivals'].includes(now.id) ? 'برای مرحلهٔ بعد کافی است' : 'این مرحله کامل است'), el('span', {}, digits(now.state)));
     acts.replaceChildren(...[
       at > 0 && !inner && el('button', { cls: 'link small', onclick: () => enter(slug, steps[at - 1]) }, 'مرحلهٔ قبل'),
-      inner && el('button', { cls: 'link small', onclick: () => enter(slug, now) }, { brief: 'برگشت به تقویم', content: 'فهرست محتوا', site: 'برگشت به ساخت در سایت' }[now.id] || REWORK[now.id]?.[1] || 'برگشت'),
+      inner && el('button', { cls: 'link small', onclick: () => enter(slug, now) }, { brief: 'برگشت به تقویم', content: 'فهرست محتوا', site: 'برگشت به ساخت در سایت', seeds: 'برگشت به توضیح کسب‌وکار' }[now.id] || REWORK[now.id]?.[1] || 'برگشت'),
       tab === 'content' && params.id && el('button', { cls: 'link small', onclick: () => go(slug, 'content', { step: 'content' }) }, 'فهرست محتوا'),
       !((REWORK[now.id] || part || flow.brief) && inner) && onward(now.done),
       brief && writing && el('button', { cls: 'btn', onclick: () => openBrief(slug, brief) }, `بریف بعدی: ${brief.name}`),

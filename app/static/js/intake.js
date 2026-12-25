@@ -13,7 +13,7 @@ const cards = (state, current, pick) => el('div', { cls: 'two paths' }, Object.e
 /** پرسش‌های یک مسیر. ورودی‌ها با تغییر مسیر پاک نمی‌شوند. */
 function questionForm(state) {
   const input = {};
-  const make = (q) => { input[q.key] ||= q.type === 'area' || q.type === 'long' ? el('textarea', { rows: q.type === 'long' ? 9 : 3 }) : el('input', { type: q.type }); return input[q.key]; };
+  const make = (q) => { input[q.key] ||= q.type === 'area' || q.type === 'long' ? el('textarea', { rows: q.key === 'about' ? 6 : q.type === 'long' ? 9 : 3 }) : el('input', { type: q.type }); return input[q.key]; };
   let shown = [];
   return {
     fields: (mode, only) => {
@@ -26,7 +26,7 @@ function questionForm(state) {
 
 const report = (result) => { if (result.skipped_pages?.length) toast(`${num(result.skipped_pages.length)} آدرس پذیرفته نشد: ${result.skipped_pages.join('، ')}`); };
 
-const BUSINESS = ['business_model', 'market', 'products', 'goal', 'audience', 'advantages'];
+const BUSINESS = ['about', 'business_model', 'market', 'products', 'goal', 'audience', 'advantages'];
 
 /** ساخت پروژه، یک گام در هر صفحه. چیزی تا گام آخر ذخیره نمی‌شود. */
 export function newProject({ root, state, reload }) {

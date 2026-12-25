@@ -9,7 +9,7 @@ export async function actions({ root, project, state, params }) {
   const again = () => actions({ root, project, state, params });
   const live = state.mcp && project.gsc && !project.sample;
   if (data.empty && !data.done.length) {
-    return root.replaceChildren(el('section', { cls: 'panel' }, el('h2', {}, 'هنوز داده‌ای برای پیشنهاد نیست'), el('p', { style: 'margin:.4rem 0 1rem' }, 'اقدام‌ها از دادهٔ سرچ کنسول ساخته می‌شوند.'), edit && el('button', { cls: 'btn main', onclick: () => go(slug, 'data') }, 'گرفتن داده')));
+    return root.replaceChildren(el('section', { cls: 'panel' }, el('h2', {}, 'هنوز داده‌ای برای پیشنهاد نیست'), el('p', { style: 'margin:.4rem 0 1rem' }, 'اقدام‌ها از دادهٔ سرچ کنسول ساخته می‌شوند.'), edit && el('button', { cls: 'btn main', onclick: () => go(slug, project.gsc ? 'data' : 'launch') }, project.gsc ? 'گرفتن داده' : 'وصل کردن سرچ کنسول')));
   }
   const change = (item, body) => api('POST', `/api/projects/${slug}/actions`, { url: item.url, ...body });
   const set = (item, status, message) => busy(async () => { await change(item, { status }); toast(message); await again(); });

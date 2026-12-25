@@ -56,7 +56,7 @@ export const logo = (name = 'app', size = 28) => el('img', { cls: 'logo', src: `
 /** حرف اول نام در یک کاشی کوچک؛ پروژه‌ها و کاربران با همین از هم جدا می‌شوند. */
 export const badge = (name, cls = '') => el('i', { cls: `badge ${cls}`, 'aria-hidden': 'true' }, name.trim().slice(0, 1).toUpperCase());
 /** دامنهٔ پروژه بدون پیشوند سرچ کنسول. */
-export const host = (project) => project.site_url.replace(/^(sc-domain:|https?:\/\/)/, '').replace(/\/$/, '');
+export const host = (project) => (project.no_domain ? 'بدون دامنه' : project.site_url.replace(/^(sc-domain:|https?:\/\/)/, '').replace(/\/$/, ''));
 /** رقم‌های وسط متن فارسی می‌شوند، نه رقم‌های داخل آدرس و تاریخ. */
 export const digits = (text) => text.replace(/(?<![\w/.-])\d+(\.\d+)?(?![\w/-])/g, (n) => num(+n, 2));
 export const day = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('fa-IR-u-ca-gregory', { day: 'numeric', month: 'long' });

@@ -11,6 +11,7 @@ import json
 import audit
 import content
 import followup
+import ideas
 import intake
 import keywords as kw
 import pack_context
@@ -42,7 +43,7 @@ TOOLS = [
     _tool("project_status", "وضعیت پروژه", "Steps of a project, the next open step, the tasks that fit it, the state of every page (needs a brief, needs text, waiting for approval, or live), and the target keywords with their Google positions and next step.", {"project": PROJECT}, ["project"], True),
     _tool("get_task", "گرفتن تسک", "Get one task as Markdown: instructions plus the project's real data, rules and context.",
           {"project": PROJECT, "task": {**TEXT, "description": "Task id from project_status, e.g. site-structure"}, **TARGET, "notes": {**TEXT, "description": "Extra wishes of the user"}}, ["project", "task"], True),
-    _tool("save_answer", "ذخیرهٔ جواب در پروژه", "Save the finished answer in the project. For tasks that end with a table (seed-ideas, map-review, site-structure, site-slugs, site-attributes, blog-ideas) the table also updates the project's draft, and page-content fills the text of that page, unless the user has already approved it; the user approves and publishes in the dashboard.",
+    _tool("save_answer", "ذخیرهٔ جواب در پروژه", "Save the finished answer in the project. The table of seed-ideas is shown to the user, who picks the keywords. For tasks that end with a table (map-review, site-structure, site-slugs, site-attributes, blog-ideas) the table also updates the project's draft, and page-content fills the text of that page, unless the user has already approved it; the user approves and publishes in the dashboard.",
           {"project": PROJECT, "task": {**TEXT, "description": "The same task id"}, "text": {**TEXT, "description": "The complete answer in Markdown, tables included"}, **TARGET,
            "import_table": {"type": "boolean", "description": "Set false to only save the text. Default true."}}, ["project", "task", "text"], False),
 ]
@@ -126,6 +127,9 @@ def _save(user: dict, args: dict) -> str:
         held = tasks.settled(project["slug"], options["playbook"])
         done = " The user has already approved this step, so the table was NOT imported and nothing changed. The user can import it from the saved answer in the dashboard." if held \
             else f" Imported table: {json.dumps(tasks.import_table(project['slug'], options['playbook'], text), ensure_ascii=False)}."
+    if options["playbook"] == ideas.PLAYBOOK:
+        found = len(ideas.rows(text))
+        done = f" {found} keywords were read; the user now picks which ones to add." if found else " No table with a keyword column was found, so the user cannot pick anything. Add the table and call save_answer again."
     kept = tasks.keep(project["slug"], options["playbook"], tasks.subject(project["slug"], options), text, options.get("cluster", ""), by=user["app"], app=True, held=held or (options["playbook"] == content.PLAYBOOK and content.approved(project["slug"], options.get("cluster", ""))))
     done += {"held": " The user has already approved the text of this page, so it was NOT replaced.", "unread": f" The page text could not be read ({kept.get('problem')}). Follow the output format of the task exactly and call save_answer again.",
              "taken": " The text is on the page and waits for the user's approval."}.get(kept.get("content"), "")

@@ -1,6 +1,7 @@
 import { ago, api, approve, busy, csv, el, field, go, listing, num, pageLink, range, signed, table, toast } from './core.js';
+import { describe, suggestions } from './ideas.js';
 
-const SOURCES = { gsc: 'سرچ کنسول', seosignal: 'سئو سیگنال', tracker: 'پایش سئو سیگنال', import: 'ورود دستی', sample: 'ساختگی' };
+const SOURCES = { gsc: 'سرچ کنسول', seosignal: 'سئو سیگنال', tracker: 'پایش سئو سیگنال', import: 'ورود دستی', ideas: 'پیشنهاد مدل', sample: 'ساختگی' };
 export const act = (slug, action, body) => api('POST', `/api/projects/${slug}/keywords/${action}`, body);
 
 /** جدول انتخابی با سقف نمایش؛ انتخاب با کلید هر ردیف نگه داشته می‌شود. */
@@ -25,8 +26,8 @@ const quotaText = (q) => (q ? `سهمیهٔ سئو سیگنال: ${num(q.daily)}
 
 export async function keywords({ root, project, state, params }) {
   const { slug } = project;
-  // همین صفحه دو مرحله از مسیر است: تحقیق کلمه و کلمات رقبا
-  const rivals = params.step === 'rivals', guided = project.mode === 'new' || Boolean(params.step);
+  // همین صفحه سه مرحله از مسیر است: پیشنهاد کلمه، تحقیق کلمه و کلمات رقبا
+  const seeding = params.step === 'seeds', rivals = params.step === 'rivals', guided = project.mode === 'new' || Boolean(params.step);
   const data = await api('GET', `/api/projects/${slug}/keywords`);
   const again = () => keywords({ root, project, state, params });
 
@@ -43,8 +44,9 @@ export async function keywords({ root, project, state, params }) {
   const waiting = (type, words) => [...new Set(words)].filter((w) => !looked.has(`${type} ${w}`));
   const ideas = [
     [!guided, 'competitor', 'رقبایی که خودتان نوشته‌اید', data.rivals.filter((r) => r.written && !r.looked).map((r) => r.host)],
-    [!rivals, 'similar', 'از پرسش‌های شروع', waiting('similar', project.seeds)],
-    [!rivals, 'similar', 'موضوع‌های بانک کلمات', waiting('similar', topics.filter((t) => !project.seeds.includes(t)))],
+    [!rivals, 'similar', 'محصول‌ها و خدمت‌های شما', waiting('similar', data.ideas.products)],
+    [!rivals, 'similar', 'از پرسش‌های شروع', waiting('similar', project.seeds.filter((s) => !data.ideas.products.includes(s)))],
+    [!rivals, 'similar', 'موضوع‌های بانک کلمات', waiting('similar', topics.filter((t) => !project.seeds.includes(t) && !data.ideas.products.includes(t)))],
   ].filter(([on, , , words]) => on && words.length);
   const results = el('div'), quota = el('span', { cls: 'muted small' }, quotaText(data.quota));
   const look = async (force) => {
@@ -96,11 +98,12 @@ export async function keywords({ root, project, state, params }) {
     state.signal || data.history.length ? [real.length ? rivalTable(real) : el('p', { cls: 'muted' }, 'هنوز رقیبی نمی‌شناسیم. دامنهٔ یک رقیب را بنویسید، یا در «تحقیق کلمه» چند جست‌وجو کنید تا سایت‌های پرکلیک همان موضوع پیشنهاد شوند.'),
       general.length > 0 && el('details', { style: 'margin-top:.7rem' }, el('summary', { cls: 'small' }, `سایت‌های عمومی که رقیب مستقیم نیستند (${num(general.length)})`), rivalTable(general)),
       el('div', { cls: 'search rival', style: 'margin-top:1.1rem' }, field('رقیب دیگری را می‌شناسید؟ دامنه‌اش را بنویسید', seed), runButton), results]
-      : el('div', { cls: 'notice' }, 'سئو سیگنال وصل نیست. ', el('a', { href: '#/connections' }, 'اتصال سئو سیگنال')));
+      : el('div', { cls: 'notice' }, el('p', {}, 'کلمات رقبا از سئو سیگنال می‌آید و هنوز وصل نیست. ', el('a', { href: '#/connections' }, 'اتصال سئو سیگنال')),
+        el('p', { cls: 'small' }, 'بدون آن هم می‌شود ادامه داد: نام رقبا را در توضیح کسب‌وکار بنویسید تا ', el('button', { cls: 'link', onclick: () => go(slug, 'keywords', { step: params.step && 'seeds' }) }, 'مدل دسته‌های سایتشان را ببیند'), '، یا این مرحله را رد کنید.')));
   if (rivals) { seed.dir = 'ltr'; seed.placeholder = 'example.com'; runButton.textContent = 'دیدن کلمات این سایت'; }
 
   const researchPanel = rivals ? rivalPanel() : el('section', { cls: 'panel' }, el('header', {}, el('h2', {}, 'پیدا کردن کلمات'), quota),
-    state.signal || data.history.length ? [el('div', { cls: 'search' }, field('نوع', kind), field(guided ? 'عبارت بذر' : 'عبارت بذر یا دامنه', seed), runButton),
+    state.signal || data.history.length ? [el('div', { cls: 'search' }, field('نوع', kind), field(guided ? 'کلمه یا موضوع' : 'کلمه یا دامنهٔ رقیب', seed), runButton),
       ideas.map(([, type, title, words]) => el('div', { cls: 'ideas' }, el('span', { cls: 'muted small' }, title), words.slice(0, 12).map((text) => el('button', { cls: 'pick', onclick: busy(async (e) => {
         const button = e.currentTarget;
         seed.value = text; kind.value = type; await look(false);
@@ -109,7 +112,8 @@ export async function keywords({ root, project, state, params }) {
       past.length > 0 && el('p', { cls: 'small', style: 'margin-top:.7rem' }, 'جست‌وجوهای قبلی: ', past.map((h) => el('button', { cls: 'link', style: 'margin-inline-end:.9rem', onclick: busy(async () => {
         seed.value = h.seed; kind.value = h.kind; await look(false);
       }) }, `${h.seed} (${data.kinds[h.kind]})`))), results]
-      : el('div', { cls: 'notice' }, 'سئو سیگنال وصل نیست. ', el('a', { href: '#/connections' }, 'اتصال سئو سیگنال'), ' یا از ورود دستی پایین صفحه استفاده کنید.'));
+      : el('div', { cls: 'notice' }, el('p', {}, 'جست‌وجوی کلمه و حجم ماهانه از سئو سیگنال می‌آید و هنوز وصل نیست. ', el('a', { href: '#/connections' }, 'اتصال سئو سیگنال')),
+        el('p', { cls: 'small' }, 'بدون آن هم راه هست: از ', guided && project.mode === 'new' ? el('button', { cls: 'link', onclick: () => go(slug, 'keywords', { step: 'seeds' }) }, 'توضیح کسب‌وکار') : 'توضیح کسب‌وکار', ' کلمه بگیرید، یا فهرست و حجم را از Keyword Planner گوگل بردارید و پایین همین صفحه بچسبانید.')));
 
   // ---------- پروژه‌های پایش در سئو سیگنال ----------
   const trackerBox = el('section', { cls: 'panel' });
@@ -204,7 +208,11 @@ export async function keywords({ root, project, state, params }) {
   await bank();
   const tracked = state.signal && !project.sample && !rivals;
   if (tracked) trackerBox.append(el('p', { cls: 'muted' }, 'در حال خواندن پروژه‌های سئو سیگنال'));
+  const empty = !data.count, about = !rivals && describe({ slug, ideas: data.ideas, act, step: params.step && 'seeds', open: seeding || (empty && !guided) });
+  const offered = rivals ? '' : suggestions({ slug, ideas: data.ideas, act, step: params.step && 'seeds', done: again });
+  if (seeding) return root.replaceChildren(offered, about, empty ? '' : bankBox, sources);
   // سایت تازه چیزی برای پایش ندارد؛ آن بخش پایین‌تر می‌آید
-  root.replaceChildren(researchPanel, ...(rivals ? [bankBox] : project.gsc ? [tracked ? trackerBox : '', sources, bankBox] : [bankBox, sources, tracked ? trackerBox : '']));
+  root.replaceChildren(offered, ...(empty && !guided ? [about, researchPanel] : [researchPanel, about || '']), ...(rivals ? [bankBox] : project.gsc ? [tracked ? trackerBox : '', sources, bankBox] : [bankBox, sources, tracked ? trackerBox : '']));
   if (tracked) tracker();
+  return undefined;
 }

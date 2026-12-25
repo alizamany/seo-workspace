@@ -30,12 +30,14 @@ import followup  # noqa: E402
 import actions  # noqa: E402
 import agent  # noqa: E402
 import answers  # noqa: E402
+import atlas  # noqa: E402
 import audit  # noqa: E402
 import backup  # noqa: E402
 import client_report  # noqa: E402
 import connect as connector  # noqa: E402
 import content  # noqa: E402
 import auto  # noqa: E402
+import ideas  # noqa: E402
 import intake  # noqa: E402
 import keywords  # noqa: E402
 import links  # noqa: E402
@@ -426,7 +428,14 @@ def review_action(params, slug, action):
 
 @route("GET", "/api/projects/([^/]+)/keywords")
 def keyword_map(_, slug):
-    return keywords.view(slug)
+    data = keywords.view(slug)
+    have = {k["key"] for c in data["clusters"] for k in c["keywords"]} | {k["key"] for k in data["junk"]}
+    return {**data, **atlas.view(slug, data), "ideas": ideas.view(slug, have)}
+
+
+@route("GET", "/api/projects/([^/]+)/map.xlsx")
+def map_excel(_, slug):
+    return File(atlas.excel(slug), XLSX, f"{slug}-keyword-map-{date.today().isoformat()}.xlsx")
 
 
 def _list(params: dict, name: str) -> list:
@@ -460,6 +469,9 @@ KEYWORD_ACTIONS = {
     "pagestext": lambda s, p: keywords.pages_from_text(s, str(p.get("text") or "")),
     "tracker": lambda s, p: tracker.add_all(s, [i for i in _list(p, "ids") if own_tracker(s, str(i))]),
     "approve": lambda s, p: keywords.approve(s, _list(p, "ids")),
+    "group": lambda s, p: keywords.categorise(s, _list(p, "ids"), str(p.get("name") or "")),
+    "describe": lambda s, p: ideas.describe(s, str(p.get("about") or ""), str(p.get("products") or "")),
+    "pick": lambda s, p: ideas.add(s, _list(p, "items")),
     "merge": lambda s, p: keywords.merge(s, _list(p, "ids"), str(p.get("name") or "")),
     "cluster": lambda s, p: keywords.edit_cluster(s, str(p.get("id") or ""), p),
 }

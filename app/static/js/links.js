@@ -18,8 +18,8 @@ export async function links({ root, project, state, params }) {
 
   if (!data.targets.length && !data.past.length) {
     return root.replaceChildren(aim, el('section', { cls: 'panel' }, el('h2', {}, 'هنوز پیشنهادی نیست'),
-      el('p', { style: 'margin:.4rem 0 1rem' }, data.gsc ? 'صفحه‌ای در جایگاه ۴ تا ۲۰ پیدا نشد که صفحهٔ مرتبط دیگری برای لینک دادن به آن باشد.' : 'پیشنهادها از جایگاه صفحه‌ها در گوگل ساخته می‌شوند. اول کوئری‌های خود سایت را از سرچ کنسول به بانک کلمات بیاورید.'),
-      !data.gsc && el('button', { cls: 'btn main', onclick: () => go(slug, 'keywords') }, 'رفتن به کلمات کلیدی')));
+      el('p', { style: 'margin:.4rem 0 1rem' }, data.gsc ? 'صفحه‌ای در جایگاه ۴ تا ۲۰ پیدا نشد که صفحهٔ مرتبط دیگری برای لینک دادن به آن باشد.' : `پیشنهادها از جایگاه صفحه‌ها در گوگل ساخته می‌شوند. ${project.gsc ? 'اول کوئری‌های خود سایت را از سرچ کنسول به بانک کلمات بیاورید.' : 'تا سرچ کنسول وصل نشود این بخش خالی می‌ماند؛ لینک‌های صفحه‌های تازه در بریف هرکدام نوشته می‌شود.'}`),
+      !data.gsc && el('button', { cls: 'btn main', onclick: () => go(slug, project.gsc ? 'keywords' : 'launch') }, project.gsc ? 'رفتن به کلمات کلیدی' : 'وصل کردن سرچ کنسول')));
   }
 
   // ---------- خواندن صفحه‌های مبدأ، چندتا چندتا ----------

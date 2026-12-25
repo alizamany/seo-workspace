@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from functools import lru_cache
 from itertools import combinations
 from urllib.parse import unquote, urlsplit
@@ -20,7 +21,7 @@ WORK_TYPES = ("بدون اقدام", "بهینه‌سازی سریع", "به‌�
 STATUSES = ("پیشنهادی", "تأییدشده", "بریف آماده", "منتشرشده")
 SECOND_PAGE_SHARE = 20   # درصد نمایش صفحهٔ دوم که کاندید هم‌خوری است
 MERGE_POSITION = 20      # صفحه‌ای پایین‌تر از این، شاهد ادغام نیست
-KEYWORD_FIELDS = ("key", "keyword", "variants", "volume", "competition", "clicks", "impressions", "position", "sources", "joined")
+KEYWORD_FIELDS = ("key", "keyword", "variants", "volume", "competition", "clicks", "impressions", "position", "sources", "joined", "topic")
 SAME_RESULTS = 4         # از ۱۰ نتیجهٔ گوگل؛ از این تعداد به بالا یک صفحه معمولاً جواب هر دو عبارت است
 RIVAL_RANK = 10          # صفحهٔ رقیب پایین‌تر از این، شاهد نیست
 JUNK = "حذف شود"          # خوشه‌ای که بازبینی مدل، عبارت‌های بی‌ربط را در آن می‌گذارد
@@ -330,6 +331,9 @@ def build(project: dict, store: dict, evidence: dict | None = None) -> dict:
     for index, item in enumerate(clusters, 1):
         item["map_id"] = f"M-{index:03d}"
         item["funnel"] = FUNNEL[item["intent"]]
+        said = Counter(k["topic"] for k in item["keywords"] if k["topic"])
+        # دسته: انتخاب کاربر، بعد چیزی که مدل برای بیشتر عبارت‌ها گفته، بعد موضوعی که از واژه‌ها پیدا شده
+        item["group"] = item["topic"] if item["bucket"] == "brand" else item["edits"].get("group") or (said.most_common(1)[0][0] if said else item["topic"])
         del item["core"], item["edits"], item["page_words"]
     return {"clusters": clusters, "issues": issues, "junk": junk}
 

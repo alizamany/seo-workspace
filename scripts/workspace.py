@@ -129,10 +129,31 @@ def list_projects() -> list[dict]:
     return sorted(found, key=lambda p: (p.get("sample", False), p["name"]))
 
 
+NO_DOMAIN = "هنوز دامنه ندارد"
+
+
+def placeholder(data: dict) -> str:
+    return f"sc-domain:{data['slug']}.example"
+
+
+def address(project: dict) -> str:
+    """آدرس سایت برای خواندن آدم و مدل."""
+    return NO_DOMAIN if project.get("no_domain") else project["site_url"]
+
+
+def need_domain(project: dict) -> None:
+    if project.get("no_domain"):
+        raise WorkspaceError("این پروژه هنوز دامنه ندارد. بعد از گرفتن دامنه، آن را در «زمینه و قوانین» بنویسید.")
+
+
 def _clean_settings(data: dict) -> dict:
     name = str(data.get("name", "")).strip()
     site = str(data.get("site_url", "")).strip()
     gsc = data.get("gsc", True) not in (False, "", "no")
+    # پروژه‌ای که هنوز دامنه ندارد یک نشانی موقت می‌گیرد؛ با نوشتن دامنه کنار می‌رود
+    pending = bool(data.get("no_domain")) and site in ("", placeholder(data))
+    if pending:
+        site, gsc = placeholder(data), False
     if not gsc and not site.startswith("sc-domain:"):
         # بدون سرچ کنسول، دامنهٔ ساده کافی است
         host = re.sub(r"^https?://", "", site.lower()).split("/")[0].removeprefix("www.")
@@ -166,15 +187,24 @@ def _clean_settings(data: dict) -> dict:
         raise WorkspaceError("حداقل نمایش باید عدد باشد.") from None
     return {"name": name, "site_url": site, "language": language, "country": country,
             "brand_terms": [t.strip() for t in terms if t.strip()], "min_impressions": minimum,
-            "mode": mode, "gsc": gsc, "work_started": started, "auto_fetch": data.get("auto_fetch", True) not in (False, "", "no"), **{k: [str(v) for v in data.get(k) or []] for k in ("seeds", "competitors")}}
+            "mode": mode, "gsc": gsc, **({"no_domain": True} if pending else {}), "work_started": started, "auto_fetch": data.get("auto_fetch", True) not in (False, "", "no"), **{k: [str(v) for v in data.get(k) or []] for k in ("seeds", "competitors")}}
 
 
 RESERVED = ("new", "connections", "home", "account", "users", "join")  # صفحه‌های خود برنامه
 
 
+def _free_slug(site: str) -> str:
+    """نام پوشه از روی دامنه، وقتی کاربر چیزی ننوشته است."""
+    host = re.sub(r"^(sc-domain:|https?://)", "", site.strip().lower()).split("/")[0].removeprefix("www.")
+    base = re.sub(r"[^a-z0-9]+", "-", host.rpartition(".")[0]).strip("-")[:40] or "project"
+    names = (base, *(f"{base}-{n}" for n in range(2, 1000)))
+    return next(n for n in names if n not in RESERVED and not (PROJECTS / n).exists())
+
+
 def check_new(data: dict) -> tuple[str, dict]:
     """همهٔ بررسی‌های پیش از ساخت، بدون نوشتن چیزی."""
-    slug = str(data.get("slug", "")).strip()
+    slug = str(data.get("slug", "")).strip() or _free_slug(str(data.get("site_url") or ""))
+    data = {**data, "slug": slug}
     if not SLUG_RE.match(slug):
         raise WorkspaceError("شناسهٔ پوشه فقط حروف کوچک انگلیسی، عدد و خط تیره می‌پذیرد؛ مثل my-client.")
     if slug in RESERVED:
@@ -191,7 +221,7 @@ def create_project(data: dict) -> dict:
     (path / "snapshots").mkdir(parents=True)
     for name in EDITABLE:
         text = (TEMPLATES / name).read_text("utf-8")
-        text = (text.replace("{{name}}", settings["name"]).replace("{{site_url}}", settings["site_url"])
+        text = (text.replace("{{name}}", settings["name"]).replace("{{site_url}}", address(settings))
                 .replace("{{language}}", LANGUAGES[settings["language"]])
                 .replace("{{date}}", datetime.now().strftime("%Y-%m-%d")))
         write_text(path / name, text)
@@ -207,6 +237,9 @@ def update_project(slug: str, data: dict) -> dict:
     if current.get("sample"):
         settings["sample"] = True
     write_text(project_dir(slug) / "project.json", json.dumps(settings, ensure_ascii=False, indent=2) + "\n")
+    if address(settings) != address(current):
+        text = read_doc(slug, "context.md")
+        write_doc(slug, "context.md", text.replace(f"`{address(current)}`", f"`{address(settings)}`"))
     return load_project(slug)
 
 

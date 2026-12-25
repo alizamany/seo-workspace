@@ -9,8 +9,8 @@ export async function dashboard({ root, project, params, state }) {
   const data = await api('GET', `/api/projects/${slug}/dashboard?view=${encodeURIComponent(params.view || '')}`);
   if (data.empty) {
     return root.replaceChildren(el('section', { cls: 'panel' }, el('h2', {}, 'هنوز داده‌ای ذخیره نشده است'),
-      el('p', { style: 'margin:.4rem 0 1rem' }, 'دادهٔ سرچ کنسول را مستقیم از MarketMetrik بگیرید، یا خروجی JSON آن را از Claude وارد کنید.'),
-      el('button', { cls: 'btn main', onclick: () => go(slug, 'data') }, 'گرفتن داده')));
+      el('p', { style: 'margin:.4rem 0 1rem' }, project.gsc ? 'دادهٔ سرچ کنسول را مستقیم از MarketMetrik بگیرید، یا خروجی JSON آن را از Claude وارد کنید.' : 'داشبورد کلیک، جایگاه و صفحه‌های رو به افت را از سرچ کنسول می‌خواند. اگر سایت بالاست، وصلش کنید؛ تا آن وقت با کلمات کلیدی و کیورد مپ جلو بروید.'),
+      project.gsc ? el('button', { cls: 'btn main', onclick: () => go(slug, 'data') }, 'گرفتن داده') : el('button', { cls: 'btn main', onclick: () => go(slug, 'launch') }, 'وصل کردن سرچ کنسول')));
   }
   const view = data.view?.id || '';
   const open = (playbook, extra = {}) => go(slug, 'pack', { playbook, view, ...extra });

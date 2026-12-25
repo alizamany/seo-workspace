@@ -1,4 +1,5 @@
 import { api, approve as confirmed, busy, csv, digits, el, field, filePicker, go, num, table, toast } from './core.js';
+import { atlas } from './atlas.js';
 import { openBrief } from './flow.js';
 import { act } from './keywords.js';
 import { chooser } from './models.js';
@@ -10,7 +11,7 @@ const PRIORITY = { 3: 'بالا', 2: 'متوسط', 1: 'کم' };
 const list = (c) => c.keywords.map((k) => k.keyword);
 // نام و ترتیب ستون‌ها با اسکیل kw-url-mapping یکی است تا content-calendar مستقیم بخواند
 const MAP_CSV = Object.entries({
-  map_id: (c) => c.map_id, primary_keyword: (c) => c.primary, secondary_keywords: (c) => list(c).slice(1).join(' | '), cluster: (c) => c.topic, search_intent: (c) => c.intent, funnel_stage: (c) => c.funnel,
+  map_id: (c) => c.map_id, primary_keyword: (c) => c.primary, secondary_keywords: (c) => list(c).slice(1).join(' | '), cluster: (c) => c.group, search_intent: (c) => c.intent, funnel_stage: (c) => c.funnel,
   section: (c) => c.section, target_url: (c) => c.target_label, url_status: (c) => c.url_status, work_type: (c) => c.work_type, current_ranking_url: (c) => c.current_ranking_url, search_volume: (c) => c.volume,
   gsc_clicks: (c) => c.clicks, gsc_impressions: (c) => c.impressions, gsc_position: (c) => c.position, variants: (c) => c.keywords[0].variants.join(' | '), business_relevance: (c) => c.priority, confidence: (c) => c.confidence,
   serp_checked: () => 'no', kw_ids: () => '', data_source: (c) => c.source, notes: (c) => c.notes,
@@ -118,11 +119,11 @@ export async function map({ root, project, state, params }) {
   };
 
   // ---------- جدول ----------
-  const text = el('input', { type: 'search', placeholder: 'فیلتر عبارت، موضوع یا صفحه', 'aria-label': 'فیلتر کیورد مپ' });
+  const text = el('input', { type: 'search', placeholder: 'فیلتر عبارت، دسته یا صفحه', value: params.find || '', 'aria-label': 'فیلتر کیورد مپ' });
   const pick = (label, values) => el('select', { 'aria-label': label }, el('option', { value: '' }, label), values.map((v) => el('option', { value: v }, v)));
   const mine = inGroup(only), present = (name, all) => all.filter((v) => mine.some((c) => c[name] === v));
   const section = pick('همهٔ نوع‌ها', present('section', options.section)), work = pick('همهٔ کارها', present('work_type', options.work_type)), status = pick('همهٔ وضعیت‌ها', present('status', options.status));
-  const order = el('select', { 'aria-label': 'ترتیب' }, [['topic', only === 'under' ? 'به ترتیب صفحه' : 'به ترتیب موضوع'], ['size', 'به ترتیب اهمیت']].map(([value, title]) => el('option', { value, selected: value === (seen && only !== 'under' ? 'size' : 'topic') }, title)));
+  const order = el('select', { 'aria-label': 'ترتیب' }, [['topic', only === 'under' ? 'به ترتیب صفحه' : 'به ترتیب دسته'], ['size', 'به ترتیب اهمیت']].map(([value, title]) => el('option', { value, selected: value === (seen && only !== 'under' ? 'size' : 'topic') }, title)));
   const box = el('div');
   let step = only === 'decide' ? 10 : 60;
   // انتخاب چند خوشه: یکی کردن یا حذف
@@ -146,7 +147,7 @@ export async function map({ root, project, state, params }) {
     name.value = head ? head.name : '';
   };
   const visible = () => mine.filter((c) => (!section.value || c.section === section.value) && (!work.value || c.work_type === work.value) && (!status.value || c.status === status.value)
-    && `${c.name} ${c.topic} ${c.target_label} ${list(c).join(' ')}`.includes(text.value.trim()));
+    && `${c.name} ${c.group} ${c.target_label} ${list(c).join(' ')}`.includes(text.value.trim()));
   // تأیید یکجا فقط همان ردیف‌هایی را می‌گیرد که با گروه و فیلتر فعلی مانده‌اند
   const approve = el('button', { cls: 'btn main', onclick: busy(async () => {
     const waiting = visible().filter(waits), left = waiting.filter((c) => c.issues.length).length;
@@ -158,7 +159,7 @@ export async function map({ root, project, state, params }) {
   }) });
   const count = () => { const n = visible().filter(waits).length; approve.hidden = !n || only === 'under' || only === 'decide'; approve.textContent = `تأیید هر ${num(n)} خوشه`; };
   const byTopic = (rows) => {
-    const groups = rows.reduce((m, c) => { const key = only === 'under' ? c.under.name : c.topic; return m.set(key, [...(m.get(key) || []), c]); }, new Map());
+    const groups = rows.reduce((m, c) => { const key = only === 'under' ? c.under.name : c.group; return m.set(key, [...(m.get(key) || []), c]); }, new Map());
     const total = (list_) => list_.reduce((n, c) => n + (c.volume || 0), 0), weight = (list_) => list_.reduce((n, c) => n + (c.volume || 0) + c.impressions, 0);
     return [...groups].sort((a, b) => weight(b[1]) - weight(a[1])).flatMap(([topic, list_]) => list_.map((c, i) => ({ c, topic, first: i === 0, size: list_.length, volume: total(list_) })));
   };
@@ -188,7 +189,7 @@ export async function map({ root, project, state, params }) {
         const last = only === 'under' ? el('button', { cls: 'btn tail', 'aria-label': `صفحهٔ جدا برای ${c.name}`, onclick: busy(async () => { await save(c, { target_url: c.fresh, status: options.status[1] }); toast(`«${c.name}» صفحهٔ جدا گرفت: ${c.fresh}`); await again(); }) }, 'صفحهٔ جدا')
           : c.bucket !== 'brand' && !c.skip && el('button', { cls: 'btn tail', onclick: () => brief(c), 'aria-label': `بریف ${c.name}` }, 'بریف');
         return [first && (size > 1 || only === 'under') && el('tr', { cls: 'topic' }, el('th', { colspan: head.length, scope: 'rowgroup' }, topic, el('span', { cls: 'muted small' }, ` ${num(size)} خوشه${volume ? `، حجم ${num(volume)}` : ''}`))),
-          el('tr', {}, el('td', {}, tick), el('td', {}, toggle, el('div', { cls: 'muted small' }, words), !grouped && c.topic !== c.name && el('div', { cls: 'muted small' }, `موضوع: ${c.topic}`), c.issues.map((i) => el('span', { cls: 'tag mid', style: 'margin-inline-end:.3rem' }, ISSUES[i]))),
+          el('tr', {}, el('td', {}, tick), el('td', {}, toggle, el('div', { cls: 'muted small' }, words), !grouped && c.group !== c.name && el('div', { cls: 'muted small' }, `دسته: ${c.group}`), c.issues.map((i) => el('span', { cls: 'tag mid', style: 'margin-inline-end:.3rem' }, ISSUES[i]))),
           el('td', {}, c.intent), only !== 'under' && el('td', { cls: 'goal' }, c.skip ? el('span', { cls: 'muted small' }, 'در ساختار سایت صفحه نمی‌گیرد') : [el('div', { cls: 'small muted' }, c.under ? `زیر «${c.under.name}»` : `${c.section}، ${c.url_status}`), el('bdi', { cls: 'url small' }, short(c.target_label))]),
           works && only !== 'under' && el('td', {}, c.work_type), sized && el('td', { cls: 'n' }, num(c.volume)), seen && el('td', { cls: 'n' }, num(c.impressions)), seen && only !== 'under' && el('td', { cls: 'n' }, num(c.position)),
           only !== 'under' && el('td', {}, small(c, 'priority', Object.entries(PRIORITY).reverse())), states && el('td', {}, small(c, 'status', options.status.map((s) => [s, s]))),
@@ -196,6 +197,7 @@ export async function map({ root, project, state, params }) {
       })))) : el('p', { cls: 'muted' }, 'خوشه‌ای با این فیلتر پیدا نشد.'), more(rows, 100));
     return undefined;
   };
+  if (params.find) order.value = 'topic';
   [text, section, work, status, order].forEach((i) => i.addEventListener('input', draw));
   drawTabs();
   draw();
@@ -213,10 +215,21 @@ export async function map({ root, project, state, params }) {
     el('div', { cls: 'row', style: 'margin-top:.5rem' }, el('button', { cls: 'btn', onclick: busy(async () => { const r = await act(slug, 'remove', { keys: data.junk.map((k) => k.key) }); toast(`${num(r.removed)} عبارت حذف شد.`); await again(); }) }, 'حذف از بانک'),
       el('button', { cls: 'link', onclick: busy(async () => { await act(slug, 'move', { keys: data.junk.map((k) => k.key), cluster: '' }); await again(); }) }, 'برگرداندن به کیورد مپ')));
   const blind = clusters.filter((c) => waits(c) && c.volume === null && !c.impressions).length;
-  root.replaceChildren(junk || '', el('section', { cls: 'panel' },
+  // ---------- جدول کار یا نمای گرافی ----------
+  const graph = !params.group && !params.find && (params.view || localStorage.getItem('map-view')) === 'graph';
+  const look = (view, more = {}) => { localStorage.setItem('map-view', view); return map({ root, project, state, params: { step: params.step, view, ...more } }); };
+  const bar = el('div', { cls: 'row spread map-bar' }, el('div', { cls: 'seg', role: 'group', 'aria-label': 'نمایش کیورد مپ' }, [['table', 'جدول کار'], ['graph', 'نمای گرافی']].map(([key, title]) => el('button', { type: 'button', 'aria-pressed': String((key === 'graph') === graph), onclick: () => look(key) }, title))),
+    el('a', { cls: 'btn', href: `/api/projects/${slug}/map.xlsx`, download: '' }, 'دانلود Excel'));
+  if (graph) {
+    const view = atlas({ slug, project, data, act, brief, params, again: (more) => look('graph', more), table: (find) => look('table', { group: 'all', find }), sort: chooser('دسته‌بندی', review) });
+    const decide = inGroup('decide').length, safe = inGroup('safe').length;
+    return root.replaceChildren(junk || '', bar, decide + safe > 0 ? el('p', { cls: 'small', style: 'margin-bottom:.8rem' }, `${num(decide + safe)} خوشه هنوز تأیید نشده است. `, el('button', { cls: 'link', onclick: () => look('table') }, 'رفتن به جدول و تأیید')) : '', view);
+  }
+  root.replaceChildren(junk || '', bar, el('section', { cls: 'panel' },
     el('header', {}, el('div', {}, el('h2', {}, `${num(total)} عبارت در ${num(clusters.length)} خوشه`), el('p', { cls: 'muted small' }, open ? 'ابزار واژه‌ها و صفحه‌ها را مقایسه می‌کند، ولی معنی را نمی‌فهمد؛ هم‌معنی‌ها و بی‌ربط‌ها را مدل زبانی بهتر پیدا می‌کند.' : 'همهٔ خوشه‌ها تأیید شده‌اند.')), chooser('بازبینی', review)),
     blind * 2 > clusters.length && el('p', { cls: 'small' }, `حجم جست‌وجوی ${num(blind)} خوشه معلوم نیست، پس اولویت‌ها حدسی‌اند. اول `, el('button', { cls: 'link', onclick: () => go(slug, 'keywords', { step: params.step && 'keywords' }) }, 'حجم را بگیرید'), '.'),
     tabs, el('div', { cls: 'row spread help' }, el('p', { cls: 'small' }, HELP[only]), approve),
     (mine.length > 6 || only === 'all') && el('div', { cls: 'row inline', style: 'margin-bottom:.7rem' }, text, section, works && only !== 'under' && work, ['done', 'all'].includes(only) && status, only !== 'decide' && order,
       el('span', { cls: 'row small', style: 'margin-inline-start:auto' }, el('button', { cls: 'link', onclick: () => csv('keyword-map', MAP_CSV, visible()) }, 'keyword-map.csv'), issues.length > 0 && el('button', { cls: 'link', onclick: () => csv('map-issues', issueCsv, issues) }, 'map-issues.csv'))), names, tools, box), pages);
+  return undefined;
 }
