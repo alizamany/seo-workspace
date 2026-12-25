@@ -26,6 +26,7 @@ import review
 import rollout
 import sales
 import schedule
+import speed
 import structure
 import workspace as ws
 
@@ -34,6 +35,7 @@ SECTIONS = {
     "sales": "فروش و لید هر صفحه",
     "ranks": "رتبهٔ کلمه‌های هدف",
     "audit": "ممیزی فنی سایت",
+    "speed": "سرعت برای کاربران و علت‌های کندی",
     "losing_pages": "صفحه‌های رو به افت",
     "zero_click": "بیشترین نمایش بدون کلیک",
     "losing_page_queries": "عبارت‌های صفحه‌های رو به افت",
@@ -159,6 +161,8 @@ class Pack:
                 raise ws.WorkspaceError("این تسک از نتیجهٔ ممیزی ساخته می‌شود. اول در «ممیزی فنی» سایت را بررسی کنید.")
             if self.book["id"] == "sales-growth" and not sales.ready(slug):
                 raise ws.WorkspaceError("این تسک از فروش و لید هر صفحه ساخته می‌شود. اول در «فروش و لید» Google Analytics را وصل یا گزارشش را وارد کنید.")
+            if self.book["id"] == "speed-fix" and not speed.ready(slug):
+                raise ws.WorkspaceError("این تسک از سنجش سرعت ساخته می‌شود. اول در «سرعت» صفحه‌های مهم را آزمایش کنید.")
             names = {"query": "عبارت", "url": "آدرس صفحه", "cluster": "انتخاب یک خوشه از کیورد مپ", "reportage": "یک رپورتاژ از بخش رپورتاژ"}
             for field in self.book["required"]:
                 if not getattr(self, "item" if field == "reportage" else field):
@@ -168,7 +172,7 @@ class Pack:
         wanted = options.get("sections") or (self.book["sections"] if self.book else DEFAULT_SECTIONS)
         # بخش وابسته به ورودی، بدون آن ورودی معنایی ندارد
         aimed = ranks.load(slug)["words"]
-        needs = {"sales": sales.ready(slug), "ranks": nz.query_key(self.query) in aimed if self.query else bool(aimed), "keyword": self.query, "page_queries": self.url, "page_report": self.url, "page_content": self.url, "cluster_brief": self.cluster, "page_brief": self.brief, "link_targets": self.cluster, "reportage": self.item, "attributes": bool(self.setup["attributes"]), "published": bool(followup.tracked(slug)), "audit": audit.ready(slug), "site_structure": structure.started(structure.load(slug))}
+        needs = {"sales": sales.ready(slug), "ranks": nz.query_key(self.query) in aimed if self.query else bool(aimed), "keyword": self.query, "page_queries": self.url, "page_report": self.url, "page_content": self.url, "cluster_brief": self.cluster, "page_brief": self.brief, "link_targets": self.cluster, "reportage": self.item, "attributes": bool(self.setup["attributes"]), "published": bool(followup.tracked(slug)), "audit": audit.ready(slug), "speed": speed.ready(slug), "site_structure": structure.started(structure.load(slug))}
         self.sections = [s for s in SECTIONS if s in wanted and needs.get(s, True) and (self.project["gsc"] or s not in GSC_ONLY)]
         self.report = None
         self.scoped = bool(self.book and self.book["id"] == "page-review")
@@ -256,6 +260,9 @@ class Pack:
 
     def audit(self):
         return audit.markdown(self.project["slug"])
+
+    def speed(self):
+        return speed.markdown(self.project["slug"])
 
     def _path_of(self, slug: str) -> str:
         """هفته‌به‌هفتهٔ یک کلمهٔ هدف، صفحه‌هایش و کارهای ثبت‌شده؛ برای پیدا کردن شروع افت."""

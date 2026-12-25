@@ -17,6 +17,7 @@ import mcp_client
 import normalize as nz
 import ranks
 import sales
+import speed
 import workspace as ws
 
 CHECK_EVERY = 900           # ثانیه
@@ -81,6 +82,13 @@ def round_all() -> None:
             pass  # خطا در خود «فروش و لید» و هشدارها دیده می‌شود
         except Exception as exc:  # noqa: BLE001
             print(f"فروش و لید {project['slug']}: {exc!r}", file=sys.stderr, flush=True)
+        try:
+            if speed.due(project):
+                speed.refresh(project["slug"])
+        except ws.WorkspaceError:
+            pass  # در خود «سرعت» دیده می‌شود
+        except Exception as exc:  # noqa: BLE001
+            print(f"سرعت {project['slug']}: {exc!r}", file=sys.stderr, flush=True)
         # رتبه‌ها برای اولین بار منتظر دور روز بعد نمی‌مانند
         job = run if due(project) else ranks.refresh if ranks.waiting(project) and _status(project["slug"]).get("ok", True) else None
         if not job or not mcp_client.configured():
@@ -155,7 +163,7 @@ def overview(projects: list[dict], staff: bool = True) -> list[dict]:
     out = []
     for project in projects:
         slug = project["slug"]
-        broken = (audit.alerts(slug) if staff else []) + sales.alerts(slug)
+        broken = (audit.alerts(slug) + speed.alerts(slug) if staff else []) + sales.alerts(slug)
         if staff and (stuck := sales.load(slug)["error"]):
             broken.append({"level": "bad", "tab": "sales", "text": f"فروش و لید به‌روز نشد: {stuck}"})
         item = {"slug": slug, "alerts": broken}

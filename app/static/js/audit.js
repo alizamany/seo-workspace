@@ -90,6 +90,7 @@ export async function audit(place) {
   const recheck = (f) => busy(async () => { await act('recheck', { rule: f.id }); place.checked = f; await again(); root.querySelector('.progress')?.scrollIntoView({ block: 'center' }); });
   const buttons = (f, d) => [checkable && !f.later && f.count > 0 && el('button', { cls: 'btn', onclick: recheck(f) }, 'بررسی دوباره'), f.count > 0 && el('button', { cls: 'btn', onclick: async () => { await copy(d.ticket); toast('کپی شد؛ برای کسی که رفعش می‌کند بفرستید.'); } }, 'کپی دستور کار'),
     ['orphans', 'deep'].includes(f.id) && project.gsc && el('button', { cls: 'link small', onclick: () => go(slug, 'links') }, 'لینک‌های پیشنهادی'), ['google_canonical', 'text_same'].includes(f.id) && project.gsc && el('button', { cls: 'link small', onclick: () => go(slug, 'pack', { playbook: 'cannibalization' }) }, 'ممیزی هم‌خوری با مدل'),
+    ['slow', 'heavy'].includes(f.id) && el('button', { cls: 'link small', onclick: () => go(slug, 'speed') }, 'سرعت برای کاربران'),
     f.state === 'open' && el('button', { cls: 'link small', onclick: mark(f, 'done', checkable && !f.later ? 'ثبت شد. با «بررسی دوباره» مطمئن شوید.' : 'ثبت شد. در ممیزی بعدی سنجیده می‌شود.') }, 'انجام شد'),
     f.state === 'open' ? el('button', { cls: 'link small', onclick: mark(f, 'waived', 'کنار گذاشته شد؛ پایین همین صفحه می‌ماند.') }, 'لازم نیست') : el('button', { cls: 'link small', onclick: mark(f, '', 'به فهرست کارها برگشت.') }, 'برگرداندن به کارها')];
   const origin = (r) => {

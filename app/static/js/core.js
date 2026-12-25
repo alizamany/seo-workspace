@@ -123,7 +123,7 @@ export function toast(message) {
   timer = setTimeout(() => { box.className = ''; }, 4500);
 }
 
-export async function copy(text) {
+export async function copy(text, message = '') {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
@@ -133,6 +133,7 @@ export async function copy(text) {
     document.execCommand('copy');
     area.remove();
   }
+  if (message) toast(message);
 }
 
 /** دکمه را هنگام کار قفل می‌کند و خطا را نشان می‌دهد. */

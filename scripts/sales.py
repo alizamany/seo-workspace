@@ -542,6 +542,12 @@ def summary(slug: str, now: list[str], before: list[str], limit: int = 5) -> dic
     return {"unit": s.unit, "main": s.main, "totals": s.totals, "all": s.everything, "ga4": s.data["source"] == "ga4", "rows": [{"url": r["url"], "now": r["now"], "before": r["before"]} for r in rows]}
 
 
+def earned(slug: str) -> dict[str, float]:
+    """فروش یا لید هر مسیر در تازه‌ترین دوره؛ برای مرتب کردن صفحه‌ها در بخش‌های دیگر."""
+    s = _sheet(slug) if ready(slug) else None
+    return {r["path"]: r["now"][s.main] for r in s.rows if r["now"][s.main]} if s and s.any else {}
+
+
 def _latest(slug: str) -> _Sheet | None:
     """تازه‌ترین مقایسهٔ ۲۸ روز با ۲۸ روز قبل از آن."""
     for d in _sets(slug):

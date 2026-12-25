@@ -337,7 +337,7 @@ class Runs(unittest.TestCase):
         self.assertEqual([len(rows) for rows in work.values()], [4, 4, 4], "Title و H1 برای کارفرما یک کارند")
         self.assertTrue(any(r.endswith("Redirects from old addresses corrected") for r in work["en"]), work["en"])
         self.assertTrue(any("(3 Fälle)" in r and "Seitentitel" in r for r in work["de"]), work["de"])
-        self.assertEqual({remedies.work(r) for r in findings.RULES}, set(client_report.WORDS["de"]["tech"]))
+        self.assertEqual({remedies.work(r) for r in findings.RULES} | {f"sp_{t[0]}" for t in client_report.speed.TEXT.values()}, set(client_report.WORDS["de"]["tech"]))
         self.assertEqual(len({tuple(client_report.WORDS[lang]["tech"]) for lang in client_report.WORDS}), 1)
 
         audit.mark(self.slug, "gone_traffic", "")

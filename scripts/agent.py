@@ -17,6 +17,7 @@ import keywords as kw
 import pack_context
 import ranks
 import sales
+import speed
 import reportage
 import schedule
 import tasks
@@ -109,6 +110,7 @@ def _status(user: dict, args: dict) -> str:
         "target_words": ranks.brief(slug),
         "sales_and_leads": sales.brief(slug),
         "technical_audit": audit.brief(slug),
+        "page_speed": speed.brief(slug),
         "reportages": [{"reportage": r["id"], "keyword": r["keyword"]} for r in reportage.view(slug)["items"]],
     }, ensure_ascii=False, indent=1)
 

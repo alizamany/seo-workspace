@@ -45,6 +45,7 @@ import links  # noqa: E402
 import mcp_client  # noqa: E402
 import models  # noqa: E402
 import oauth  # noqa: E402
+import pagespeed  # noqa: E402
 import normalize  # noqa: E402
 import pack_context  # noqa: E402
 import ranks  # noqa: E402
@@ -53,6 +54,7 @@ import reportage  # noqa: E402
 import rollout  # noqa: E402
 import runs  # noqa: E402
 import sales  # noqa: E402
+import speed  # noqa: E402
 import schedule  # noqa: E402
 import structure  # noqa: E402
 import tasks  # noqa: E402
@@ -118,7 +120,7 @@ def state(_):
             "default_sections": pack_context.DEFAULT_SECTIONS, "jobs": fetch.JOBS, "keyword_jobs": fetch.KEYWORD_JOBS,
             "mcp": mcp_client.configured(), "signal": mcp_client.configured("seosignal"), "triboon": mcp_client.configured("triboon"), "logins": [k for k, v in ws.connections().items() if v.get("grant")], "languages": ws.LANGUAGES,
             "gsc_sections": sorted(pack_context.GSC_ONLY), "scoped_sections": pack_context.SCOPED_SECTIONS, "modes": ws.MODES, "questions": intake.questions(),
-            "models": models.connected(), "analytics": ga4.configured(), "apps": sorted({k["app"] or "Antigravity" for k in users.keys(REQUEST.user["username"])})}
+            "models": models.connected(), "analytics": ga4.configured(), "pagespeed": pagespeed.configured(), "apps": sorted({k["app"] or "Antigravity" for k in users.keys(REQUEST.user["username"])})}
 
 
 @route("GET", "/api/sites", "admin")
@@ -156,6 +158,16 @@ def analytics(_):
 @route("POST", "/api/analytics", "admin")
 def analytics_change(params):
     return ga4.disconnect() if params.get("off") else ga4.connect(str(params.get("key") or ""))
+
+
+@route("GET", "/api/pagespeed", "admin")
+def pagespeed_status(_):
+    return pagespeed.status()
+
+
+@route("POST", "/api/pagespeed", "admin")
+def pagespeed_change(params):
+    return pagespeed.disconnect() if params.get("off") else pagespeed.connect(str(params.get("key") or ""))
 
 
 @route("GET", "/api/keys")
@@ -407,6 +419,30 @@ def sales_properties(_, slug):
 @route("POST", f"/api/projects/([^/]+)/sales/({'|'.join(SALES_ACTIONS)})")
 def sales_action(params, slug, action):
     return SALES_ACTIONS[action](slug, params)
+
+
+SPEED_ACTIONS = {
+    "refresh": lambda s, p: speed.refresh(s),
+    "test": lambda s, p: speed.test(s, _list(p, "ids") if p.get("ids") is not None else None, _list(p, "devices")),
+    "stop": lambda s, p: speed.stop(s),
+    "choose": lambda s, p: speed.choose(s, str(p.get("add") or ""), str(p.get("remove") or "")),
+    "mark": lambda s, p: speed.mark(s, str(p.get("id") or ""), str(p.get("state") or ""), str(p.get("device") or "phone"), REQUEST.user["username"]),
+}
+
+
+@route("GET", "/api/projects/([^/]+)/speed", "viewer")
+def speed_view(params, slug):
+    return speed.view(slug, str(params.get("device") or "phone"), REQUEST.user["role"] != "viewer")
+
+
+@route("GET", "/api/projects/([^/]+)/speed/progress")
+def speed_progress(_, slug):
+    return speed.progress(slug)
+
+
+@route("POST", f"/api/projects/([^/]+)/speed/({'|'.join(SPEED_ACTIONS)})")
+def speed_action(params, slug, action):
+    return SPEED_ACTIONS[action](slug, params)
 
 
 AUDIT_ACTIONS = {

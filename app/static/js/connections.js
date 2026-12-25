@@ -1,4 +1,4 @@
-import { api, busy, copy, el, filePicker, go, logo, num, sheet, toast } from './core.js';
+import { api, busy, copy, el, field, filePicker, go, logo, num, sheet, toast } from './core.js';
 import { recent } from './composer.js';
 import { connectorCard } from './connect.js';
 import { icon } from './icons.js';
@@ -49,16 +49,31 @@ function analyticsForm(info, done) {
   return box;
 }
 
+/** کلید API گوگل برای سرعت؛ یکی برای همهٔ سایت‌ها. */
+function speedForm(info, done) {
+  const go2 = (path, title) => el('a', { href: `https://console.cloud.google.com/${path}`, target: '_blank', rel: 'noreferrer' }, title), box = el('div', { cls: 'form' });
+  const key = el('input', { type: 'password', dir: 'ltr', autocomplete: 'off', placeholder: 'AIza…', maxlength: 300 });
+  const save = el('button', { cls: 'btn main', onclick: busy(async () => { info = await api('POST', '/api/pagespeed', { key: key.value }); key.value = ''; toast('گوگل کلید را پذیرفت و ذخیره شد.'); draw(); }) }, 'آزمایش و ذخیره');
+  const steps = el('ol', { cls: 'howto' }, el('li', {}, 'در Google Cloud یک پروژه ', go2('projectcreate', 'بسازید'), ' یا یکی را انتخاب کنید. همان پروژهٔ Google Analytics هم خوب است.'), el('li', {}, 'این دو را Enable کنید: ', go2('apis/library/pagespeedonline.googleapis.com', 'PageSpeed Insights API'), ' و ', go2('apis/library/chromeuxreport.googleapis.com', 'Chrome UX Report API'), '.'),
+    el('li', {}, 'در ', go2('apis/credentials', 'Credentials'), ' گزینهٔ ', el('bdi', {}, 'Create credentials > API key'), ' را بزنید. در ', el('bdi', {}, 'API restrictions'), ' فقط همین دو سرویس را انتخاب کنید.'), el('li', {}, 'کلید را اینجا بگذارید:'));
+  const form = () => [steps, field('کلید API', key), el('div', { cls: 'row' }, save)];
+  const draw = () => box.replaceChildren(...(info.connected ? [el('p', {}, 'کلید سرعت وصل است. در هر پروژه «سرعت» را باز کنید.'), el('details', {}, el('summary', {}, 'عوض کردن یا برداشتن کلید'), form(), el('p', {}, el('button', { cls: 'link', onclick: busy(async () => { info = await api('POST', '/api/pagespeed', { off: true }); toast('کلید از این سرور پاک شد. اگر لازمش ندارید، در Google Cloud هم حذفش کنید.'); draw(); }) }, 'برداشتن کلید'))), el('div', { cls: 'row' }, el('button', { cls: 'btn main', onclick: done }, 'تمام'))]
+    : [el('p', { cls: 'muted' }, 'رایگان است و یک بار برای همهٔ سایت‌ها انجام می‌شود.'), ...form(), el('p', { cls: 'muted small' }, 'این کلید به دادهٔ حساب شما دسترسی نمی‌دهد. فقط روی همین سرور می‌ماند، دیگر نمایش داده نمی‌شود و در نسخهٔ پشتیبان نیست.')]));
+  draw();
+  return box;
+}
+
 export async function connections({ root, state, params, reload }) {
   const admin = state.user.role === 'admin', site = recent(state.projects);
-  const [{ result: login }, models, analytics] = await Promise.all([admin ? api('GET', '/api/login-result').catch(() => ({})) : {}, admin ? api('GET', '/api/models') : {}, admin ? api('GET', '/api/analytics') : {}]);
+  const [{ result: login }, models, analytics, pace] = await Promise.all([admin ? api('GET', '/api/login-result').catch(() => ({})) : {}, admin ? api('GET', '/api/models') : {}, admin ? api('GET', '/api/analytics') : {}, admin ? api('GET', '/api/pagespeed') : {}]);
   let kind = '', open = null;
   const again = async () => { open?.close(); await reload(); };
   const show = (title, mark, body) => { open = sheet(title, el('div', { cls: 'what' }, mark, el('h2', {}, title)), body); };
   const mark = (name) => el('span', { cls: 'tile' }, logo(name, 25));
   const cards = [
     ...(admin ? Object.entries(SERVERS).map(([id, s]) => ({ kind: 'data', name: id, title: s.title, about: s.about, on: Boolean(state[s.key]), open: () => show(s.title, mark(id), serverForm(id, state, again)) })) : []),
-    ...(admin ? [{ kind: 'data', name: 'analytics', title: 'Google Analytics', about: 'فروش، تماس و فرم هر صفحه از بازدید گوگل؛ فقط خواندن', on: analytics.connected, open: () => show('Google Analytics', mark('analytics'), analyticsForm(analytics, again)) }] : []),
+    ...(admin ? [{ kind: 'data', name: 'analytics', title: 'Google Analytics', about: 'فروش، تماس و فرم هر صفحه از بازدید گوگل؛ فقط خواندن', on: analytics.connected, open: () => show('Google Analytics', mark('analytics'), analyticsForm(analytics, again)) },
+      { kind: 'data', name: 'pagespeed', title: 'PageSpeed Insights', about: 'سرعت هر سایت برای کاربران واقعی و علت کندی صفحه‌ها؛ رایگان', on: pace.connected, open: () => show('PageSpeed Insights', mark('pagespeed'), speedForm(pace, again)) }] : []),
     ...Object.entries(MODELS).map(([id, m]) => ({ kind: 'ai', name: id, title: m.chat, about: ABOUT[id], on: state.apps.includes(APPS[id]), open: async () => show(`اتصال ${m.chat}`, mark(id), await connectorCard(reload, id)) })),
     ...(admin ? Object.entries(API).map(([id, s]) => ({ kind: 'api', name: id, title: models[id].title, about: s.about, on: models[id].connected, open: () => show(models[id].title, mark(id), apiCard(id, models[id], async (info) => { models[id] = info; await reload(); })) })) : []),
     ...(admin && site ? [{ kind: 'site', name: 'wordpress', title: 'وردپرس و ووکامرس', about: 'ساختن دسته‌ها و گذاشتن محتوای تأییدشده؛ برای هر پروژه جدا وصل می‌شود', on: false, open: () => go(site.slug, 'site') }] : []),

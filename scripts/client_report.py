@@ -23,10 +23,11 @@ import ranks
 import reportage
 import sales
 import schedule
+import speed
 import workspace as ws
 
 FONT = Path(__file__).resolve().parent.parent / "app" / "static" / "fonts" / "Vazirmatn.woff2"
-PARTS = ("summary", "chart", "sales", "ranks", "winners", "firsts", "losers", "work", "published", "results", "next")
+PARTS = ("summary", "chart", "sales", "ranks", "winners", "firsts", "losers", "speed", "work", "published", "results", "next")
 TEXTS = ("summary", "work", "next")
 ROWS, FIRST_MIN = 5, 10
 PUBLISHED_ROWS, RANK_ROWS = 12, 12
@@ -37,7 +38,8 @@ _lock = threading.RLock()
 WORDS = {
     "fa": {"title": "گزارش سئو", "versus": "در مقایسه با", "by": "تهیه‌کننده", "summary": "خلاصه", "chart": "کلیک روزانه از گوگل", "sales": "فروش و لید از جست‌وجوی گوگل", "visits": "بازدید", "orders": "سفارش", "leads": "لید و تماس", "revenue": "فروش", "wins": "فروش و لید", "rate": "نرخ تبدیل", "worth": "ارزش",
            "v_sales": "صفحه‌هایی که بیشترین سهم را داشتند:", "v_share": "{p} از {all} ثبت‌شده در کل سایت از جست‌وجوی گوگل آمده است.", "v_note": "عددهای این بخش از Google Analytics است و فروش به صفحه‌ای نسبت داده شده که بازدید از آن شروع شده. خریدار بدون رضایت کوکی یا خرید تلفنی در آن نیست.",
-           "v_line": "جست‌وجوی گوگل {what} آورد{old}.", "and": " و ", "worth_of": "به ارزش", "now": "این دوره", "before": "دورهٔ قبل", "ranks": "رتبهٔ کلمه‌های هدف", "winners": "صفحه‌هایی که رشد کردند",
+           "v_line": "جست‌وجوی گوگل {what} آورد{old}.", "and": " و ", "worth_of": "به ارزش", "now": "این دوره", "before": "دورهٔ قبل", "speed": "سرعت سایت برای کاربران", "p_lcp": "نمایش محتوای اصلی", "p_inp": "واکنش به لمس و کلیک", "p_cls": "جابه‌جایی صفحه", "p_metric": "سنجه", "p_good": "خوب", "p_mid": "جا برای بهتر شدن دارد", "p_poor": "ضعیف", "p_state": "وضعیت", "p_s": "{n} ثانیه", "p_ms": "{n} میلی‌ثانیه", "p_note": "کاربران واقعی Chrome در موبایل، ۲۸ روز تا {day}. سه‌چهارم بازدیدها همین عدد یا بهتر از آن را داشته‌اند.",
+           "ranks": "رتبهٔ کلمه‌های هدف", "winners": "صفحه‌هایی که رشد کردند",
            "r_first": "{n} از {all} کلمهٔ هدف در صفحهٔ اول گوگل است{old}.", "r_old": " (دورهٔ قبل {n})", "r_clicks": "همهٔ این کلمه‌ها با هم {n} کلیک گرفتند{old}.", "r_top": "{n} کلمهٔ پرنمایش‌تر:", "r_none": "هنوز در نتیجه‌ها دیده نمی‌شود: {n} کلمه.", "r_only": "در این بخش فقط جست‌وجوهای {land} شمرده شده و در بقیهٔ گزارش همهٔ کشورها.", "unseen": "دیده نشد", "was": "قبلاً",
            "firsts": "عبارت‌هایی که به صفحهٔ اول گوگل رسیدند", "losers": "صفحه‌هایی که کلیک کمتری گرفتند", "work": "کارهای انجام‌شده", "published": "صفحه‌های تازه و نتیجهٔ آن‌ها", "live_on": "انتشار", "stage": "تا کجا رسیده", "rungs": followup.RUNGS, "results": "اثر کارهای قبلی", "next": "قدم‌های بعدی",
            "clicks": "کلیک", "impressions": "نمایش", "position": "میانگین جایگاه", "ctr": "نرخ کلیک", "page": "صفحه", "query": "عبارت", "change": "تغییر", "from": "از", "home": "صفحهٔ اصلی", "week": "کلیک هفتگی", "site": "کل سایت در همین مدت",
@@ -46,11 +48,12 @@ WORDS = {
            "note": "عددها از Google Search Console هستند و فقط جست‌وجوی گوگل را نشان می‌دهند. گوگل بخشی از عبارت‌های کم‌تکرار را گزارش نمی‌کند. هم‌زمانی یک کار و یک تغییر به‌تنهایی علت را ثابت نمی‌کند؛ فصل، رقیب و به‌روزرسانی‌های گوگل هم اثر دارند.",
            "do": {"technical": "رفع مشکل فنی", "recover": "برگرداندن کلیک ازدست‌رفته", "title": "بهبود عنوان و توضیح نتیجه", "strengthen": "تقویت برای رسیدن به نتیجه‌های بالاتر", "cannibal": "رفع هم‌خوری صفحه‌ها", "content": "تکمیل محتوا", "create": "ساخت صفحه"}, "write": "محتوای صفحهٔ {name}", "cases": " ({n} مورد)",
            "tech": {"robots": "تنظیم robots.txt اصلاح شد", "host": "تنظیم HTTPS و آدرس اصلی سایت اصلاح شد", "errors": "خطاهای سرور و صفحه‌های ناموجود اصلاح شد", "redirects": "ریدایرکت آدرس‌های قدیمی اصلاح شد", "broken": "لینک‌های داخلی خراب اصلاح شد", "index": "مشکل ایندکس صفحه‌ها رفع شد", "canonical": "آدرس اصلی صفحه‌ها (canonical) اصلاح شد",
-                    "map": "نقشهٔ سایت مرتب شد", "links": "به صفحه‌های کم‌لینک، لینک داخلی داده شد", "text": "صفحه‌های کم‌محتوا کامل یا ادغام شد", "titles": "عنوان و توضیح صفحه‌ها اصلاح شد", "schema": "دادهٔ ساختاریافته اصلاح شد", "images": "تصویرها و فایل‌ها اصلاح شد", "speed": "سرعت پاسخ سایت بهتر شد"},
+                    "map": "نقشهٔ سایت مرتب شد", "links": "به صفحه‌های کم‌لینک، لینک داخلی داده شد", "text": "صفحه‌های کم‌محتوا کامل یا ادغام شد", "titles": "عنوان و توضیح صفحه‌ها اصلاح شد", "schema": "دادهٔ ساختاریافته اصلاح شد", "images": "تصویرها و فایل‌ها اصلاح شد", "speed": "سرعت پاسخ سایت بهتر شد", "sp_images": "تصویرها برای باز شدن سریع‌تر صفحه سبک شد", "sp_server": "سرور و کش برای پاسخ سریع‌تر تنظیم شد", "sp_code": "کد قالب و افزونه‌ها برای سرعت اصلاح شد", "sp_hero": "نمایش تصویر اصلی صفحه‌ها جلو انداخته شد", "sp_layout": "جابه‌جایی صفحه هنگام باز شدن اصلاح شد"},
            "good": "بهتر از کل سایت", "bad": "پایین‌تر از کل سایت", "info": "هم‌سو با کل سایت"},
     "de": {"title": "SEO-Bericht", "versus": "im Vergleich zu", "by": "Erstellt von", "summary": "Zusammenfassung", "chart": "Klicks pro Tag aus der Google-Suche", "sales": "Umsatz und Anfragen aus der Google-Suche", "visits": "Sitzungen", "orders": "Bestellungen", "leads": "Anfragen", "revenue": "Umsatz", "wins": "Bestellungen und Anfragen", "rate": "Conversion-Rate", "worth": "Wert",
            "v_sales": "Einstiegsseiten mit dem größten Anteil:", "v_share": "{p} von {all} auf der gesamten Website kamen über die Suche.", "v_note": "Die Zahlen stammen aus Google Analytics. Bestellungen und Anfragen sind der Seite zugeordnet, auf der der Besuch begann. Besuche ohne Cookie-Einwilligung und telefonische Bestellungen fehlen.",
-           "v_line": "Über die Google-Suche kamen {what}{old}.", "and": " und ", "worth_of": "im Wert von", "now": "Dieser Zeitraum", "before": "Vorheriger Zeitraum", "ranks": "Positionen der wichtigsten Suchbegriffe", "winners": "Seiten mit mehr Klicks",
+           "v_line": "Über die Google-Suche kamen {what}{old}.", "and": " und ", "worth_of": "im Wert von", "now": "Dieser Zeitraum", "before": "Vorheriger Zeitraum", "speed": "Ladezeit für echte Nutzer", "p_lcp": "Anzeige des Hauptinhalts (LCP)", "p_inp": "Reaktion auf Eingaben (INP)", "p_cls": "Layoutverschiebung (CLS)", "p_metric": "Messwert", "p_good": "gut", "p_mid": "verbesserungswürdig", "p_poor": "schlecht", "p_state": "Bewertung", "p_s": "{n} s", "p_ms": "{n} ms", "p_note": "Echte Chrome-Nutzer auf Mobilgeräten, 28 Tage bis {day}. Bei drei Vierteln der Besuche war der Wert gleich gut oder besser.",
+           "ranks": "Positionen der wichtigsten Suchbegriffe", "winners": "Seiten mit mehr Klicks",
            "r_first": "Auf Seite 1 von Google: {n} von {all} Ziel-Suchbegriffen{old}.", "r_old": " (zuvor {n})", "r_clicks": "Alle Ziel-Suchbegriffe zusammen brachten {n} Klicks{old}.", "r_top": "Die {n} Suchbegriffe mit den meisten Impressionen:", "r_none": "Noch nicht in den Suchergebnissen: {n}.", "r_only": "Hier zählen nur Suchen aus {land}, im übrigen Bericht alle Länder.", "unseen": "nicht sichtbar", "was": "zuvor",
            "firsts": "Suchbegriffe, die es auf Seite 1 geschafft haben", "losers": "Seiten mit weniger Klicks", "work": "Erledigte Arbeiten", "published": "Neue Seiten und ihr Stand", "live_on": "Veröffentlicht", "stage": "Stand bei Google", "rungs": ("Veröffentlicht", "Indexiert", "In den Suchergebnissen", "Seite 1", "Top 3"), "results": "Wirkung früherer Arbeiten", "next": "Nächste Schritte",
            "clicks": "Klicks", "impressions": "Impressionen", "position": "Ø Position", "ctr": "Klickrate", "page": "Seite", "query": "Suchbegriff", "change": "Veränderung", "from": "von", "home": "Startseite", "week": "Klicks pro Woche", "site": "Gesamte Website im selben Zeitraum",
@@ -59,11 +62,12 @@ WORDS = {
            "note": "Die Zahlen stammen aus der Google Search Console und zeigen nur die Google-Suche. Google weist einen Teil der seltenen Suchanfragen nicht aus. Dass eine Arbeit und eine Veränderung zeitlich zusammenfallen, beweist noch keine Ursache; auch Saison, Wettbewerb und Google-Updates wirken mit.",
            "do": {"technical": "Technisches Problem beheben", "recover": "Verlorene Klicks zurückholen", "title": "Titel und Beschreibung verbessern", "strengthen": "Für bessere Positionen ausbauen", "cannibal": "Überschneidung von Seiten auflösen", "content": "Inhalt ergänzen", "create": "Seite erstellen"}, "write": "Inhalt für die Seite {name}", "cases": " ({n} Fälle)",
            "tech": {"robots": "robots.txt korrigiert", "host": "HTTPS und Weiterleitung auf die Hauptadresse korrigiert", "errors": "Serverfehler und Fehlerseiten korrigiert", "redirects": "Weiterleitungen alter Adressen korrigiert", "broken": "Fehlerhafte interne Links korrigiert", "index": "Indexierungsprobleme behoben", "canonical": "Kanonische URLs korrigiert",
-                    "map": "XML-Sitemap bereinigt", "links": "Wenig verlinkte Seiten intern verlinkt", "text": "Inhaltsarme Seiten ergänzt oder zusammengelegt", "titles": "Seitentitel und Beschreibungen überarbeitet", "schema": "Strukturierte Daten korrigiert", "images": "Bilder und Dateien korrigiert", "speed": "Antwortzeit der Website verbessert"},
+                    "map": "XML-Sitemap bereinigt", "links": "Wenig verlinkte Seiten intern verlinkt", "text": "Inhaltsarme Seiten ergänzt oder zusammengelegt", "titles": "Seitentitel und Beschreibungen überarbeitet", "schema": "Strukturierte Daten korrigiert", "images": "Bilder und Dateien korrigiert", "speed": "Antwortzeit der Website verbessert", "sp_images": "Bilder für schnellere Ladezeiten verkleinert", "sp_server": "Server und Cache für schnellere Antworten eingestellt", "sp_code": "Code von Theme und Plugins für die Ladezeit überarbeitet", "sp_hero": "Hauptbilder werden früher geladen", "sp_layout": "Springende Seitenelemente beim Laden korrigiert"},
            "good": "besser als die gesamte Website", "bad": "schwächer als die gesamte Website", "info": "im Rahmen der gesamten Website"},
     "en": {"title": "SEO report", "versus": "compared with", "by": "Prepared by", "summary": "Summary", "chart": "Daily clicks from Google Search", "sales": "Sales and leads from Google Search", "visits": "Sessions", "orders": "Orders", "leads": "Leads", "revenue": "Revenue", "wins": "Orders and leads", "rate": "Conversion rate", "worth": "Value",
            "v_sales": "Landing pages that contributed most:", "v_share": "{p} of all {all} recorded on the site came from search.", "v_note": "These figures come from Google Analytics. Orders and leads are credited to the page where the visit began. Visits without cookie consent and phone orders are not included.",
-           "v_line": "Google Search brought {what}{old}.", "and": " and ", "worth_of": "worth", "now": "This period", "before": "Previous period", "ranks": "Target keyword positions", "winners": "Pages that gained clicks",
+           "v_line": "Google Search brought {what}{old}.", "and": " and ", "worth_of": "worth", "now": "This period", "before": "Previous period", "speed": "Page speed for real users", "p_lcp": "Main content shown (LCP)", "p_inp": "Response to taps and clicks (INP)", "p_cls": "Layout movement (CLS)", "p_metric": "Measure", "p_good": "good", "p_mid": "needs improvement", "p_poor": "poor", "p_state": "Rating", "p_s": "{n} s", "p_ms": "{n} ms", "p_note": "Real Chrome users on mobile, 28 days to {day}. Three quarters of visits were this fast or faster.",
+           "ranks": "Target keyword positions", "winners": "Pages that gained clicks",
            "r_first": "On page one of Google: {n} of {all} target keywords{old}.", "r_old": " (previously {n})", "r_clicks": "All target keywords together brought {n} clicks{old}.", "r_top": "The {n} keywords with the most impressions:", "r_none": "Not in the search results yet: {n}.", "r_only": "Only searches from {land} count here; the rest of the report covers all countries.", "unseen": "not visible", "was": "was",
            "firsts": "Search terms that reached page one", "losers": "Pages that lost clicks", "work": "Work completed", "published": "New pages and how they are doing", "live_on": "Published", "stage": "Status in Google", "rungs": ("Published", "Indexed", "Appearing in results", "Page one", "Top three"), "results": "Effect of earlier work", "next": "Next steps",
            "clicks": "Clicks", "impressions": "Impressions", "position": "Average position", "ctr": "Click-through rate", "page": "Page", "query": "Search term", "change": "Change", "from": "from", "home": "Home page", "week": "Clicks per week", "site": "Whole site over the same time",
@@ -72,7 +76,7 @@ WORDS = {
            "note": "Figures come from Google Search Console and cover Google Search only. Google does not report some rare queries. Work and a change happening at the same time does not prove a cause; season, competitors and Google updates also play a part.",
            "do": {"technical": "Fix a technical problem", "recover": "Win back lost clicks", "title": "Improve title and description", "strengthen": "Strengthen for higher positions", "cannibal": "Resolve overlapping pages", "content": "Complete the content", "create": "Create the page"}, "write": "Content for the page {name}", "cases": " ({n} cases)",
            "tech": {"robots": "robots.txt corrected", "host": "HTTPS and main-address redirects corrected", "errors": "Server errors and error pages corrected", "redirects": "Redirects from old addresses corrected", "broken": "Broken internal links repaired", "index": "Indexing problems resolved", "canonical": "Canonical URLs corrected",
-                    "map": "XML sitemap cleaned up", "links": "Internal links added to poorly linked pages", "text": "Thin pages expanded or merged", "titles": "Page titles and descriptions revised", "schema": "Structured data corrected", "images": "Images and files corrected", "speed": "Site response time improved"},
+                    "map": "XML sitemap cleaned up", "links": "Internal links added to poorly linked pages", "text": "Thin pages expanded or merged", "titles": "Page titles and descriptions revised", "schema": "Structured data corrected", "images": "Images and files corrected", "speed": "Site response time improved", "sp_images": "Images made lighter so pages load faster", "sp_server": "Server and cache tuned for faster responses", "sp_code": "Theme and plugin code revised for speed", "sp_hero": "Main images now load earlier", "sp_layout": "Page movement during loading corrected"},
            "good": "better than the whole site", "bad": "weaker than the whole site", "info": "in line with the whole site"},
 }
 MONTHS = {"fa": "فروردین اردیبهشت خرداد تیر مرداد شهریور مهر آبان آذر دی بهمن اسفند".split(), "de": "Januar Februar März April Mai Juni Juli August September Oktober November Dezember".split(),
@@ -232,6 +236,7 @@ def drafts(slug: str, data: dict, lang: str) -> dict:
     for entry in reportage.load(slug)["items"]:
         work += [(m["published_at"], w["reportage"].format(host=m["host"])) for m in entry.get("media", []) if m.get("published") and m.get("published_at", "") >= since]
     work += [(r["at"], w["tech"][r["work"]] + (w["cases"].format(n=number(r["count"], lang)) if r["count"] > 1 else "")) for r in audit.fixed(slug, since)]
+    work += [(r["at"], w["tech"][f"sp_{r['work']}"]) for r in speed.fixed(slug, since)]
     todo = [i for i in actions.suggest(slug, data) if kept.get(i["id"], {}).get("status", "todo") in ("todo", "doing")]
     todo.sort(key=lambda i: kept.get(i["id"], {}).get("status") != "doing")
     steps = [f"{_path(i['url'], data, lang)}: {w['do'][i['kinds'][0]]}" for i in todo[:3]]
@@ -382,6 +387,13 @@ def render(slug: str, view: str = "", lang: str = "", embed: bool = False) -> tu
         share = f'<p class="after">{w["v_share"].format(p=percent(100 * a["wins"] / whole, lang), all=number(whole, lang) + " " + _low(w["wins"], lang))}</p>' if found["ga4"] and whole > a["wins"] else ""
         return f'<div class="figures sold">{"".join(used)}</div>' + (f'<p>{w["v_sales"]}</p>' + table([w["page"], w["visits"], w["wins"], *([w["worth"]] if coin else [])], rows) if rows else "") + share + f'<p class="after"><small>{w["v_note"]}</small></p>'
 
+    def quick(found: dict | None) -> str:
+        if not found:
+            return ""
+        show_ = lambda k, v: "–" if v is None else f"<bdi>{number(v, lang, 2)}</bdi>" if k == "cls" else w["p_ms"].format(n=number(v, lang)) if v < 950 else w["p_s"].format(n=number(v / 1000, lang, 1))
+        rows = [[w[f"p_{r['id']}"], show_(r["id"], r["now"]) + (f' <small>{w["was"]} {show_(r["id"], r["before"])}</small>' if r["before"] is not None else ""), w[f"p_{r['grade']}"]] for r in found["rows"]]
+        return table([w["p_metric"], w["now"], w["p_state"]], rows) + f'<p class="after"><small>{w["p_note"].format(day=day(found["date"], lang))}</small></p>'
+
     def block(name: str, body: str, long: bool = False) -> str:
         return f'<section{" class=long" if long else ""}><h2>{w[name]}</h2>{body}</section>' if show(name) and body else ""
     lines = lambda text: [esc(t.strip().lstrip("-•* ")) for t in text.splitlines() if t.strip()]
@@ -401,6 +413,7 @@ def render(slug: str, view: str = "", lang: str = "", embed: bool = False) -> tu
         block("winners", pages([r for r in data["pages"]["winners"] if r["clicks_delta"] > 0])),
         block("firsts", table([w["query"], w["impressions"], w["position"]], [[f'<bdi>{esc(r["label"])}</bdi>', number(r["impr_cur"], lang), f'{number(r["pos_cur"], lang, 1)} <small>{w["was"]} {number(r["pos_prev"], lang, 1)}</small>'] for r in risen[:ROWS + 3]]) if risen else ""),
         block("losers", pages([r for r in data["pages"]["losers"] if r["clicks_delta"] < 0])),
+        block("speed", quick(speed.summary(slug, data["view"]["current"][1], data["view"]["previous"][1]))),
         block("work", bullets(texts["work"]), True),
         block("published", table([w["page"], w["live_on"], w["stage"], w["position"], w["clicks"]], [[f'<bdi class="url">{esc(row[0])}</bdi>', *map(esc, row[1:])] for row in fresh]) if fresh else "", True),
         block("results", table([w["page"], w["week"], w["change"]], [result(r) for r in results]) if results else ""),

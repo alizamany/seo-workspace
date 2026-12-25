@@ -174,3 +174,19 @@ export function rankMap(rows, onPick) {
   }
   return svg;
 }
+
+/** یک سنجهٔ سرعت، هفته به هفته: پایین‌تر بهتر است و زمینهٔ رنگی محدودهٔ خوب گوگل است. */
+export function vital(weeks, key, title, good, show) {
+  const W = 1100, H = 230, L = 96, R = 14, T = 14, B = 28, seen = weeks.filter((w) => w[key] !== null), top = Math.max(good * 1.5, ...seen.map((w) => w[key] * 1.12));
+  const slot = (W - L - R) / Math.max(1, weeks.length - 1), x = (i) => L + i * slot, y = (v) => H - B - (v * (H - T - B)) / top;
+  const svg = SVG('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${title}، هفته به هفته` });
+  svg.append(SVG('rect', { x: L, y: y(good), width: W - L - R, height: y(0) - y(good), fill: '#f4f2e2' }), SVG('text', { x: W - R - 8, y: y(0) - 10, 'text-anchor': 'start', direction: 'rtl' }, 'محدودهٔ خوب'));
+  for (const tick of [0, good, ...(top / 1.12 > good * 1.25 ? [top / 1.12] : [])]) svg.append(SVG('line', { x1: L, x2: W - R, y1: y(tick), y2: y(tick), stroke: tick === good ? '#d3cc7c' : '#e3e0d6' }), SVG('text', { x: L - 8, y: y(tick) + 4, 'text-anchor': 'start', direction: 'rtl' }, tick ? show(tick) : num(0)));
+  let pen = '';
+  svg.append(SVG('path', { d: weeks.map((w, i) => { if (w[key] === null) { pen = ''; return ''; } const step = `${pen ? 'L' : 'M'}${x(i).toFixed(1)} ${y(w[key]).toFixed(1)}`; pen = 'on'; return step; }).join(''), fill: 'none', stroke: '#5f5b16', 'stroke-width': 2, 'stroke-linejoin': 'round' }));
+  const last = weeks.findLastIndex((w) => w[key] !== null);
+  svg.append(SVG('circle', { cx: x(last), cy: y(weeks[last][key]), r: 4.5, fill: '#5f5b16', stroke: '#fff', 'stroke-width': 2 }));
+  for (let i = 0; i < weeks.length; i += Math.ceil(weeks.length / 7)) svg.append(SVG('text', { x: x(i), y: H - 7, 'text-anchor': i ? 'middle' : 'end', direction: 'rtl' }, day(weeks[i].date)));
+  weeks.forEach((w, i) => svg.append(SVG('rect', { x: Math.max(L, x(i) - slot / 2), y: 0, width: slot, height: H, fill: 'transparent', onpointermove: (event) => showTip(event, `تا ${day(w.date)}`, `${title}: ${show(w[key])}`), onpointerleave: hideTip })));
+  return svg;
+}
