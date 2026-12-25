@@ -16,6 +16,7 @@ import intake
 import keywords as kw
 import pack_context
 import ranks
+import sales
 import reportage
 import schedule
 import tasks
@@ -106,6 +107,7 @@ def _status(user: dict, args: dict) -> str:
         "pages": [{"cluster": b["id"], "name": b["name"], "section": b["section"], "wave": b["wave"], "state": b["state"], "date": dates.get(b["id"], ""), **({"feedback": wishes[b["id"]]} if b["id"] in wishes else {})} for b in content.queue(slug) if b["planned"]][:200],
         "published_pages_needing_work": followup.brief(slug),
         "target_words": ranks.brief(slug),
+        "sales_and_leads": sales.brief(slug),
         "technical_audit": audit.brief(slug),
         "reportages": [{"reportage": r["id"], "keyword": r["keyword"]} for r in reportage.view(slug)["items"]],
     }, ensure_ascii=False, indent=1)

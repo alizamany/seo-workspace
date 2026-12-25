@@ -1,6 +1,7 @@
 import { ago, api, el, go, listing, num, pageLink, range, signed } from './core.js';
 import { rankMap, trend } from './charts.js';
 import { ranksPanel } from './ranks.js';
+import { salesPanel } from './sales.js';
 
 const change = (value, goodUp = true, suffix = '') => el('bdi', { cls: !value ? '' : (value > 0) === goodUp ? 'up' : 'down' }, signed(value, suffix));
 
@@ -97,6 +98,6 @@ export async function dashboard({ root, project, params, state }) {
       el('span', { cls: 'key' }, el('i', { style: 'background:var(--accent)' }), 'دورهٔ فعلی'),
       data.daily.previous.length > 0 && el('span', { cls: 'key' }, el('i', { style: 'background:#8f8b7e' }), 'دورهٔ قبل'),
       el('select', { 'aria-label': 'سنجه', onchange: (e) => drawChart(e.target.value) }, el('option', { value: 'clicks' }, 'کلیک'), el('option', { value: 'impressions' }, 'نمایش')))), chart) : '',
-    ranksPanel(project, data.ranks), lists);
+    salesPanel(project, data.sales, view), ranksPanel(project, data.ranks), lists);
   draw();
 }

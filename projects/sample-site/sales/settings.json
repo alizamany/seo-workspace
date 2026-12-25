@@ -1,0 +1,10 @@
+{
+ "property": "100000000",
+ "name": "نمونه",
+ "hosts": [
+  "example.com"
+ ],
+ "events": null,
+ "unit": "toman",
+ "lead_value": 0
+}

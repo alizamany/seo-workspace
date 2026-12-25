@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import fetch  # noqa: E402
 import followup  # noqa: E402
+import ga4  # noqa: E402
 import actions  # noqa: E402
 import agent  # noqa: E402
 import answers  # noqa: E402
@@ -51,6 +52,7 @@ import review  # noqa: E402
 import reportage  # noqa: E402
 import rollout  # noqa: E402
 import runs  # noqa: E402
+import sales  # noqa: E402
 import schedule  # noqa: E402
 import structure  # noqa: E402
 import tasks  # noqa: E402
@@ -116,7 +118,7 @@ def state(_):
             "default_sections": pack_context.DEFAULT_SECTIONS, "jobs": fetch.JOBS, "keyword_jobs": fetch.KEYWORD_JOBS,
             "mcp": mcp_client.configured(), "signal": mcp_client.configured("seosignal"), "triboon": mcp_client.configured("triboon"), "logins": [k for k, v in ws.connections().items() if v.get("grant")], "languages": ws.LANGUAGES,
             "gsc_sections": sorted(pack_context.GSC_ONLY), "scoped_sections": pack_context.SCOPED_SECTIONS, "modes": ws.MODES, "questions": intake.questions(),
-            "models": models.connected(), "apps": sorted({k["app"] or "Antigravity" for k in users.keys(REQUEST.user["username"])})}
+            "models": models.connected(), "analytics": ga4.configured(), "apps": sorted({k["app"] or "Antigravity" for k in users.keys(REQUEST.user["username"])})}
 
 
 @route("GET", "/api/sites", "admin")
@@ -144,6 +146,16 @@ def model_change(params, provider):
     if params.get("model"):
         return models.choose(provider, str(params["model"]))
     return models.connect(provider, str(params.get("key") or ""))
+
+
+@route("GET", "/api/analytics", "admin")
+def analytics(_):
+    return ga4.status()
+
+
+@route("POST", "/api/analytics", "admin")
+def analytics_change(params):
+    return ga4.disconnect() if params.get("off") else ga4.connect(str(params.get("key") or ""))
 
 
 @route("GET", "/api/keys")
@@ -279,7 +291,7 @@ def report_file(params, slug):
 
 @route("GET", "/api/projects/([^/]+)/actions", "viewer")
 def action_list(_, slug):
-    return actions.view(slug)
+    return actions.view(slug, lambda items: sales.price(slug, items))
 
 
 @route("POST", "/api/projects/([^/]+)/actions")
@@ -365,6 +377,36 @@ def rank_word(params, slug):
 @route("POST", f"/api/projects/([^/]+)/ranks/({'|'.join(RANK_ACTIONS)})")
 def rank_action(params, slug, action):
     return RANK_ACTIONS[action](slug, params)
+
+
+def own_property(params: dict) -> dict:
+    """یک کلید همهٔ Propertyها را می‌بیند؛ پس همکار نمی‌تواند با نوشتن شناسه، فروش سایت دیگری را باز کند."""
+    if "property" in params and REQUEST.user["role"] != "admin":
+        raise ws.WorkspaceError("Property را مدیر انتخاب می‌کند. رویدادها و واحد پول را خودتان می‌توانید عوض کنید.")
+    return params
+
+
+SALES_ACTIONS = {
+    "setup": lambda s, p: sales.setup(s, own_property(p)),
+    "refresh": lambda s, p: sales.refresh(s, spans=span_from(p)) if p.get("span") else sales.refresh(s, _count(p, "days"), str(p.get("compare") or "previous"), remember=True),
+    "import": lambda s, p: sales.bring(s, p),
+}
+
+
+@route("GET", "/api/projects/([^/]+)/sales", "viewer")
+def sales_view(params, slug):
+    return sales.view(slug, str(params.get("view") or ""), REQUEST.user["role"] != "viewer")
+
+
+@route("GET", "/api/projects/([^/]+)/sales/properties", "admin")
+def sales_properties(_, slug):
+    """فقط برای مدیر، چون نام سایت مشتری‌های دیگر هم در آن است."""
+    return {"properties": ga4.properties(), "email": ga4.status()["email"], "site": keywords._domain(ws.load_project(slug))}
+
+
+@route("POST", f"/api/projects/([^/]+)/sales/({'|'.join(SALES_ACTIONS)})")
+def sales_action(params, slug, action):
+    return SALES_ACTIONS[action](slug, params)
 
 
 AUDIT_ACTIONS = {
@@ -747,7 +789,7 @@ def update(params, slug):
 def dashboard(params, slug):
     data = normalize.build_dashboard(slug, params.get("view", ""))
     view = data.get("view") or {}
-    return {**data, "ranks": ranks.digest(slug, view.get("current"), view.get("previous"))}
+    return {**data, "ranks": ranks.digest(slug, view.get("current"), view.get("previous")), "sales": sales.digest(slug, view["current"], view["previous"]) if view else None}
 
 
 @route("GET", "/api/projects/([^/]+)/docs")

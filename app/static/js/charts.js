@@ -75,6 +75,20 @@ export function climb(weeks, metric, marks = []) {
   return svg;
 }
 
+/** یک سنجهٔ جمع‌شدنی، هفته به هفته: ستون، چون هر هفته مقدار جداست. marks روزهای کار ثبت‌شده است. */
+export function weekly(weeks, key, title, show, marks = []) {
+  const W = 1100, H = 230, L = 96, R = 8, T = 14, B = 28, top = niceMax(Math.max(...weeks.map((w) => w[key]))), slot = (W - L - R) / weeks.length, wide = Math.min(24, slot * 0.68);
+  const x = (i) => L + i * slot + (slot - wide) / 2, y = (v) => H - B - (v * (H - T - B)) / top;
+  const svg = SVG('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${title} در هر هفته` });
+  for (const tick of [0, top / 2, top]) svg.append(SVG('line', { x1: L, x2: W - R, y1: y(tick), y2: y(tick), stroke: '#e3e0d6' }), SVG('text', { x: L - 8, y: y(tick) + 4, 'text-anchor': 'start', direction: 'rtl' }, show(tick)));
+  const first = new Date(weeks[0].date);
+  for (const mark of marks) { const at = L + ((new Date(mark.date) - first) / 6048e5) * slot; if (at >= L && at <= W - R) svg.append(SVG('line', { x1: at, x2: at, y1: T, y2: H - B, stroke: '#d3cc7c', 'stroke-width': 4 })); }
+  weeks.forEach((w, i) => { const h = y(0) - y(w[key]), r = Math.min(4, h, wide / 2); if (h > 0) svg.append(SVG('path', { d: `M${x(i)} ${y(0)}V${y(w[key]) + r}q0 ${-r} ${r} ${-r}h${wide - 2 * r}q${r} 0 ${r} ${r}V${y(0)}z`, fill: '#5f5b16' })); });
+  for (let i = 0; i < weeks.length; i += Math.ceil(weeks.length / 7)) svg.append(SVG('text', { x: x(i) + wide / 2, y: H - 7, 'text-anchor': 'middle', direction: 'rtl' }, day(weeks[i].date)));
+  weeks.forEach((w, i) => svg.append(SVG('rect', { x: L + i * slot, y: 0, width: slot, height: H, fill: 'transparent', onpointermove: (event) => showTip(event, `هفتهٔ ${day(w.date)}`, `${title}: ${show(w[key])}`), onpointerleave: hideTip })));
+  return svg;
+}
+
 /** رنگ جایگاه‌ها: یک رنگ، از پررنگ (سه نتیجهٔ اول) تا کم‌رنگ (صفحهٔ دوم). */
 export const BANDS = ['#5f5b16', '#938a3a', '#bdb66b'];
 

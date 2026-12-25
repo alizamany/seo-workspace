@@ -231,9 +231,14 @@ def verdict(impact: dict) -> dict:
             "clicks": [round(per_day("page", "before") * 7, 1), round(per_day("page", "after") * 7, 1)], "position": [impact["page"]["before"]["position"], impact["page"]["after"]["position"]]}
 
 
-def view(slug: str) -> dict:
+def view(slug: str, price=None) -> dict:
+    """price ارزش پولی هر کار را از فروش و لید اضافه می‌کند؛ آن‌وقت کار پول‌ساز جلوتر می‌آید."""
     data, dashboard = load(slug), nz.build_dashboard(slug)
-    found = {i["id"]: i for i in suggest(slug, dashboard)}
+    offers = suggest(slug, dashboard)
+    money = price(offers) if price else None
+    if money:
+        offers.sort(key=lambda i: ("technical" not in i["kinds"], -i["money"], -i["gain"], i["url"]))
+    found = {i["id"]: i for i in offers}
     rows = []
     for key, item in found.items():
         saved = data.get(key)
@@ -245,7 +250,7 @@ def view(slug: str) -> dict:
     todo = [r for r in rows if r["status"] == "todo"]
     done = sorted((_saved(k, i) for k, i in data.items() if i["status"] == "done"), key=lambda i: i["done_at"], reverse=True)
     return {"todo": todo[:MAX_OPEN], "more": max(0, len(todo) - MAX_OPEN), "doing": doing, "done": done, "dismissed": [_saved(k, i) for k, i in data.items() if i["status"] == "dismissed"],
-            "kinds": KINDS, "view": dashboard["view"], "empty": dashboard["empty"], "reviewed": [p["url"] for p in review.load(slug)["pages"]]}
+            "money": money, "kinds": KINDS, "view": dashboard["view"], "empty": dashboard["empty"], "reviewed": [p["url"] for p in review.load(slug)["pages"]]}
 
 
 def _saved(key: str, item: dict) -> dict:

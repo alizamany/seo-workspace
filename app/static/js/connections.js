@@ -1,4 +1,4 @@
-import { api, busy, el, go, logo, num, sheet, toast } from './core.js';
+import { api, busy, copy, el, filePicker, go, logo, num, sheet, toast } from './core.js';
 import { recent } from './composer.js';
 import { connectorCard } from './connect.js';
 import { icon } from './icons.js';
@@ -36,15 +36,29 @@ function serverForm(id, state, done) {
     el('div', { cls: 'row' }, el('button', { cls: 'btn main', onclick: connect(false) }, s.action || 'آزمایش و ذخیره'), known && !s.action && el('button', { cls: 'btn', onclick: connect(true) }, 'ورود دوباره')));
 }
 
-export async function connections({ root, state, reload }) {
+/** کلید سرویس‌اکانت گوگل؛ یک بار برای همهٔ سایت‌ها، بعد هر Property با ایمیلش به اشتراک گذاشته می‌شود. */
+function analyticsForm(info, done) {
+  const go2 = (path, title) => el('a', { href: `https://console.cloud.google.com/${path}`, target: '_blank', rel: 'noreferrer' }, title), box = el('div', { cls: 'form' });
+  const share = () => el('div', {}, el('p', {}, 'برای هر سایت، در GA4 بخش ', el('bdi', {}, 'Admin > Property access management'), ' را باز کنید و این ایمیل را با نقش ', el('bdi', {}, 'Viewer'), ' اضافه کنید:'), el('div', { cls: 'address' }, el('code', { dir: 'ltr' }, info.email), el('button', { cls: 'btn', onclick: () => copy(info.email, 'ایمیل کپی شد.') }, 'کپی')), el('p', { cls: 'muted small' }, 'بعد در هر پروژه، «فروش و لید» را باز و Property همان سایت را انتخاب کنید.'));
+  const picker = filePicker('انتخاب فایل JSON کلید', { accept: '.json,application/json' }, async ([file]) => { info = await api('POST', '/api/analytics', { key: await file.text() }); toast(info.properties ? `وصل شد. ${num(info.properties)} Property دیده می‌شود.` : 'کلید پذیرفته شد. حالا ایمیل سرویس‌اکانت را به GA4 اضافه کنید.'); draw(); });
+  const steps = el('ol', { cls: 'howto' }, el('li', {}, 'در Google Cloud یک پروژه ', go2('projectcreate', 'بسازید'), ' یا یکی را انتخاب کنید.'), el('li', {}, 'این دو را Enable کنید: ', go2('apis/library/analyticsdata.googleapis.com', 'Google Analytics Data API'), ' و ', go2('apis/library/analyticsadmin.googleapis.com', 'Google Analytics Admin API'), '.'),
+    el('li', {}, 'یک ', go2('iam-admin/serviceaccounts', 'Service account'), ' بسازید. نقشی لازم ندارد.'), el('li', {}, 'روی همان حساب، ', el('bdi', {}, 'Keys > Add key > Create new key > JSON'), ' را بزنید و فایل دانلودشده را اینجا بدهید.'));
+  const draw = () => box.replaceChildren(...(info.connected ? [el('p', {}, 'کلید گوگل وصل است.'), share(), el('details', {}, el('summary', {}, 'عوض کردن یا برداشتن کلید'), steps, picker, el('p', {}, el('button', { cls: 'link', onclick: busy(async () => { info = await api('POST', '/api/analytics', { off: true }); toast('کلید از این سرور پاک شد. اگر لازمش ندارید، در Google Cloud هم حذفش کنید.'); draw(); }) }, 'برداشتن کلید'))), el('div', { cls: 'row' }, el('button', { cls: 'btn main', onclick: done }, 'تمام'))]
+    : [el('p', { cls: 'muted' }, 'یک بار انجام می‌شود و برای همهٔ سایت‌ها کافی است. دسترسی فقط خواندن است.'), steps, picker, el('p', { cls: 'muted small' }, 'کلید فقط روی همین سرور می‌ماند، دیگر نمایش داده نمی‌شود و در نسخهٔ پشتیبان نیست. آن را در گفت‌وگو یا ایمیل نفرستید. اگر گوگل ساختن کلید را اجازه نداد، سیاست امنیتی سازمان شما جلویش را گرفته است؛ مدیر Google Cloud می‌تواند بازش کند، یا در «فروش و لید» فایل CSV وارد کنید.')]));
+  draw();
+  return box;
+}
+
+export async function connections({ root, state, params, reload }) {
   const admin = state.user.role === 'admin', site = recent(state.projects);
-  const [{ result: login }, models] = await Promise.all([admin ? api('GET', '/api/login-result').catch(() => ({})) : {}, admin ? api('GET', '/api/models') : {}]);
+  const [{ result: login }, models, analytics] = await Promise.all([admin ? api('GET', '/api/login-result').catch(() => ({})) : {}, admin ? api('GET', '/api/models') : {}, admin ? api('GET', '/api/analytics') : {}]);
   let kind = '', open = null;
   const again = async () => { open?.close(); await reload(); };
   const show = (title, mark, body) => { open = sheet(title, el('div', { cls: 'what' }, mark, el('h2', {}, title)), body); };
   const mark = (name) => el('span', { cls: 'tile' }, logo(name, 25));
   const cards = [
     ...(admin ? Object.entries(SERVERS).map(([id, s]) => ({ kind: 'data', name: id, title: s.title, about: s.about, on: Boolean(state[s.key]), open: () => show(s.title, mark(id), serverForm(id, state, again)) })) : []),
+    ...(admin ? [{ kind: 'data', name: 'analytics', title: 'Google Analytics', about: 'فروش، تماس و فرم هر صفحه از بازدید گوگل؛ فقط خواندن', on: analytics.connected, open: () => show('Google Analytics', mark('analytics'), analyticsForm(analytics, again)) }] : []),
     ...Object.entries(MODELS).map(([id, m]) => ({ kind: 'ai', name: id, title: m.chat, about: ABOUT[id], on: state.apps.includes(APPS[id]), open: async () => show(`اتصال ${m.chat}`, mark(id), await connectorCard(reload, id)) })),
     ...(admin ? Object.entries(API).map(([id, s]) => ({ kind: 'api', name: id, title: models[id].title, about: s.about, on: models[id].connected, open: () => show(models[id].title, mark(id), apiCard(id, models[id], async (info) => { models[id] = info; await reload(); })) })) : []),
     ...(admin && site ? [{ kind: 'site', name: 'wordpress', title: 'وردپرس و ووکامرس', about: 'ساختن دسته‌ها و گذاشتن محتوای تأییدشده؛ برای هر پروژه جدا وصل می‌شود', on: false, open: () => go(site.slug, 'site') }] : []),
@@ -60,4 +74,5 @@ export async function connections({ root, state, reload }) {
   root.replaceChildren(...[el('div', { cls: 'head' }, el('div', {}, el('h1', {}, 'اتصال‌ها'), el('p', { cls: 'muted' }, admin ? 'داده را وصل کنید، بعد مدل خودتان را. بدون مدل هم کار می‌کند: متن آماده را کپی و در Claude، ChatGPT یا Gemini اجرا می‌کنید.' : 'سرچ کنسول، سئو سیگنال و کلیدهای API را مدیر وصل می‌کند؛ برنامهٔ خودتان را اینجا وصل کنید.'))),
     login && el('div', { cls: `notice${login.ok ? '' : ' bad'}`, role: 'status' }, login.ok ? `وارد شدید و اتصال «${SERVERS[login.server].title}» آزمایش و ذخیره شد.` : login.message),
     tabs, el('div', { cls: 'find' }, icon('search'), find), list].filter(Boolean));
+  if (params?.open) cards.find((c) => c.name === params.open)?.open();
 }

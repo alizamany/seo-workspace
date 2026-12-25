@@ -24,12 +24,14 @@ import render_html
 import reportage
 import review
 import rollout
+import sales
 import schedule
 import structure
 import workspace as ws
 
 SECTIONS = {
     "summary": "خلاصهٔ عددی",
+    "sales": "فروش و لید هر صفحه",
     "ranks": "رتبهٔ کلمه‌های هدف",
     "audit": "ممیزی فنی سایت",
     "losing_pages": "صفحه‌های رو به افت",
@@ -68,7 +70,7 @@ BRIEFS = ("brief", "category-brief", "article-brief")  # بستهٔ این‌ه�
 GSC_ONLY = {"summary", "losing_pages", "zero_click", "losing_page_queries", "winning_pages", "losing_queries", "winning_queries", "new_queries", "striking", "cannibalization", "low_ctr", "variants",
             "keyword", "page_queries", "page_report", "ranks"}
 # بازبینی صفحه فقط بخش‌هایی را می‌پذیرد که به همان محدوده فیلتر می‌شوند؛ بقیه دربارهٔ کل سایت‌اند
-PAGE_SECTIONS = ["page_report", "page_content", "losing_queries", "winning_queries", "new_queries", "page_queries", "striking", "low_ctr", "cannibalization", "context", "rules", "agents"]
+PAGE_SECTIONS = ["page_report", "sales", "page_content", "losing_queries", "winning_queries", "new_queries", "page_queries", "striking", "low_ctr", "cannibalization", "context", "rules", "agents"]
 SCOPED_SECTIONS = {"exact": PAGE_SECTIONS, "under": ["page_report", "losing_pages", "winning_pages", "losing_page_queries", "zero_click", *PAGE_SECTIONS[1:]]}
 INPUTS = {"query", "url", "cluster", "reportage"}
 TYPES = {"دسته": "category", "بلاگ": "blog", "محصول": "product"}  # قاعدهٔ نوشتن متن هر نوع صفحه در page-content.md
@@ -155,6 +157,8 @@ class Pack:
                 raise ws.WorkspaceError("این پلی‌بوک پیدا نشد.")
             if self.book["id"] == "technical-audit" and not audit.ready(slug):
                 raise ws.WorkspaceError("این تسک از نتیجهٔ ممیزی ساخته می‌شود. اول در «ممیزی فنی» سایت را بررسی کنید.")
+            if self.book["id"] == "sales-growth" and not sales.ready(slug):
+                raise ws.WorkspaceError("این تسک از فروش و لید هر صفحه ساخته می‌شود. اول در «فروش و لید» Google Analytics را وصل یا گزارشش را وارد کنید.")
             names = {"query": "عبارت", "url": "آدرس صفحه", "cluster": "انتخاب یک خوشه از کیورد مپ", "reportage": "یک رپورتاژ از بخش رپورتاژ"}
             for field in self.book["required"]:
                 if not getattr(self, "item" if field == "reportage" else field):
@@ -164,7 +168,7 @@ class Pack:
         wanted = options.get("sections") or (self.book["sections"] if self.book else DEFAULT_SECTIONS)
         # بخش وابسته به ورودی، بدون آن ورودی معنایی ندارد
         aimed = ranks.load(slug)["words"]
-        needs = {"ranks": nz.query_key(self.query) in aimed if self.query else bool(aimed), "keyword": self.query, "page_queries": self.url, "page_report": self.url, "page_content": self.url, "cluster_brief": self.cluster, "page_brief": self.brief, "link_targets": self.cluster, "reportage": self.item, "attributes": bool(self.setup["attributes"]), "published": bool(followup.tracked(slug)), "audit": audit.ready(slug), "site_structure": structure.started(structure.load(slug))}
+        needs = {"sales": sales.ready(slug), "ranks": nz.query_key(self.query) in aimed if self.query else bool(aimed), "keyword": self.query, "page_queries": self.url, "page_report": self.url, "page_content": self.url, "cluster_brief": self.cluster, "page_brief": self.brief, "link_targets": self.cluster, "reportage": self.item, "attributes": bool(self.setup["attributes"]), "published": bool(followup.tracked(slug)), "audit": audit.ready(slug), "site_structure": structure.started(structure.load(slug))}
         self.sections = [s for s in SECTIONS if s in wanted and needs.get(s, True) and (self.project["gsc"] or s not in GSC_ONLY)]
         self.report = None
         self.scoped = bool(self.book and self.book["id"] == "page-review")
@@ -245,6 +249,10 @@ class Pack:
         return about + lead + "\n\n" + self.capped(found["rows"], lambda items: table(["کلمه", "جایگاه قبل", "جایگاه فعلی", "وضعیت", "نمایش قبل", "نمایش فعلی", "کلیک قبل", "کلیک فعلی", "صفحه"],
                      [[r["keyword"], num(r["before"]["position"]), num(r["now"]["position"]), ranks.MOVES[r["move"]], num(r["before"]["impressions"]), num(r["now"]["impressions"]), num(r["before"]["clicks"]), num(r["now"]["clicks"]),
                        self.page(r["page"]) if r["page"] else "-"] for r in items]), 60)
+
+    def sales(self):
+        view = self.data["view"] or {}
+        return sales.markdown(self.project["slug"], view.get("current"), view.get("previous"), self.url if self.scoped else "", self.limit)
 
     def audit(self):
         return audit.markdown(self.project["slug"])

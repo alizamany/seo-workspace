@@ -14,7 +14,7 @@ export async function links({ root, project, state, params }) {
   const plain = (url) => { try { return decodeURIComponent(url).replace(/^https?:\/\/(www\.)?|\/$/g, ''); } catch { return url; } };
   const only = params.target && data.targets.find((t) => plain(t.url) === plain(params.target));
   const aim = params.target ? el('div', { cls: 'notice' }, only ? el('p', {}, 'فقط لینک‌های پیشنهادی همین صفحه نشان داده می‌شود.') : [el('p', {}, el('strong', {}, 'برای '), pageLink(params.target, path(params.target)), el('strong', {}, ' صفحهٔ مرتبطی در سایت پیدا نشد.')), el('p', { cls: 'small' }, 'از دستهٔ والد، منو یا یک نوشتهٔ پربازدید خودتان به آن لینک بدهید و بعد در «پیگیری» «انجام دادم» را بزنید.')],
-    el('div', { cls: 'row', style: 'margin-top:.4rem' }, el('button', { cls: 'link', onclick: () => go(slug, params.from || 'follow') }, params.from === 'ranks' ? 'برگشت به رتبه‌ها' : 'برگشت به پیگیری'), only && data.targets.length > 1 && el('button', { cls: 'link', onclick: () => go(slug, 'links') }, 'دیدن همهٔ صفحه‌ها'))) : '';
+    el('div', { cls: 'row', style: 'margin-top:.4rem' }, el('button', { cls: 'link', onclick: () => go(slug, params.from || 'follow') }, { ranks: 'برگشت به رتبه‌ها', sales: 'برگشت به فروش و لید' }[params.from] || 'برگشت به پیگیری'), only && data.targets.length > 1 && el('button', { cls: 'link', onclick: () => go(slug, 'links') }, 'دیدن همهٔ صفحه‌ها'))) : '';
 
   if (!data.targets.length && !data.past.length) {
     return root.replaceChildren(aim, el('section', { cls: 'panel' }, el('h2', {}, 'هنوز پیشنهادی نیست'),

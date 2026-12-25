@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import math
 import re
 import threading
 from datetime import date, timedelta
@@ -20,11 +21,12 @@ import followup
 import normalize as nz
 import ranks
 import reportage
+import sales
 import schedule
 import workspace as ws
 
 FONT = Path(__file__).resolve().parent.parent / "app" / "static" / "fonts" / "Vazirmatn.woff2"
-PARTS = ("summary", "chart", "ranks", "winners", "firsts", "losers", "work", "published", "results", "next")
+PARTS = ("summary", "chart", "sales", "ranks", "winners", "firsts", "losers", "work", "published", "results", "next")
 TEXTS = ("summary", "work", "next")
 ROWS, FIRST_MIN = 5, 10
 PUBLISHED_ROWS, RANK_ROWS = 12, 12
@@ -33,7 +35,9 @@ MAX_TEXT = 6000
 _lock = threading.RLock()
 
 WORDS = {
-    "fa": {"title": "گزارش سئو", "versus": "در مقایسه با", "by": "تهیه‌کننده", "summary": "خلاصه", "chart": "کلیک روزانه از گوگل", "now": "این دوره", "before": "دورهٔ قبل", "ranks": "رتبهٔ کلمه‌های هدف", "winners": "صفحه‌هایی که رشد کردند",
+    "fa": {"title": "گزارش سئو", "versus": "در مقایسه با", "by": "تهیه‌کننده", "summary": "خلاصه", "chart": "کلیک روزانه از گوگل", "sales": "فروش و لید از جست‌وجوی گوگل", "visits": "بازدید", "orders": "سفارش", "leads": "لید و تماس", "revenue": "فروش", "wins": "فروش و لید", "rate": "نرخ تبدیل", "worth": "ارزش",
+           "v_sales": "صفحه‌هایی که بیشترین سهم را داشتند:", "v_share": "{p} از {all} ثبت‌شده در کل سایت از جست‌وجوی گوگل آمده است.", "v_note": "عددهای این بخش از Google Analytics است و فروش به صفحه‌ای نسبت داده شده که بازدید از آن شروع شده. خریدار بدون رضایت کوکی یا خرید تلفنی در آن نیست.",
+           "v_line": "جست‌وجوی گوگل {what} آورد{old}.", "and": " و ", "worth_of": "به ارزش", "now": "این دوره", "before": "دورهٔ قبل", "ranks": "رتبهٔ کلمه‌های هدف", "winners": "صفحه‌هایی که رشد کردند",
            "r_first": "{n} از {all} کلمهٔ هدف در صفحهٔ اول گوگل است{old}.", "r_old": " (دورهٔ قبل {n})", "r_clicks": "همهٔ این کلمه‌ها با هم {n} کلیک گرفتند{old}.", "r_top": "{n} کلمهٔ پرنمایش‌تر:", "r_none": "هنوز در نتیجه‌ها دیده نمی‌شود: {n} کلمه.", "r_only": "در این بخش فقط جست‌وجوهای {land} شمرده شده و در بقیهٔ گزارش همهٔ کشورها.", "unseen": "دیده نشد", "was": "قبلاً",
            "firsts": "عبارت‌هایی که به صفحهٔ اول گوگل رسیدند", "losers": "صفحه‌هایی که کلیک کمتری گرفتند", "work": "کارهای انجام‌شده", "published": "صفحه‌های تازه و نتیجهٔ آن‌ها", "live_on": "انتشار", "stage": "تا کجا رسیده", "rungs": followup.RUNGS, "results": "اثر کارهای قبلی", "next": "قدم‌های بعدی",
            "clicks": "کلیک", "impressions": "نمایش", "position": "میانگین جایگاه", "ctr": "نرخ کلیک", "page": "صفحه", "query": "عبارت", "change": "تغییر", "from": "از", "home": "صفحهٔ اصلی", "week": "کلیک هفتگی", "site": "کل سایت در همین مدت",
@@ -44,7 +48,9 @@ WORDS = {
            "tech": {"robots": "تنظیم robots.txt اصلاح شد", "host": "تنظیم HTTPS و آدرس اصلی سایت اصلاح شد", "errors": "خطاهای سرور و صفحه‌های ناموجود اصلاح شد", "redirects": "ریدایرکت آدرس‌های قدیمی اصلاح شد", "broken": "لینک‌های داخلی خراب اصلاح شد", "index": "مشکل ایندکس صفحه‌ها رفع شد", "canonical": "آدرس اصلی صفحه‌ها (canonical) اصلاح شد",
                     "map": "نقشهٔ سایت مرتب شد", "links": "به صفحه‌های کم‌لینک، لینک داخلی داده شد", "text": "صفحه‌های کم‌محتوا کامل یا ادغام شد", "titles": "عنوان و توضیح صفحه‌ها اصلاح شد", "schema": "دادهٔ ساختاریافته اصلاح شد", "images": "تصویرها و فایل‌ها اصلاح شد", "speed": "سرعت پاسخ سایت بهتر شد"},
            "good": "بهتر از کل سایت", "bad": "پایین‌تر از کل سایت", "info": "هم‌سو با کل سایت"},
-    "de": {"title": "SEO-Bericht", "versus": "im Vergleich zu", "by": "Erstellt von", "summary": "Zusammenfassung", "chart": "Klicks pro Tag aus der Google-Suche", "now": "Dieser Zeitraum", "before": "Vorheriger Zeitraum", "ranks": "Positionen der wichtigsten Suchbegriffe", "winners": "Seiten mit mehr Klicks",
+    "de": {"title": "SEO-Bericht", "versus": "im Vergleich zu", "by": "Erstellt von", "summary": "Zusammenfassung", "chart": "Klicks pro Tag aus der Google-Suche", "sales": "Umsatz und Anfragen aus der Google-Suche", "visits": "Sitzungen", "orders": "Bestellungen", "leads": "Anfragen", "revenue": "Umsatz", "wins": "Bestellungen und Anfragen", "rate": "Conversion-Rate", "worth": "Wert",
+           "v_sales": "Einstiegsseiten mit dem größten Anteil:", "v_share": "{p} von {all} auf der gesamten Website kamen über die Suche.", "v_note": "Die Zahlen stammen aus Google Analytics. Bestellungen und Anfragen sind der Seite zugeordnet, auf der der Besuch begann. Besuche ohne Cookie-Einwilligung und telefonische Bestellungen fehlen.",
+           "v_line": "Über die Google-Suche kamen {what}{old}.", "and": " und ", "worth_of": "im Wert von", "now": "Dieser Zeitraum", "before": "Vorheriger Zeitraum", "ranks": "Positionen der wichtigsten Suchbegriffe", "winners": "Seiten mit mehr Klicks",
            "r_first": "Auf Seite 1 von Google: {n} von {all} Ziel-Suchbegriffen{old}.", "r_old": " (zuvor {n})", "r_clicks": "Alle Ziel-Suchbegriffe zusammen brachten {n} Klicks{old}.", "r_top": "Die {n} Suchbegriffe mit den meisten Impressionen:", "r_none": "Noch nicht in den Suchergebnissen: {n}.", "r_only": "Hier zählen nur Suchen aus {land}, im übrigen Bericht alle Länder.", "unseen": "nicht sichtbar", "was": "zuvor",
            "firsts": "Suchbegriffe, die es auf Seite 1 geschafft haben", "losers": "Seiten mit weniger Klicks", "work": "Erledigte Arbeiten", "published": "Neue Seiten und ihr Stand", "live_on": "Veröffentlicht", "stage": "Stand bei Google", "rungs": ("Veröffentlicht", "Indexiert", "In den Suchergebnissen", "Seite 1", "Top 3"), "results": "Wirkung früherer Arbeiten", "next": "Nächste Schritte",
            "clicks": "Klicks", "impressions": "Impressionen", "position": "Ø Position", "ctr": "Klickrate", "page": "Seite", "query": "Suchbegriff", "change": "Veränderung", "from": "von", "home": "Startseite", "week": "Klicks pro Woche", "site": "Gesamte Website im selben Zeitraum",
@@ -55,7 +61,9 @@ WORDS = {
            "tech": {"robots": "robots.txt korrigiert", "host": "HTTPS und Weiterleitung auf die Hauptadresse korrigiert", "errors": "Serverfehler und Fehlerseiten korrigiert", "redirects": "Weiterleitungen alter Adressen korrigiert", "broken": "Fehlerhafte interne Links korrigiert", "index": "Indexierungsprobleme behoben", "canonical": "Kanonische URLs korrigiert",
                     "map": "XML-Sitemap bereinigt", "links": "Wenig verlinkte Seiten intern verlinkt", "text": "Inhaltsarme Seiten ergänzt oder zusammengelegt", "titles": "Seitentitel und Beschreibungen überarbeitet", "schema": "Strukturierte Daten korrigiert", "images": "Bilder und Dateien korrigiert", "speed": "Antwortzeit der Website verbessert"},
            "good": "besser als die gesamte Website", "bad": "schwächer als die gesamte Website", "info": "im Rahmen der gesamten Website"},
-    "en": {"title": "SEO report", "versus": "compared with", "by": "Prepared by", "summary": "Summary", "chart": "Daily clicks from Google Search", "now": "This period", "before": "Previous period", "ranks": "Target keyword positions", "winners": "Pages that gained clicks",
+    "en": {"title": "SEO report", "versus": "compared with", "by": "Prepared by", "summary": "Summary", "chart": "Daily clicks from Google Search", "sales": "Sales and leads from Google Search", "visits": "Sessions", "orders": "Orders", "leads": "Leads", "revenue": "Revenue", "wins": "Orders and leads", "rate": "Conversion rate", "worth": "Value",
+           "v_sales": "Landing pages that contributed most:", "v_share": "{p} of all {all} recorded on the site came from search.", "v_note": "These figures come from Google Analytics. Orders and leads are credited to the page where the visit began. Visits without cookie consent and phone orders are not included.",
+           "v_line": "Google Search brought {what}{old}.", "and": " and ", "worth_of": "worth", "now": "This period", "before": "Previous period", "ranks": "Target keyword positions", "winners": "Pages that gained clicks",
            "r_first": "On page one of Google: {n} of {all} target keywords{old}.", "r_old": " (previously {n})", "r_clicks": "All target keywords together brought {n} clicks{old}.", "r_top": "The {n} keywords with the most impressions:", "r_none": "Not in the search results yet: {n}.", "r_only": "Only searches from {land} count here; the rest of the report covers all countries.", "unseen": "not visible", "was": "was",
            "firsts": "Search terms that reached page one", "losers": "Pages that lost clicks", "work": "Work completed", "published": "New pages and how they are doing", "live_on": "Published", "stage": "Status in Google", "rungs": ("Published", "Indexed", "Appearing in results", "Page one", "Top three"), "results": "Effect of earlier work", "next": "Next steps",
            "clicks": "Clicks", "impressions": "Impressions", "position": "Average position", "ctr": "Click-through rate", "page": "Page", "query": "Search term", "change": "Change", "from": "from", "home": "Home page", "week": "Clicks per week", "site": "Whole site over the same time",
@@ -86,6 +94,17 @@ def number(value, lang: str, places: int = 0) -> str:
 
 def percent(value, lang: str, places: int = 0) -> str:
     return number(value, lang, places) + {"fa": "٪", "de": " %", "en": "%"}[lang]
+
+
+CURRENCY = {"fa": {"TOMAN": "تومان", "IRR": "ریال", "EUR": "یورو", "USD": "دلار"}, "de": {"TOMAN": "Toman", "EUR": "€"}, "en": {"TOMAN": "Toman"}}
+BIG = {"fa": ("میلیون", "میلیارد"), "de": ("Mio.", "Mrd."), "en": ("million", "billion")}
+
+
+def money(value, lang: str, unit: str) -> str:
+    """مبلغ بزرگ گرد و با واژه می‌آید؛ «۱۲٫۵ میلیون تومان»."""
+    scale, word = (1e9, BIG[lang][1]) if abs(value) >= 1e9 else (1e6, BIG[lang][0]) if abs(value) >= 1e6 else (1, "")
+    text = number(value / scale, lang, 1 if word else 0)
+    return " ".join(filter(None, (text, word, CURRENCY[lang].get(unit, unit))))
 
 
 def signed(value, lang: str, places: int = 0, pct: bool = False) -> str:
@@ -164,6 +183,22 @@ def _was(before: int | None, lang: str) -> str:
     return "" if before is None else WORDS[lang]["r_old"].format(n=number(before, lang))
 
 
+def _low(text: str, lang: str) -> str:
+    return text.lower() if lang == "en" else text
+
+
+def _sold(found: dict, lang: str) -> str:
+    """یک جملهٔ خلاصه: چند سفارش، چه مبلغی و چند لید؛ فقط چیزی که واقعاً ثبت شده."""
+    w = WORDS[lang]
+
+    def say(m: dict) -> str:
+        count = lambda key: f"{number(m[key], lang)} {_low(w[key], lang)}"
+        parts = [count("orders") + (f" {w['worth_of']} {money(m['revenue'], lang, found['unit'])}" if m["revenue"] else "")] * bool(m["orders"]) + [money(m["revenue"], lang, found["unit"])] * bool(m["revenue"] and not m["orders"]) + [count("leads")] * bool(m["leads"])
+        return w["and"].join(parts)
+    now, before = say(found["totals"]["now"]), say(found["totals"]["before"])
+    return w["v_line"].format(what=now or f"{number(0, lang)} {_low(w['wins'], lang)}", old=w["r_old"].format(n=before) if before else "")
+
+
 def _path(url: str, data: dict, lang: str) -> str:
     path = nz.short_page(url, data["project"]["site_url"])
     return WORDS[lang]["home"] if path in ("", "/") else f"\u2066{path}\u2069"  # مسیر وسط متن راست‌به‌چپ به هم نمی‌ریزد
@@ -189,6 +224,8 @@ def drafts(slug: str, data: dict, lang: str) -> dict:
             lines.append(w["s_first"] if risen == 1 else w["s_firsts"].format(n=number(risen, lang)))
         if aimed := targets(slug, data):
             lines.append(_first(aimed, lang))
+        if sold := sales.summary(slug, data["view"]["current"], data["view"]["previous"]):
+            lines.append(_sold(sold, lang))
     kept = actions.load(slug)
     since = data["view"]["current"][0] if data["view"] else ""
     work = [(i["done_at"], f"{_path(i['url'], data, lang)}: {_note(i['note'], lang) or '، '.join(w['do'][k] for k in i.get('kinds', []) if k in w['do']) or w['do']['content']}") for i in kept.values() if i["status"] == "done" and i["done_at"] >= since]
@@ -264,7 +301,7 @@ STYLE = """:root{--ink:#1b1a17;--soft:#605e57;--line:#e5e3dd;--accent:#5f5b16;--
 body{margin:0;background:#fff;color:var(--ink);font:15px/1.75 Vazirmatn,"Segoe UI",Tahoma,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 main{max-width:800px;margin:0 auto;padding:44px 20px 32px}h1{font-size:30px;line-height:1.35;margin:0}h2{font-size:17px;margin:0 0 .5rem}p{margin:0 0 .35rem}bdi.num{unicode-bidi:isolate}
 header{border-bottom:3px solid var(--accent);padding-bottom:18px;margin-bottom:26px;display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap}header p{color:var(--soft);margin:0}.by{text-align:end}
-section{margin:0 0 30px;break-inside:avoid}.long{break-inside:auto}h2,.long>p,thead{break-after:avoid}tr{break-inside:avoid}.long tr:nth-child(-n+2){break-after:avoid}.after{break-before:avoid}.figures{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border-block:1px solid var(--line);margin-bottom:30px}.figures div{padding:14px 16px 12px 0;padding-inline:0 16px}
+section{margin:0 0 30px;break-inside:avoid}.long{break-inside:auto}h2,.long>p,thead{break-after:avoid}tr{break-inside:avoid}.long tr:nth-child(-n+2){break-after:avoid}.after{break-before:avoid}.figures{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border-block:1px solid var(--line);margin-bottom:30px}.figures.sold{margin-bottom:14px}.figures.sold strong{font-size:21px}.figures div{padding:14px 16px 12px 0;padding-inline:0 16px}
 .figures div+div{border-inline-start:1px solid var(--line);padding-inline-start:16px}.figures span{color:var(--soft);font-size:13px;display:block}.figures strong{font-size:27px;line-height:1.35;display:block}.figures small{color:var(--soft);font-size:12.5px}
 .up{color:var(--up)}.down{color:var(--down)}table{width:100%;border-collapse:collapse}th{font-weight:500;color:var(--soft);font-size:13px;text-align:start;padding:4px 0}td{border-top:1px solid var(--line);padding:7px 0;vertical-align:top;overflow-wrap:anywhere}
 th.n,td.n{text-align:end;white-space:nowrap;padding-inline-start:18px}.url{unicode-bidi:isolate}.after{color:var(--soft);margin-top:.5rem}ul,ol{margin:0;padding-inline-start:1.3em}li{margin:.2rem 0}li small,td small{color:var(--soft)}
@@ -319,6 +356,32 @@ def render(slug: str, view: str = "", lang: str = "", embed: bool = False) -> tu
         clicks = w["r_clicks"].format(n=number(found["clicks"]["now"], lang), old=_was(found["clicks"]["before"], lang))
         return f'<p>{_first(found, lang)} {clicks}{" " + w["r_top"].format(n=number(RANK_ROWS, lang)) if len(seen) > RANK_ROWS else ""}</p>' + (table([w["query"], w["position"], w["impressions"], w["clicks"]], rows) if rows else "") + (f'<p class="after">{" ".join(after)}</p>' if after else "")
 
+    def sold(found: dict | None) -> str:
+        if not found:
+            return ""
+        a, b = found["totals"]["now"], found["totals"]["before"]
+        cash = lambda v: money(v, lang, found["unit"])
+        rate = lambda m: 100 * m["wins"] / m["sessions"] if m["sessions"] else 0
+        old = lambda text: f'{w["from"]} {text}'
+
+        def cell(name: str, now_, was_, show=lambda v: number(v, lang)) -> str:
+            pct = math.floor(100 * (now_ - was_) / was_ + 0.5) if was_ else None
+            return f'<div><span>{w[name]}</span><strong>{show(now_)}</strong><small>{moved(pct, pct=True) if pct is not None else ""} {old(show(was_)) if was_ else ""}</small></div>'
+        used = [cell("visits", a["sessions"], b["sessions"])]
+        if a["orders"] or b["orders"]:
+            used.append(cell("orders", a["orders"], b["orders"]))
+        if a["revenue"] or b["revenue"]:
+            used.append(cell("revenue", a["revenue"], b["revenue"], cash))
+        if a["leads"] or b["leads"]:
+            used.append(cell("leads", a["leads"], b["leads"]))
+        if len(used) < 4:
+            used.append(cell("rate", rate(a), rate(b), lambda v: percent(v, lang, 2)))
+        coin = found["main"] == "value"
+        rows = [[f'<bdi class="url">{esc(_path(r["url"], data, lang))}</bdi>', number(r["now"]["sessions"], lang), f'{number(r["now"]["wins"], lang)} <small>{w["was"]} {number(r["before"]["wins"], lang)}</small>', *([cash(r["now"]["value"])] if coin else [])] for r in found["rows"]]
+        whole = found["all"]["now"]["wins"]
+        share = f'<p class="after">{w["v_share"].format(p=percent(100 * a["wins"] / whole, lang), all=number(whole, lang) + " " + _low(w["wins"], lang))}</p>' if found["ga4"] and whole > a["wins"] else ""
+        return f'<div class="figures sold">{"".join(used)}</div>' + (f'<p>{w["v_sales"]}</p>' + table([w["page"], w["visits"], w["wins"], *([w["worth"]] if coin else [])], rows) if rows else "") + share + f'<p class="after"><small>{w["v_note"]}</small></p>'
+
     def block(name: str, body: str, long: bool = False) -> str:
         return f'<section{" class=long" if long else ""}><h2>{w[name]}</h2>{body}</section>' if show(name) and body else ""
     lines = lambda text: [esc(t.strip().lstrip("-•* ")) for t in text.splitlines() if t.strip()]
@@ -333,6 +396,7 @@ def render(slug: str, view: str = "", lang: str = "", embed: bool = False) -> tu
         block("summary", "".join(f"<p>{t}</p>" for t in lines(texts["summary"])), True),
         f'<div class="figures">{figure("clicks")}{figure("impressions")}{figure("position", False, 1)}{figure("ctr", True, 2, True)}</div>',
         block("chart", _chart(data, lang)),
+        block("sales", sold(sales.summary(slug, data["view"]["current"], data["view"]["previous"])), True),
         block("ranks", aims(targets(slug, data)), True),
         block("winners", pages([r for r in data["pages"]["winners"] if r["clicks_delta"] > 0])),
         block("firsts", table([w["query"], w["impressions"], w["position"]], [[f'<bdi>{esc(r["label"])}</bdi>', number(r["impr_cur"], lang), f'{number(r["pos_cur"], lang, 1)} <small>{w["was"]} {number(r["pos_prev"], lang, 1)}</small>'] for r in risen[:ROWS + 3]]) if risen else ""),
@@ -356,7 +420,8 @@ def view(slug: str, chosen: str = "", lang: str = "") -> dict:
     page, more = render(slug, chosen, lang)
     found = targets(slug, data)
     doubt = found and ranks._flat(found) and {"way": ranks._flat(found), "first": [ranks.first_page(found["before"]), ranks.first_page(found["now"])], "clicks": [found["clicks"]["before"], found["clicks"]["now"]]}
-    return {"empty": False, "doubt": doubt or None, "html": page, "view": data["view"], "views": data["views"], "lang": more["lang"], "languages": ws.LANGUAGES, "by": more["saved"]["by"], "hide": more["saved"]["hide"], "texts": more["texts"], "ready": more["ready"],
+    sold = sales.digest(slug, data["view"]["current"], data["view"]["previous"])
+    return {"empty": False, "doubt": doubt or None, "unsold": bool(sales.load(slug)["property"]) and not (sold or {}).get("ready"), "html": page, "view": data["view"], "views": data["views"], "lang": more["lang"], "languages": ws.LANGUAGES, "by": more["saved"]["by"], "hide": more["saved"]["hide"], "texts": more["texts"], "ready": more["ready"],
             "parts": {p: WORDS["fa"][p] for p in PARTS}}
 
 

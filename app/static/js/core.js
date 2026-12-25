@@ -51,6 +51,9 @@ export const SVG = (tag, props = {}, ...children) => {
 const fa = (digits) => new Intl.NumberFormat('fa-IR', { maximumFractionDigits: digits });
 export const num = (v, digits = 1) => (v === null || v === undefined ? '–' : fa(digits).format(v));
 export const signed = (v, suffix = '') => (v === null || v === undefined ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${num(Math.abs(v))}${suffix}`);
+const COINS = { TOMAN: 'تومان', IRR: 'ریال', EUR: 'یورو', USD: 'دلار', CHF: 'فرانک', GBP: 'پوند' };
+/** مبلغ بزرگ گرد و با واژه می‌آید: ۱۲٫۵ میلیون تومان. */
+export const money = (v, unit) => { const size = Math.abs(v), [by, word] = size >= 1e9 ? [1e9, ' میلیارد'] : size >= 1e6 ? [1e6, ' میلیون'] : [1, '']; return `${num(v / by, word ? 1 : 0)}${word}${unit ? ` ${COINS[unit] || unit}` : ''}`; };
 /** نشان برنامه یا کانکتور؛ نامش کنارش نوشته می‌شود، پس برای صفحه‌خوان تزئینی است. */
 export const logo = (name = 'app', size = 28) => el('img', { cls: 'logo', src: `/icons/${name}.svg`, width: size, height: size, alt: '' });
 /** حرف اول نام در یک کاشی کوچک؛ پروژه‌ها و کاربران با همین از هم جدا می‌شوند. */

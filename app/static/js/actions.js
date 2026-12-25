@@ -1,4 +1,4 @@
-import { api, busy, day, digits, el, field, go, num, pageLink, range, signed, toast } from './core.js';
+import { api, busy, day, digits, el, field, go, money, num, pageLink, range, signed, toast } from './core.js';
 
 const BOOK = { technical: 'page-review', recover: 'page-review', strengthen: 'page-review', cannibal: 'cannibalization', title: 'page-review', content: 'page-review', create: 'brief' };
 const LEVEL = { good: 'up', bad: 'down', info: 'muted' };
@@ -29,11 +29,12 @@ export async function actions({ root, project, state, params }) {
     note.focus();
   };
 
+  const worth = (v) => (data.money.main === 'value' ? money(Number(v.toPrecision(2)), data.money.unit) : `${num(v)} فروش یا لید`), priced = data.money && ((i) => i.money > 0 && (data.money.main === 'value' || i.money >= 0.5));
   const row = (item) => {
     const extra = el('div'), more = item.reasons.length > 3;
     const list = (all) => item.reasons.slice(0, all ? undefined : 3).map((r) => el('li', {}, el('span', { cls: `tag ${r.kind === 'technical' ? 'strong' : ''}` }, data.kinds[r.kind]), el('span', {}, r.query && [el('bdi', {}, r.query), ': '], digits(r.why))));
     const why = el('ul', { cls: 'why' }, list(false));
-    return el('li', {}, el('div', { cls: 'gain' }, item.gain ? [el('strong', {}, num(item.gain)), el('span', { cls: 'muted small' }, 'کلیک در دسترس')] : el('span', { cls: 'muted small' }, item.kinds.includes('technical') ? 'اول این' : 'بدون برآورد')),
+    return el('li', {}, el('div', { cls: 'gain' }, item.gain ? [el('strong', {}, num(item.gain)), el('span', { cls: 'muted small' }, 'کلیک در دسترس'), priced && priced(item) && el('span', { cls: 'small worth' }, `حدود ${worth(item.money)}`)] : el('span', { cls: 'muted small' }, item.kinds.includes('technical') ? 'اول این' : 'بدون برآورد')),
       el('div', {}, el('strong', {}, pageLink(item.url, item.label)), why,
         more && el('button', { cls: 'link small', onclick: (e) => { why.replaceChildren(...list(true)); e.currentTarget.remove(); } }, `${num(item.reasons.length - 3)} دلیل دیگر`), item.note && el('p', { cls: 'small' }, item.note), extra),
       edit && el('div', { cls: 'do' }, item.status === 'doing'
@@ -61,7 +62,7 @@ export async function actions({ root, project, state, params }) {
       el('div', { cls: 'pills tabset' }, ['', ...kinds].map((k) => el('button', { cls: 'pick', 'aria-pressed': String(k === kind), onclick: () => { kind = k; draw(); } }, k ? data.kinds[k] : 'همه', ' ', el('span', { cls: 'muted small' }, num(k ? data.todo.filter((i) => i.kinds.includes(k)).length : data.todo.length))))),
       rows.length ? el('ul', { cls: 'tasks' }, rows.map(row)) : el('p', { cls: 'muted' }, 'پیشنهاد بازی نیست.'),
       data.more ? el('p', { cls: 'muted small' }, `${num(data.more)} صفحهٔ کم‌اثرتر نشان داده نشده است.`) : '',
-      el('p', { cls: 'muted small', style: 'margin-top:.8rem' }, 'کلیک در دسترس برآورد است، نه وعده: کلیک ازدست‌رفته، یا کلیکی که با رسیدن به جایگاه ۳ تا ۵ یا CTR معمول خود سایت ممکن است در همین بازه بیاید.'));
+      el('p', { cls: 'muted small', style: 'margin-top:.8rem' }, 'کلیک در دسترس برآورد است، نه وعده: کلیک ازدست‌رفته، یا کلیکی که با رسیدن به جایگاه ۳ تا ۵ یا CTR معمول خود سایت ممکن است در همین بازه بیاید.', data.money && ' مبلغ یا شمار فروش زیر آن، همان کلیک ضربدر ارزش هر بازدید این صفحه یا صفحه‌های هم‌نوعش در GA4 است؛ کار پول‌سازتر بالاتر آمده است.'));
   };
   draw();
   const url = el('input', { dir: 'ltr', placeholder: '/shop/example/', 'aria-label': 'آدرس صفحه' }), past = el('div');

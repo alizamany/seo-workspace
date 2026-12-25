@@ -4,7 +4,7 @@ description: یک صفحهٔ مشکل‌دار را از روی روند، عب�
 group: pages
 order: 1
 mode: optimize
-sections: page_report, page_content, losing_queries, winning_queries, new_queries, page_queries, striking, cannibalization, context, rules, agents
+sections: page_report, sales, page_content, losing_queries, winning_queries, new_queries, page_queries, striking, cannibalization, context, rules, agents
 required: url
 ---
 صفحهٔ {{url}} در سایت {{site}} مشکل دارد. از روی بخش «بررسی صفحه» علت محتمل را پیدا کن و برنامهٔ اصلاح بده.
