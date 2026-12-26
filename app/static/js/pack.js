@@ -35,11 +35,17 @@ export async function pack({ root, project, state, params }) {
   const on = new Set(book?.sections || state.default_sections);
   const form = {
     cluster: el('select', {}, el('option', { value: '' }, clusters.length ? 'انتخاب خوشه' : 'کیورد مپ خالی است'), clusters.filter((c) => c.bucket !== 'brand').map((c) => el('option', { value: c.id, selected: c.id === params.cluster }, `${c.name} (${c.section})`))),
-    reportage: el('select', {}, el('option', { value: '' }, reports.length ? 'انتخاب رپورتاژ' : 'هنوز رپورتاژی نیست'), reports.map((r) => el('option', { value: r.id, selected: r.id === params.reportage }, `${r.keyword} (${r.label.replace(/^https?:\/\/[^/]+/, '') || '/'})`))),
+    reportage: el('select', {}, el('option', { value: '' }, reports.length ? 'انتخاب رپورتاژ' : 'هنوز رپورتاژی نیست'), reports.map((r) => el('option', { value: r.id, selected: r.id === params.reportage }, r.subject))),
+    medium: el('select', {}),
     query: el('input', { value: params.query || '', placeholder: 'مثلاً خرید کفش کوهنوردی' }), url: el('input', { value: (params.url || '').replace(/\*$/, ''), dir: 'ltr' }),
     task: el('textarea', { rows: 5, value: params.task || '', placeholder: 'از مدل چه می‌خواهید؟' }), notes: el('textarea', { rows: 2, placeholder: 'کارهای انجام‌شده، تاریخ تغییرات، محدودیت‌ها' }),
     pages: el('input', { type: 'number', min: 1, max: 200, value: 25 }), cannibal: el('input', { type: 'number', min: 1, max: 200, value: 20 }),
   };
+  // بریف و متن رپورتاژ برای یک رسانه نوشته می‌شود
+  const single = ['reportage-brief', 'reportage-article'].includes(book?.id);
+  const drawMedia = () => { const found = reports.find((r) => r.id === form.reportage.value)?.media || []; form.medium.replaceChildren(...(found.length === 1 ? [] : [el('option', { value: '' }, found.length ? 'انتخاب رسانه' : 'رسانه‌ای انتخاب نشده')]), ...found.map((m) => el('option', { value: m.host, selected: m.host === params.medium }, m.name))); };
+  drawMedia();
+  form.reportage.addEventListener('input', drawMedia);
   const preview = el('section', { cls: 'panel preview', 'aria-label': 'پیش‌نمایش' });
   const status = el('div', { cls: 'small' }), count = el('span', { cls: 'muted small' }), chosen = el('ul', { cls: 'outline' }), extra = el('div', { cls: 'pills' });
   let current = null, raw = false, serial = 0;
@@ -68,7 +74,7 @@ export async function pack({ root, project, state, params }) {
 
   const options = () => ({
     playbook: book?.id, view: params.view, sections: [...on], task: form.task.value, notes: form.notes.value, limit_pages: form.pages.value, limit_cannibal: form.cannibal.value,
-    cluster: form.cluster.value, reportage: form.reportage.value, medium: params.medium, query: inputs.includes('query') ? form.query.value : '', url: inputs.includes('url') ? target() : '',
+    cluster: form.cluster.value, reportage: form.reportage.value, medium: single ? form.medium.value : '', query: inputs.includes('query') ? form.query.value : '', url: inputs.includes('url') ? target() : '',
   });
   const show = () => {
     if (!current) return;
@@ -118,7 +124,8 @@ export async function pack({ root, project, state, params }) {
   // busy دکمه را دوباره فعال می‌کند، پس خود کار نبودن بسته را بررسی می‌کند
   const need = () => { if (!current) throw new Error('بسته هنوز آماده نیست.'); };
   // این پلی‌بوک با کانکتور تریبون در Claude کار می‌کند؛ مدل دیگری آن را ندارد
-  const media = book?.id === 'reportage-media';
+  const media = book?.id === 'reportage-media', titling = book?.id === 'reportage-topics', back = media ? 'media' : titling ? 'titles' : 'text';
+  const toReport = () => go(slug, 'reportage', { item: form.reportage.value, stage: form.reportage.value && back });
   const using = () => (media ? 'claude' : model());
   const send = (title, key, main) => {
     const button = el('button', { cls: `btn${main ? ' main' : ''}`, disabled: !current, onclick: busy(async () => {
@@ -154,7 +161,7 @@ export async function pack({ root, project, state, params }) {
   const problem = el('div', { cls: 'notice', hidden: true });
   // همان عنوانی که reportage.subject می‌سازد تا بخش رپورتاژ بداند بریف و متن آماده است
   const report = () => reports.find((r) => r.id === form.reportage.value);
-  const subject = () => (report() ? [report().subject, book.id === 'reportage-article' && params.medium].filter(Boolean).join(' | ') : '') || target() || form.query.value.trim() || clusters.find((c) => c.id === form.cluster.value)?.name || '';
+  const subject = () => (report() ? [report().subject, single && form.medium.value].filter(Boolean).join(' | ') : '') || target() || form.query.value.trim() || clusters.find((c) => c.id === form.cluster.value)?.name || '';
   const reply = el('textarea', { rows: 4, 'aria-label': 'جواب مدل', placeholder: 'کل جواب مدل را اینجا بچسبانید' });
   const answers = el('div');
   let newest, asked = takeWanted();
@@ -214,11 +221,15 @@ export async function pack({ root, project, state, params }) {
   };
   // کلمه‌های پیشنهادی مستقیم وارد نمی‌شوند؛ کاربر در صفحهٔ کلمات از میانشان انتخاب می‌کند
   const picking = book?.id === 'seed-ideas';
-  const importable = media || Boolean(THEN[book?.id]);
+  const importable = media || titling || Boolean(THEN[book?.id]);
   const importTable = async (text) => {
     if (media) {
       const { added } = await api('POST', `/api/projects/${slug}/reportage/import`, { id: form.reportage.value, text });
       return toast(`${num(added)} رسانه به رپورتاژ اضافه شد.`);
+    }
+    if (titling) {
+      const { added } = await api('POST', `/api/projects/${slug}/reportage/ideas`, { id: form.reportage.value, text });
+      return toast(`${num(added)} عنوان آمادهٔ انتخاب است.`);
     }
     if (TOLD[book.id]) return toast(TOLD[book.id](await api('POST', `/api/projects/${slug}/tables/${book.id}`, { text })));
     if (book.id === 'site-structure') {
@@ -232,11 +243,11 @@ export async function pack({ root, project, state, params }) {
     return toast(`${num(result.added)} عبارت تازه${result.clustered ? `، ${num(result.clustered)} تغییر خوشه` : ''}${result.sorted ? `، دستهٔ ${num(result.sorted)} خوشه` : ''} وارد شد.`);
   };
   // بعد از وارد کردن جدول، کاربر همان‌جایی می‌رود که نتیجه‌اش دیده می‌شود
-  const onward = () => { if (media) return go(slug, 'reportage', { item: form.reportage.value }); const [tab, step] = THEN[book.id]; return go(slug, tab, guided || project.mode === 'new' ? { step } : {}); };
+  const onward = () => { if (media || titling) return toReport(); const [tab, step] = THEN[book.id]; return go(slug, tab, guided || project.mode === 'new' ? { step } : {}); };
   // متن صفحه بعد از ذخیره در صفحهٔ خودش باز می‌شود
   const page = book?.id === 'page-content', openText = (id) => go(slug, 'content', { id: typeof id === 'string' ? id : form.cluster.value, step: params.step || (project.mode === 'new' && 'content') });
   const keep = async () => { const made = await api('POST', `/api/projects/${slug}/answers/add`, { playbook: book?.id || '', subject: subject(), text: reply.value, cluster: form.cluster.value }); if (made.content === 'unread') { await drawAnswers(); throw new Error(`جواب ذخیره شد، ولی متن صفحه از آن خوانده نشد: ${made.problem}`); } reply.value = ''; await refresh(); await drawAnswers(); };
-  const gives = media ? 'جدول رسانه‌ها مستقیم وارد همین رپورتاژ می‌شود.' : book?.id === 'site-structure' ? 'درخت سایت از جدول آخرش ساخته می‌شود و بقیهٔ متن هم کنارش می‌ماند.' : { 'site-slugs': 'آدرس صفحه‌ها از جدولش عوض می‌شود.', 'site-attributes': 'ویژگی‌ها از جدولش به فهرست اضافه می‌شوند.', 'blog-ideas': 'موضوع‌ها از جدولش به تقویم بلاگ اضافه می‌شوند.', 'page-content': 'متن، Title، Meta و تصویرها هرکدام در جای خودشان می‌نشینند.', 'seed-ideas': 'کلمه‌ها دسته‌به‌دسته نشان داده می‌شوند و خودتان انتخاب می‌کنید.' }[book?.id] || (importable ? 'جدول کلماتش مستقیم وارد بانک کلمات می‌شود.' : '');
+  const gives = media ? 'جدول رسانه‌ها مستقیم وارد همین رپورتاژ می‌شود.' : titling ? 'عنوان‌ها کنار هر رسانه می‌آیند و خودتان انتخاب می‌کنید.' : book?.id === 'site-structure' ? 'درخت سایت از جدول آخرش ساخته می‌شود و بقیهٔ متن هم کنارش می‌ماند.' : { 'site-slugs': 'آدرس صفحه‌ها از جدولش عوض می‌شود.', 'site-attributes': 'ویژگی‌ها از جدولش به فهرست اضافه می‌شوند.', 'blog-ideas': 'موضوع‌ها از جدولش به تقویم بلاگ اضافه می‌شوند.', 'page-content': 'متن، Title، Meta و تصویرها هرکدام در جای خودشان می‌نشینند.', 'seed-ideas': 'کلمه‌ها دسته‌به‌دسته نشان داده می‌شوند و خودتان انتخاب می‌کنید.' }[book?.id] || (importable ? 'جدول کلماتش مستقیم وارد بانک کلمات می‌شود.' : '');
   const step = (title, text, ...more) => el('li', {}, el('div', {}, el('strong', {}, title), text && el('p', { cls: 'muted' }, text), more));
   /** سه قدم با اشتراک خود کاربر: کپی، چسباندن در گفت‌وگو، برگرداندن جواب. */
   const byHand = () => el('ol', { cls: 'panel flow' },
@@ -248,7 +259,7 @@ export async function pack({ root, project, state, params }) {
         el('button', { cls: `btn${importable ? '' : ' main'}`, onclick: busy(async () => { await keep(); if (page) return openText(); toast('جواب در پروژه ذخیره شد.'); }) }, page ? 'ذخیره و دیدن متن' : 'ذخیرهٔ جواب'))));
   /** برنامه تسک را خودش با کانکتور می‌گیرد، پس فقط یک پیام کوتاه لازم دارد. */
   const order = () => {
-    const wanted = { project: slug, task: book?.id, ...Object.fromEntries(Object.entries({ cluster: form.cluster.value, url: inputs.includes('url') ? target() : '', query: inputs.includes('query') ? form.query.value.trim() : '', reportage: form.reportage.value }).filter(([, v]) => v)) };
+    const wanted = { project: slug, task: book?.id, ...Object.fromEntries(Object.entries({ cluster: form.cluster.value, url: inputs.includes('url') ? target() : '', query: inputs.includes('query') ? form.query.value.trim() : '', reportage: form.reportage.value, medium: single ? form.medium.value : '' }).filter(([, v]) => v)) };
     const spec = Object.entries(wanted).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(', ');
     return [`${using() === 'antigravity' ? 'با سرور MCP به نام seo-workspace' : 'با کانکتور SEO Workspace'} این تسک را انجام بده: اول get_task را با `, spec, ` صدا بزن، کار را کامل انجام بده و کل جواب را با save_answer و همین مشخصات ذخیره کن.${current?.earlier ? ' بازخورد من و جواب قبلی داخل همین تسک است؛ همان جواب را اصلاح کن و از نو ننویس.' : ''}${form.notes.value.trim() ? ` توضیح: ${form.notes.value.trim()}` : ''}`];
   };
@@ -417,7 +428,7 @@ export async function pack({ root, project, state, params }) {
         book && el('p', { cls: 'muted small' }, book.description),
         !book && field('متن تسک', form.task),
         inputs.includes('cluster') && field(book.required.includes('cluster') ? 'خوشه (لازم)' : 'خوشه', form.cluster),
-        inputs.includes('reportage') && [field('رپورتاژ (لازم)', form.reportage), params.medium && el('p', { cls: 'small' }, 'رسانه: ', el('bdi', { cls: 'url' }, params.medium)), el('button', { cls: 'link small', onclick: () => go(slug, 'reportage', { item: form.reportage.value }) }, reports.length ? 'برگشت به رپورتاژ' : 'ساخت رپورتاژ')],
+        inputs.includes('reportage') && [field('رپورتاژ (لازم)', form.reportage), single && field('رسانه (لازم)', form.medium), el('button', { cls: 'link small', onclick: toReport }, reports.length ? 'برگشت به رپورتاژ' : 'ساخت رپورتاژ')],
         inputs.includes('query') && field(book?.required.includes('query') ? 'عبارت (لازم)' : 'عبارت', form.query), fetchKeyword,
         inputs.includes('url') && field(book?.required.includes('url') ? 'آدرس صفحه (لازم)' : 'آدرس صفحهٔ هدف', form.url), scoped && el('div', { cls: 'scope' }, scope, hint),
         field('توضیح تکمیلی', form.notes), status,

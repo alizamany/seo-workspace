@@ -176,7 +176,7 @@ def subject(slug: str, options: dict) -> str:
     if options.get("reportage"):
         entry = next((r for r in reportage.view(slug)["items"] if r["id"] == options["reportage"]), None)
         if entry:
-            return " | ".join(filter(None, (entry["subject"], options.get("playbook") == "reportage-article" and options.get("medium"))))
+            return " | ".join(filter(None, (entry["subject"], options.get("playbook") in ("reportage-brief", "reportage-article") and (options.get("medium") or (entry["media"][0]["host"] if len(entry["media"]) == 1 else "")))))
     if options.get("url") or options.get("query"):
         return str(options.get("url") or options.get("query")).strip()
     if options.get("cluster"):

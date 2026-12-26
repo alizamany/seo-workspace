@@ -179,7 +179,7 @@ async function news() {
   if (!last || last.id === known) return;
   const book = state.playbooks.find((b) => b.id === last.playbook), [tab, step] = (!last.held && THEN[last.playbook]) || [];
   const target = last.playbook === 'page-content' && last.cluster ? address(slug, 'content', { id: last.cluster, step: state.projects.find((p) => p.slug === slug).mode === 'new' && 'content' }) : tab ? address(slug, tab, state.projects.find((p) => p.slug === slug).mode === 'new' ? { step } : {})
-    : address(slug, 'pack', { playbook: last.playbook, cluster: last.cluster, ...(/^https?:/.test(last.subject) ? { url: last.subject } : {}) });
+    : address(slug, 'pack', { playbook: last.playbook, cluster: last.cluster, reportage: last.reportage, medium: last.medium, ...(!last.reportage && /^https?:/.test(last.subject) ? { url: last.subject } : {}) });
   const bar = el('div', { cls: 'notice news', role: 'status' }, el('span', {}, el('strong', {}, `جواب ${last.by} رسید: ${book?.title || 'تسک'}`), last.subject && [' برای ', el('bdi', {}, last.subject)], last.held && '. این مرحله را تأیید کرده‌اید، پس چیزی عوض نشد و فقط متنش ذخیره شد'),
     el('span', { cls: 'row' }, el('button', { cls: 'btn main', onclick: () => { done(); bar.remove(); if (location.hash === target) render(); else location.hash = target; } }, 'دیدن'), el('button', { cls: 'link small', onclick: () => { done(); bar.remove(); } }, 'بستن')));
   main.prepend(bar);

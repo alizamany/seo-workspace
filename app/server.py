@@ -715,7 +715,19 @@ def table_import(params, slug, playbook):
 
 
 REPORTAGE_ACTIONS = {
-    "create": lambda s, p, i: reportage.create(s, str(p.get("url") or ""), str(p.get("keyword") or "")),
+    "match": lambda s, p, i: reportage.match(s, str(p.get("text") or "")),
+    "create": lambda s, p, i: reportage.create(s, str(p.get("url") or ""), str(p.get("keyword") or ""), p.get("targets"), p.get("types"), str(p.get("brand") or ""), str(p.get("note") or "")),
+    "setup": lambda s, p, i: reportage.setup(s, i, p.get("targets"), p.get("types"), str(p.get("brand") or ""), str(p.get("note") or "")),
+    "policy": lambda s, p, i: reportage.set_policy(s, str(p.get("text") or "")),
+    "themes": lambda s, p, i: reportage.themes(s, i),
+    "suggest": lambda s, p, i: reportage.suggest_anchors(s, i, str(p.get("host") or "")),
+    "anchors": lambda s, p, i: reportage.set_anchors(s, i, str(p.get("host") or ""), p.get("anchors")),
+    "title": lambda s, p, i: reportage.set_title(s, i, str(p.get("host") or ""), str(p.get("title") or "")),
+    "ideas": lambda s, p, i: reportage.import_ideas(s, i, str(p.get("text") or "")),
+    "rules": lambda s, p, i: reportage.set_rules(s, str(p.get("host") or ""), str(p.get("text") or "")),
+    "refresh": lambda s, p, i: reportage.refresh_rules(s, i),
+    "brief": lambda s, p, i: reportage.brief_text(s, i, str(p.get("host") or "")),
+    "approve": lambda s, p, i: reportage.approve(s, i, str(p.get("host") or ""), str(p.get("answer") or "")),
     "remove": lambda s, p, i: reportage.remove(s, i),
     "budget": lambda s, p, i: reportage.set_budget(s, i, p.get("budget")),
     "search": lambda s, p, i: reportage.search(s, i, p),

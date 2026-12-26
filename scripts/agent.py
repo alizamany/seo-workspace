@@ -39,7 +39,9 @@ def _tool(name: str, title: str, description: str, properties: dict, required: l
 
 PROJECT = {**TEXT, "description": "Project id from list_projects"}
 TARGET = {"cluster": {**TEXT, "description": "Page id from project_status, for the brief tasks and page-content"}, "url": {**TEXT, "description": "Page address, for page-review"},
-          "query": {**TEXT, "description": "Search query, for query-drop or brief"}, "reportage": {**TEXT, "description": "Reportage id from project_status"}}
+          "query": {**TEXT, "description": "Search query, for query-drop or brief"}, "reportage": {**TEXT, "description": "Reportage id from project_status"},
+          "medium": {**TEXT, "description": "Media domain from project_status, for reportage-brief and reportage-article"}}
+AFTER = {"title": "reportage-topics", "brief": "reportage-brief", "approve": "the user must approve the brief in the dashboard", "text": "reportage-article"}
 TOOLS = [
     _tool("list_projects", "فهرست پروژه‌ها", "List the SEO projects this user can work on.", {}, [], True),
     _tool("project_status", "وضعیت پروژه", "Steps of a project, the next open step, the tasks that fit it, the state of every page (needs a brief, needs text, waiting for approval, or live), and the target keywords with their Google positions and next step.", {"project": PROJECT}, ["project"], True),
@@ -111,7 +113,7 @@ def _status(user: dict, args: dict) -> str:
         "sales_and_leads": sales.brief(slug),
         "technical_audit": audit.brief(slug),
         "page_speed": speed.brief(slug),
-        "reportages": [{"reportage": r["id"], "keyword": r["keyword"]} for r in reportage.view(slug)["items"]],
+        "reportages": [{"reportage": r["id"], "keywords": [w for t in r["targets"] for w in t["words"]], "media": [{"medium": m["host"], "next": AFTER.get(m["step"], "only in the dashboard")} for m in r["media"]]} for r in reportage.view(slug)["items"]],
     }, ensure_ascii=False, indent=1)
 
 
@@ -134,7 +136,9 @@ def _save(user: dict, args: dict) -> str:
     if options["playbook"] == ideas.PLAYBOOK:
         found = len(ideas.rows(text))
         done = f" {found} keywords were read; the user now picks which ones to add." if found else " No table with a keyword column was found, so the user cannot pick anything. Add the table and call save_answer again."
-    kept = tasks.keep(project["slug"], options["playbook"], tasks.subject(project["slug"], options), text, options.get("cluster", ""), by=user["app"], app=True, held=held or (options["playbook"] == content.PLAYBOOK and content.approved(project["slug"], options.get("cluster", ""))))
+    if options["playbook"] == "reportage-topics" and args.get("import_table", True):
+        done = f" {reportage.import_ideas(project['slug'], options['reportage'], text)['added']} titles were read; the user picks one per medium in the dashboard."
+    kept = tasks.keep(project["slug"], options["playbook"], tasks.subject(project["slug"], options), text, options.get("cluster", ""), by=user["app"], app=True, reportage=options.get("reportage"), medium=options.get("medium"), held=held or (options["playbook"] == content.PLAYBOOK and content.approved(project["slug"], options.get("cluster", ""))))
     done += {"held": " The user has already approved the text of this page, so it was NOT replaced.", "unread": f" The page text could not be read ({kept.get('problem')}). Follow the output format of the task exactly and call save_answer again.",
              "taken": " The text is on the page and waits for the user's approval."}.get(kept.get("content"), "")
     return f"Saved in project {project['slug']}.{done} The user reviews and approves it in the dashboard."
