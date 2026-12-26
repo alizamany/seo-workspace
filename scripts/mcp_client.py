@@ -23,7 +23,7 @@ SERVERS = {
                                       "ranktracker_projects", "ranktracker_project", "ranktracker_latest", "reportage_suggest"})},
     # ساخت کمپین و سفارش (create_cart و update_cart) عمداً اینجا نیست
     "triboon": {"title": "تریبون", "env": "TRIBOON_MCP", "probe": "list_taxonomy", "probe_args": {"kind": "website_categories"},
-                "tools": frozenset({"search_plans", "list_taxonomy"})},
+                "tools": frozenset({"search_plans", "list_taxonomy", "get_plan_details"})},
 }
 PROTOCOL = "2025-06-18"
 TIMEOUT = 120
@@ -215,6 +215,8 @@ def parse_result(result: dict) -> dict:
             data = json.loads(data)
         except ValueError:
             raise McpError(f"پاسخ ابزار JSON نبود: {data[:300]}") from None
+    if isinstance(data, list):
+        data = {"items": data}
     if not isinstance(data, dict):
         raise McpError("ساختار پاسخ ابزار ناشناخته است.")
     return data

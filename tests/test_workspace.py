@@ -149,6 +149,12 @@ class Packs(unittest.TestCase):
     def test_every_playbook_is_fully_filled(self):
         made = reportage.create("sample-site", "/product-category/hiking-shoes/", "کفش کوهنوردی")["id"]
         self.addCleanup(reportage.remove, "sample-site", made)
+        reportage.choose("sample-site", made, {"host": "media.com", "follow": 2})
+        reportage.suggest_anchors("sample-site", made)
+        reportage.set_title("sample-site", made, "media.com", "راهنمای کفش")
+        brief = answers.add("sample-site", "reportage-brief", tasks.subject("sample-site", {"playbook": "reportage-brief", "reportage": made}), "بریف")["id"]
+        self.addCleanup(answers.remove, "sample-site", brief)
+        reportage.approve("sample-site", made, "media.com", brief)
         with self.assertRaisesRegex(ws.WorkspaceError, "اول در «ممیزی فنی»"):  # بدون ممیزی داده‌ای برای این تسک نیست؛ بسته‌اش در test_audit.py سنجیده می‌شود
             pc.build_pack("sample-site", {"playbook": "technical-audit"})
         for book in (b for b in pc.load_playbooks() if b["id"] != "technical-audit"):
@@ -603,6 +609,9 @@ class Intake(unittest.TestCase):
         with self.assertRaises(ws.WorkspaceError):
             reportage.publish("test", made, "b.com", "https://other.com/x")
         reportage.publish("test", made, "b.com", "https://www.b.com/x")
+        reportage.suggest_anchors("test", made)
+        reportage.set_title("test", made, "b.com", "عنوان")
+        reportage.approve("test", made, "b.com", answers.add("test", "reportage-brief", tasks.subject("test", {"playbook": "reportage-brief", "reportage": made, "medium": "b.com"}), "بریف")["id"])
         shown = reportage.view("test")["items"][0]
         self.assertEqual((shown["total"], shown["state"]), (5_500_000, "1 از 2 منتشر شده"))
         text = pc.build_pack("test", {"playbook": "reportage-article", "reportage": made, "medium": "b.com"})["markdown"]

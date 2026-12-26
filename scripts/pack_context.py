@@ -18,6 +18,7 @@ import audit
 import content
 import followup
 import keywords as kw
+import linkplan
 import normalize as nz
 import ranks
 import render_html
@@ -146,6 +147,8 @@ class Pack:
         self.item = reportage.item(slug, str(options["reportage"])) if options.get("reportage") else None
         self.medium = str(options.get("medium") or "").strip()
         if self.item:
+            if not self.medium and len(self.item["media"]) == 1:
+                self.medium = self.item["media"][0]["host"]
             self.query, self.url = self.query or self.item["keyword"], self.url or self.item["url"]
         self.limit = clamp(options.get("limit_pages"), 25)
         self.limit_cannibal = clamp(options.get("limit_cannibal"), 20)
@@ -167,6 +170,7 @@ class Pack:
             for field in self.book["required"]:
                 if not getattr(self, "item" if field == "reportage" else field):
                     raise ws.WorkspaceError(f"این پلی‌بوک به {names[field]} نیاز دارد.")
+        self.approved = reportage.gate(slug, self.item, self.book["id"], self.medium) if self.item and self.book else None
         self.setup = rollout.load(slug)
         self.brief = next((a["text"] for a in answers.load(slug) if a["playbook"] in BRIEFS and (a.get("cluster") == self.cluster["id"] or a["subject"] == self.cluster["name"])), "") if self.cluster else ""
         wanted = options.get("sections") or (self.book["sections"] if self.book else DEFAULT_SECTIONS)
@@ -522,25 +526,57 @@ class Pack:
                            [[r["query"], num(r["clicks"]), num(r["impressions"]), f"{r['ctr']}%", num(r["position"])] for r in items]), max(self.limit, PAGE_QUERY_ROWS) if self.scoped else 0) if rows else None
 
     def reportage(self):
-        entry = self.item
-        media = [m for m in entry["media"] if not self.medium or m["host"] == self.medium]
-        rows = [["صفحهٔ هدف", f"`{entry['url']}`"], ["عبارت اصلی", entry["keyword"]], ["عبارت‌های نزدیک", "، ".join(entry["related"]) or "-"]]
-        near = next((t for t in reportage.targets(self.project["slug"]) if t["url"] == entry["url"]), None)
-        if near and near["position"]:
-            rows.append(["وضعیت فعلی در گوگل", f"جایگاه {num(near['position'])} برای «{near['keyword']}»؛ {num(near['impressions'])} نمایش در عبارت‌های نزدیک صفحهٔ اول"])
-        if entry["budget"]:
+        entry, slug = self.item, self.project["slug"]
+        saved, book = reportage.load(slug), self.book["id"] if self.book else ""
+        alone = self.medium if book in ("reportage-brief", "reportage-article") else ""
+        media = [m for m in entry["media"] if not alone or m["host"] == alone]
+        near = {t["url"]: t for t in reportage.targets_of(slug, self.data)}
+        spots = [near.get(t["url"]) for t in entry["targets"]]
+        parts = ["### صفحه‌های هدف\n\n" + table(["صفحه", "کلمه‌های هدف", "وضعیت فعلی در گوگل"], [
+            [f"`{nz.display_url(t['url'])}`", "، ".join(t["words"]), f"جایگاه {num(s['position'])} برای «{s['keyword']}»؛ {num(s['impressions'])} نمایش در عبارت‌های نزدیک صفحهٔ اول" if s and s["position"] else "-"] for t, s in zip(entry["targets"], spots)])]
+        rows = [["نام برند", entry["brand"] or "ثبت نشده"], ["نوع لینک‌ها", "، ".join(f"{linkplan.TYPES[t]['title']} ({linkplan.TYPES[t]['about']})" for t in entry["types"])]]
+        if entry["related"]:
+            rows.append(["عبارت‌های نزدیک", "، ".join(entry["related"])])
+        if entry["topics"]:
+            rows.append(["موضوع رسانه", "، ".join(t["title"] for t in entry["topics"])])
+        if entry["budget"] and not alone:
             rows.append(["بودجه", f"{num(entry['budget'])} تومان"])
-        parts = [table(["مورد", "مقدار"], rows)]
-        if media:
-            parts.append("### رسانه‌های انتخاب‌شده\n\n" + table(["رسانه", "دامنه", "پلن", "قیمت (تومان)", "ترافیک گوگل در ماه", "ایندکس", "سقف کلمه", "سقف عکس", "لینک فالو", "لینک نوفالو", "هشدار"],
-                         [[m["name"], f"`{m['host']}`", m["plan"] or "-", num(m["price"]), num(m["traffic"]), "-" if m["index_rate"] is None else f"{m['index_rate']}%", num(m["max_word"]), num(m["max_image"]), num(m["follow"]), num(m["nofollow"]), "، ".join(m["flags"]) or "-"] for m in media]))
+        parts.append(table(["مورد", "مقدار"], rows))
+        if saved["policy"]:
+            parts.append("### قواعد لینک‌سازی این پروژه\n\n" + saved["policy"])
+        if entry["note"]:
+            parts.append("### خواستهٔ من برای این رپورتاژ\n\n" + entry["note"])
+        for t in entry["targets"][1:]:  # عبارت‌های صفحهٔ اول در بخش جداگانه می‌آید
+            seen = [r for r in self.data["query_page"] if review._same(kw.canonical(r["page"])) == review._same(kw.canonical(t["url"]))][:10]
+            if seen:
+                parts.append(f"### عبارت‌های سرچ کنسول `{nz.display_url(t['url'])}`\n\n" + table(["عبارت", "نمایش", "کلیک", "جایگاه"], [[r["query"], num(r["impressions"]), num(r["clicks"]), num(r["position"])] for r in seen]))
+        if not media:
+            return "\n\n".join([*parts, "هنوز رسانه‌ای انتخاب نشده است."])
+        parts.append("### رسانه‌های انتخاب‌شده\n\n" + table(["رسانه", "دامنه", "موضوع‌ها", "پلن", "قیمت (تومان)", "ترافیک گوگل در ماه", "ایندکس", "سقف کلمه", "سقف عکس", "لینک فالو", "لینک نوفالو", "هشدار"],
+                     [[m["name"], f"`{m['host']}`", "، ".join(m.get("topics") or m["categories"]) or "-", m["plan"] or "-", num(m["price"]), num(m["traffic"]), "-" if m["index_rate"] is None else f"{m['index_rate']}%", num(m["max_word"]), num(m["max_image"]), num(m["follow"]), num(m["nofollow"]), "، ".join(m["flags"]) or "-"] for m in media]))
+        if not alone:
             parts.append(f"جمع قیمت: {num(sum(m['price'] or 0 for m in media))} تومان" + (f"؛ قیمت {sum(m['price'] is None for m in media)} رسانه معلوم نیست" if any(m["price"] is None for m in media) else "") + ".")
-            ranks = [[m["name"], r["keyword"], num(r["rank"]), f"`{r['url']}`"] for m in media for r in m["ranks"]]
-            if ranks:
-                parts.append("### عبارت‌هایی که رسانه همین حالا در گوگل برایشان دیده می‌شود\n\n" + table(["رسانه", "عبارت", "رتبه", "صفحه"], ranks))
-        else:
-            parts.append("هنوز رسانه‌ای انتخاب نشده است.")
+        ranked = [[m["name"], r["keyword"], num(r["rank"]), f"`{r['url']}`"] for m in media for r in m["ranks"]]
+        if ranked:
+            parts.append("### عبارت‌هایی که رسانه همین حالا در گوگل برایشان دیده می‌شود\n\n" + table(["رسانه", "عبارت", "رتبه", "صفحه"], ranked))
+        if book != "reportage-media":
+            parts.append("### انکرتکست‌های تأییدشده\n\n" + table(["دامنه", "نوع", "متن", "مقصد"], [[f"`{m['host']}`", linkplan.TYPES[a["type"]]["title"], a["text"], f"`{a['url']}`" if a["url"] else "بدون لینک"] for m in media for a in m["anchors"]]))
+            if titled := [[f"`{m['host']}`", m["title"], next((i["angle"] for i in m["ideas"] if i["title"] == m["title"]), "") or "-"] for m in media if m["title"]]:
+                parts.append("### عنوان انتخاب‌شده\n\n" + table(["دامنه", "عنوان", "زاویه"], titled))
+            if others := [m["title"] for m in entry["media"] if alone and m["host"] != alone and m["title"]]:
+                parts.append("عنوان رسانه‌های دیگر همین رپورتاژ، فقط برای اینکه زاویه تکراری نشود: " + "؛ ".join(others))
+            parts.append("### قوانین رسانه\n\n" + "\n\n".join(self._media_rules(m, saved["rules"].get(m["host"], "")) for m in media))
+        if self.approved:
+            fence = "~" * max(4, max((len(x) + 1 for x in re.findall(r"~{3,}", self.approved["text"])), default=0))
+            parts.append(f"### بریف تأییدشده\n\n{fence}\n{self.approved['text']}\n{fence}")
         return "\n\n".join(parts)
+
+    @staticmethod
+    def _media_rules(m: dict, own: str) -> str:
+        found = m.get("rules") or {}
+        flat = lambda text: re.sub(r"\s*\n+\s*", " / ", text)
+        said = [f"- {title}: {flat(text)}" for title, text in (("قوانین متن (تریبون)", found.get("text")), ("قوانین لینک (تریبون)", found.get("link")), ("قوانین ثبت‌شده", own)) if text]
+        return f"**{m['name']}** `{m['host']}`\n\n" + ("\n".join(said) if said else "- قانونی ثبت نشده است. قانونی از خودت نساز؛ در پایان یادآوری کن که پیش از ارسال از رسانه پرسیده شود.")
 
     def _doc(self, text: str):
         text = re.sub(r"<!--.*?-->\n?", "", text, flags=re.S).strip()
